@@ -1,0 +1,1 @@
+Update escape_like(term: str, escape_char: str = "\\") -> str and build_search_query(term: str) -> tuple[str, tuple[str, ...]] in query_builder.py to escape backslash, '%', and '_' for SQL LIKE queries and return a parameterized SQL query + tuple instead of string interpolation.

@@ -1,0 +1,38 @@
+name: RealGravity CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-and-claims:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python control plane
+        run: pip install -e "./bridge[dev]"
+      - name: Run claims and honesty gate
+        run: python scripts/check_claims.py
+      - name: Verify model registry
+        run: python scripts/verify_models.py
+      - name: Run Python tests
+        run: pytest bridge/tests -v --tb=short
+
+  frontend-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend deps
+        run: npm --prefix frontend ci --no-audit --no-fund
+      - name: Typecheck and Vitest
+        run: npm --prefix frontend run check

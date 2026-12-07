@@ -1,0 +1,1 @@
+Fix retry_with_backoff(fn, max_retries=3, base_delay=0.1, sleep_fn=time.sleep) in retry.py so max_retries < 0 raises ValueError, max_retries == 0 executes exactly once without retrying, ValueError/TypeError are NOT retried, and bounded exponential backoff applies only to RuntimeError/TimeoutError/OSError.

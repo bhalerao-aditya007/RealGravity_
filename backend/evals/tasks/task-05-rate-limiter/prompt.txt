@@ -1,0 +1,1 @@
+Fix SlidingWindowLimiter in limiter.py so allow(now) removes expired timestamps strictly older than (now - window_s), respects capacity > 0 (raise ValueError if capacity <= 0 or window_s <= 0), and accurately tracks available tokens.

@@ -1,0 +1,315 @@
+{
+  "generated_at": 1796556158.875619,
+  "budget_exhausted": false,
+  "arms": {
+    "A": {
+      "arm": "A",
+      "tasks_run": 10,
+      "tasks_passed": 10,
+      "pass_at_1": 1.0,
+      "ci_low": 1.0,
+      "ci_high": 1.0,
+      "tokens_total": 4130,
+      "calls_total": 10,
+      "cpvc": 413.0,
+      "outcomes": [
+        {
+          "task_id": "task-01-add-func",
+          "arm": "A",
+          "passed": true,
+          "calls_used": 1,
+          "tokens_used": 174,
+          "duration_s": 1.61,
+          "error": null
+        },
+        {
+          "task_id": "task-02-string-validation",
+          "arm": "A",
+          "passed": true,
+          "calls_used": 1,
+          "tokens_used": 376,
+          "duration_s": 2.328,
+          "error": null
+        },
+        {
+          "task_id": "task-03-bug-hunt",
+          "arm": "A",
+          "passed": true,
+          "calls_used": 1,
+          "tokens_used": 330,
+          "duration_s": 2.657,
+          "error": null
+        },
+        {
+          "task_id": "task-04-multi-file-refactor",
+          "arm": "A",
+          "passed": true,
+          "calls_used": 1,
+          "tokens_used": 735,
+          "duration_s": 3.468,
+          "error": null
+        },
+        {
+          "task_id": "task-05-rate-limiter",
+          "arm": "A",
+          "passed": true,
+          "calls_used": 1,
+          "tokens_used": 413,
+          "duration_s": 2.172,
+          "error": null
+        },
+        {
+          "task_id": "task-06-path-traversal",
+          "arm": "A",
+          "passed": true,
+          "calls_used": 1,
+          "tokens_used": 355,
+          "duration_s": 1.766,
+          "error": null
+        },
+        {
+          "task_id": "task-07-sql-filter-escape",
+          "arm": "A",
+          "passed": true,
+          "calls_used": 1,
+          "tokens_used": 345,
+          "duration_s": 2.297,
+          "error": null
+        },
+        {
+          "task_id": "task-08-lru-cache-eviction",
+          "arm": "A",
+          "passed": true,
+          "calls_used": 1,
+          "tokens_used": 455,
+          "duration_s": 2.719,
+          "error": null
+        },
+        {
+          "task_id": "task-09-retry-backoff-jitter",
+          "arm": "A",
+          "passed": true,
+          "calls_used": 1,
+          "tokens_used": 514,
+          "duration_s": 7.109,
+          "error": null
+        },
+        {
+          "task_id": "task-10-json-schema-validator",
+          "arm": "A",
+          "passed": true,
+          "calls_used": 1,
+          "tokens_used": 433,
+          "duration_s": 5.093,
+          "error": null
+        }
+      ]
+    },
+    "B": {
+      "arm": "B",
+      "tasks_run": 10,
+      "tasks_passed": 9,
+      "pass_at_1": 0.9,
+      "ci_low": 0.7,
+      "ci_high": 1.0,
+      "tokens_total": 5119,
+      "calls_total": 20,
+      "cpvc": 568.78,
+      "outcomes": [
+        {
+          "task_id": "task-01-add-func",
+          "arm": "B",
+          "passed": true,
+          "calls_used": 2,
+          "tokens_used": 287,
+          "duration_s": 4.859,
+          "error": null
+        },
+        {
+          "task_id": "task-02-string-validation",
+          "arm": "B",
+          "passed": true,
+          "calls_used": 2,
+          "tokens_used": 463,
+          "duration_s": 44.063,
+          "error": null
+        },
+        {
+          "task_id": "task-03-bug-hunt",
+          "arm": "B",
+          "passed": true,
+          "calls_used": 2,
+          "tokens_used": 563,
+          "duration_s": 5.39,
+          "error": null
+        },
+        {
+          "task_id": "task-04-multi-file-refactor",
+          "arm": "B",
+          "passed": false,
+          "calls_used": 2,
+          "tokens_used": 532,
+          "duration_s": 5.703,
+          "error": "=================================== ERRORS ====================================\n____________________ ERROR collecting test_hidden_eval.py _____________________\nImportError while importing test module 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\rg_eval_4x5fq65f\\test_hidden_eval.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n..\\..\\Programs\\Python\\Python311\\Lib\\importlib\\"
+        },
+        {
+          "task_id": "task-05-rate-limiter",
+          "arm": "B",
+          "passed": true,
+          "calls_used": 2,
+          "tokens_used": 508,
+          "duration_s": 5.141,
+          "error": null
+        },
+        {
+          "task_id": "task-06-path-traversal",
+          "arm": "B",
+          "passed": true,
+          "calls_used": 2,
+          "tokens_used": 514,
+          "duration_s": 4.125,
+          "error": null
+        },
+        {
+          "task_id": "task-07-sql-filter-escape",
+          "arm": "B",
+          "passed": true,
+          "calls_used": 2,
+          "tokens_used": 486,
+          "duration_s": 5.422,
+          "error": null
+        },
+        {
+          "task_id": "task-08-lru-cache-eviction",
+          "arm": "B",
+          "passed": true,
+          "calls_used": 2,
+          "tokens_used": 572,
+          "duration_s": 5.547,
+          "error": null
+        },
+        {
+          "task_id": "task-09-retry-backoff-jitter",
+          "arm": "B",
+          "passed": true,
+          "calls_used": 2,
+          "tokens_used": 654,
+          "duration_s": 16.094,
+          "error": null
+        },
+        {
+          "task_id": "task-10-json-schema-validator",
+          "arm": "B",
+          "passed": true,
+          "calls_used": 2,
+          "tokens_used": 540,
+          "duration_s": 14.594,
+          "error": null
+        }
+      ]
+    },
+    "E": {
+      "arm": "E",
+      "tasks_run": 10,
+      "tasks_passed": 10,
+      "pass_at_1": 1.0,
+      "ci_low": 1.0,
+      "ci_high": 1.0,
+      "tokens_total": 125065,
+      "calls_total": 170,
+      "cpvc": 12506.5,
+      "outcomes": [
+        {
+          "task_id": "task-01-add-func",
+          "arm": "E",
+          "passed": true,
+          "calls_used": 17,
+          "tokens_used": 9533,
+          "duration_s": 417.469,
+          "error": null
+        },
+        {
+          "task_id": "task-02-string-validation",
+          "arm": "E",
+          "passed": true,
+          "calls_used": 17,
+          "tokens_used": 10651,
+          "duration_s": 424.953,
+          "error": null
+        },
+        {
+          "task_id": "task-03-bug-hunt",
+          "arm": "E",
+          "passed": true,
+          "calls_used": 18,
+          "tokens_used": 12595,
+          "duration_s": 319.641,
+          "error": null
+        },
+        {
+          "task_id": "task-04-multi-file-refactor",
+          "arm": "E",
+          "passed": true,
+          "calls_used": 22,
+          "tokens_used": 15738,
+          "duration_s": 572.313,
+          "error": null
+        },
+        {
+          "task_id": "task-05-rate-limiter",
+          "arm": "E",
+          "passed": true,
+          "calls_used": 18,
+          "tokens_used": 12664,
+          "duration_s": 360.953,
+          "error": null
+        },
+        {
+          "task_id": "task-06-path-traversal",
+          "arm": "E",
+          "passed": true,
+          "calls_used": 15,
+          "tokens_used": 11438,
+          "duration_s": 275.391,
+          "error": null
+        },
+        {
+          "task_id": "task-07-sql-filter-escape",
+          "arm": "E",
+          "passed": true,
+          "calls_used": 15,
+          "tokens_used": 12524,
+          "duration_s": 112.547,
+          "error": null
+        },
+        {
+          "task_id": "task-08-lru-cache-eviction",
+          "arm": "E",
+          "passed": true,
+          "calls_used": 18,
+          "tokens_used": 15381,
+          "duration_s": 132.578,
+          "error": null
+        },
+        {
+          "task_id": "task-09-retry-backoff-jitter",
+          "arm": "E",
+          "passed": true,
+          "calls_used": 15,
+          "tokens_used": 13420,
+          "duration_s": 163.297,
+          "error": null
+        },
+        {
+          "task_id": "task-10-json-schema-validator",
+          "arm": "E",
+          "passed": true,
+          "calls_used": 15,
+          "tokens_used": 11121,
+          "duration_s": 165.859,
+          "error": null
+        }
+      ]
+    }
+  }
+}

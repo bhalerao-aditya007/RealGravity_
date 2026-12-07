@@ -1,0 +1,1 @@
+Fix validate_config(cfg: dict) -> dict in config_validator.py so it validates required keys ('host', 'port'), validates 1 <= port <= 65535 (int, not bool), does NOT mutate the caller's dict when applying default 'timeout_s': 30, and returns a clean validated copy.

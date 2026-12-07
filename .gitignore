@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+dist/
+build/
+
+# Environment and secrets
+.env
+.env.local
+*.key
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+
+# RealGravity & Deskmates runtime files
+.agent/
+.deskmates/
+*.log
+*.db
+*.db-wal
+*.db-shm
+backend/hosted-allowed.txt
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Generated agent outputs & local archives
+output/
+PROJECT_DETAILED_DESCRIPTION.zip

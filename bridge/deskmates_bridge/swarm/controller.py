@@ -1,0 +1,750 @@
+"""
+Swarm Controller: Coordinates the end-to-end execution lifecycle,
+paced structured rounds, Build phase cells, verifiers, supervisor watchdogs, and steering.
+"""
+from __future__ import annotations
+import asyncio
+import json
+import re
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from .agents.coder import CoderAgent
+from .agents.tester import TesterAgent
+from .assurance import AssuranceCaseBuilder, AttestationChain, load_or_create_signing_key
+from .blackboard import Blackboard
+from .bus import MessageBus, SwarmMessage
+from .config import AppSwarmConfig, SwarmSettings, load_swarm_config
+from .events import SwarmEventStream
+from .planner import TaskPlanner, SwarmCell, assert_path_in_scope
+from .privacy.egress import DataClass, EgressFirewall
+from .rounds.estimator import RunEstimator, SwarmRunEstimate
+from .rounds.personas import PersonaSeatAllocator, SwarmSeat
+from .rounds.phase_engine import PhaseEngine
+from .rounds.wave_dispatcher import WaveDispatcher
+from .scheduler.admission import AdmissionController, AdmissionResult
+from .scheduler.planner_capacity import CapacityBucket, CapacityMap
+from .store.repo import SwarmRepository
+from .supervisor.arbiter import SupervisorArbiter
+from .supervisor.watchdogs import WatchdogManager, WatchdogIncident
+from .verify.mutation import run_mutation_gate
+from .verify.pipeline import SandboxedTestRunner, VerificationPipeline
+from .verify.score import SelectionScorer
+
+
+def classify_swarm_worthiness(goal: str, task_kind: str = "deliberative") -> Dict[str, Any]:
+    """Adaptive Swarm-Worthiness classifier: routes trivial goals to N=1, complex ones to full swarm."""
+    lower = (goal or "").lower()
+    words = lower.split()
+    complex_markers = (
+        "architecture", "security", "refactor", "design", "concurrency",
+        "migration", "auth", "distributed", "database", "protocol", "api", "verify",
+    )
+    trivial_markers = ("typo", "rename", "docstring", "comment", "formatting", "whitespace")
+    has_complex = any(m in lower for m in complex_markers)
+    has_trivial = any(m in lower for m in trivial_markers)
+
+    if len(words) <= 10 and has_trivial and not has_complex:
+        return {"worthy": False, "recommended_n": 1, "reason": "trivial_single_agent_sufficient"}
+    if task_kind == "deliberative" and len(words) <= 5 and not has_complex:
+        return {"worthy": False, "recommended_n": 1, "reason": "trivial_short_prompt"}
+    return {"worthy": True, "recommended_n": None, "reason": "multi_perspective_beneficial"}
+
+
+class SwarmController:
+    def __init__(
+        self,
+        run_id: str,
+        n: int = 10,
+        task_kind: str = "deliberative",
+        privacy_mode: str = "free_with_redaction",
+        root_path: str = ".",
+        repo: Optional[SwarmRepository] = None,
+        config: Optional[AppSwarmConfig] = None,
+        capacity_map: Optional[CapacityMap] = None,
+        on_event: Optional[Callable[[str, dict], None]] = None,
+        llm_caller: Optional[Callable[[dict], Any]] = None,
+        interactive: bool = False,
+        auto_approve_plans: bool = False,
+        data_class: DataClass = "P",
+        adaptive_sizing: bool = False,
+        verifier: Optional[VerificationPipeline] = None,
+    ) -> None:
+        self.run_id = run_id
+        self.requested_n = n
+        self.n = n
+        self.adaptive_sizing = adaptive_sizing
+        self.task_kind = task_kind
+        self.privacy_mode = privacy_mode
+        self.data_class: DataClass = data_class
+        self.root_path = Path(root_path).resolve()
+        self.config = config or load_swarm_config()
+        self.capacity_map = capacity_map or CapacityMap()
+        self.interactive = interactive
+        self.auto_approve_plans = auto_approve_plans
+        def _event_sink(name: str, payload: dict):
+            if isinstance(payload, dict) and "run_id" not in payload:
+                payload["run_id"] = self.run_id
+            if on_event:
+                on_event(name, payload)
+
+        self.events = SwarmEventStream(_event_sink)
+        self.repo = repo or SwarmRepository()
+        
+        self.in_flight_calls = 0
+        self.zero_in_flight_event = asyncio.Event()
+        self.zero_in_flight_event.set()
+        
+        self._raw_llm_caller = llm_caller
+        
+        self._priv_key, self._pub_key = load_or_create_signing_key()
+        self.attestations = AttestationChain(self.run_id, self._priv_key, self._pub_key)
+
+        async def tracking_llm_caller(req, **kwargs):
+            if self._raw_llm_caller is None:
+                raise RuntimeError("SwarmController requires an active llm_caller (fail closed).")
+            self.in_flight_calls += 1
+            self.zero_in_flight_event.clear()
+            try:
+                if asyncio.iscoroutinefunction(self._raw_llm_caller):
+                    res = await self._raw_llm_caller(req, **kwargs)
+                else:
+                    res = self._raw_llm_caller(req, **kwargs)
+                raw_out = res.content if hasattr(res, "content") else str((res or {}).get("content", ""))
+                st = self.attestations.append_step(
+                    agent_id=str(kwargs.get("agent_id") or req.get("agent_id") or "M0"),
+                    model=str(req.get("model") or req.get("alias") or "default"),
+                    prompt_text=json.dumps(req.get("messages", []), sort_keys=True),
+                    inputs_text=str(req.get("role", "")),
+                    outputs_text=raw_out[:2000],
+                )
+                if self.repo.get_run(self.run_id) is not None:
+                    self.repo.append_attestation(
+                        self.run_id, st.step_idx, st.agent_id, st.model,
+                        st.prompt_hash, st.inputs_hash, st.outputs_hash,
+                        st.prev_hash, st.entry_hash, st.signature_b64,
+                    )
+                return res
+            finally:
+                self.in_flight_calls -= 1
+                if self.in_flight_calls == 0:
+                    self.zero_in_flight_event.set()
+                    
+        self.llm_caller = tracking_llm_caller
+
+        # Infrastructure
+        self.bus = MessageBus(
+            on_message=self._on_bus_message,
+            on_violation=lambda rec: self.events.emit("protocol_violation", rec),
+        )
+        self.blackboard = Blackboard()
+        self.firewall = EgressFirewall(
+            privacy_mode=self.privacy_mode,  # type: ignore
+            data_class=self.data_class,
+            on_audit=self._on_egress_audit,
+        )
+        self.watchdogs = WatchdogManager(
+            stall_timeout_s=self.config.swarm.watchdogs.stall_s,
+            budget_warn_ratio=self.config.swarm.watchdogs.budget_warn,
+            on_incident=self._on_watchdog_incident,
+        )
+        self.arbiter = SupervisorArbiter(
+            llm_caller=self.llm_caller,
+            policy=self.config.swarm.supervisor.policy,
+        )
+        self.planner = TaskPlanner(self.root_path)
+        self.verifier = verifier or VerificationPipeline(test_runner=SandboxedTestRunner(use_docker=False))
+        self.scorer = SelectionScorer()
+
+        # State & cooperative pause/cancel primitives (WP-08 / C1, C11)
+        self.state: str = "CREATED"
+        self.paused: bool = False
+        self.cancelled: bool = False
+        self._pause_gate = asyncio.Event()
+        self._pause_gate.set()
+        self.seats: List[SwarmSeat] = []
+        self.phase_engine: Optional[PhaseEngine] = None
+        self.cells: List[SwarmCell] = []
+        self.current_round: int = 1
+        self.final_report: Dict[str, Any] = {}
+
+    def _on_bus_message(self, msg: SwarmMessage) -> None:
+        self.watchdogs.record_activity()
+        self.repo.record_msg(
+            msg_id=msg.id,
+            run_id=self.run_id,
+            from_agent=msg.from_agent,
+            to_agent=msg.to,
+            topic=msg.topic,
+            msg_type=msg.type,
+            cell_id=msg.cell_id,
+            round_no=msg.round,
+            refs=msg.refs,
+            payload=msg.payload,
+            tokens=msg.tokens,
+        )
+
+    def _on_egress_audit(self, audit_rec: dict) -> None:
+        self.repo.record_egress_audit(
+            run_id=self.run_id,
+            provider=audit_rec.get("provider", ""),
+            model=audit_rec.get("model", ""),
+            key_id=audit_rec.get("key_id", ""),
+            bytes_count=audit_rec.get("bytes", 0),
+            payload_sha256=audit_rec.get("payload_sha256", ""),
+            labels=audit_rec.get("labels", []),
+            redactions=audit_rec.get("redactions", []),
+            consent_id=audit_rec.get("consent_id", "default"),
+        )
+        self.events.emit("swarm.egress", audit_rec)
+
+    def _on_watchdog_incident(self, inc: WatchdogIncident) -> None:
+        self.events.emit(
+            "swarm.watchdog",
+            {"type": inc.incident_type, "subject": inc.subject, "evidence": inc.evidence}
+        )
+
+    # ---- Lifecycle methods ----
+    def initialize(self, topic: Optional[str] = None) -> None:
+        """Initializes run and allocates persona seats."""
+        self.topic = topic or getattr(self, "topic", "Deliberation Topic")
+        self.repo.create_run(
+            run_id=self.run_id,
+            mode="swarm",
+            n=self.n,
+            privacy_mode=self.privacy_mode,
+            root_path=str(self.root_path),
+            supervisor_policy=self.config.swarm.supervisor.policy,
+            task_kind=self.task_kind,
+            budget={"run_tokens": self.config.swarm.budgets.run_tokens},
+        )
+        self.events.emit(
+            "swarm.run_started",
+            {"run_id": self.run_id, "n": self.n, "privacy_mode": self.privacy_mode, "root": str(self.root_path)}
+        )
+        self.events.emit(
+            "swarm.started",
+            {"size": self.n, "topic": self.topic, "moderator_id": "M0"}
+        )
+        self.events.emit(
+            "swarm.agent_joined",
+            {
+                "agent": {
+                    "id": "M0",
+                    "name": "Diya",
+                    "role": "manager",
+                    "department": "moderator",
+                    "parent_id": None,
+                    "engine": {"kind": "llm", "label": "llm:moderator"},
+                    "status": "SEATED",
+                    "energy": 100,
+                    "context_tokens": 0,
+                    "context_max": 128000,
+                    "current_task_id": None,
+                    "avatar_seed": 1,
+                },
+                "role_meta": {
+                    "id": "moderator",
+                    "name": "Moderator",
+                    "color": "#64748b",
+                    "icon": "shield",
+                    "lens": "Facilitates structured deliberation & enforces quality gates",
+                },
+                "seat_index": self.n,
+            }
+        )
+
+        # Allocate seats
+        allocator = PersonaSeatAllocator()
+        self.seats = allocator.allocate_seats(self.run_id, self.n)
+        for s in self.seats:
+            self.repo.create_seat(
+                s.seat_id, self.run_id, s.seat_no, s.persona_name, s.function_role,
+                s.model, s.family, s.temperature, s.color, s.ring, s.angle
+            )
+            self.events.emit(
+                "swarm.seat_assigned",
+                {
+                    "seat_id": s.seat_id,
+                    "seat_no": s.seat_no,
+                    "persona": s.persona_name,
+                    "color": s.color,
+                    "family": s.family,
+                    "ring": s.ring,
+                    "angle": s.angle,
+                }
+            )
+            dept = getattr(s, "persona_id", s.persona_name.lower().replace(" ", "_"))
+            self.events.emit(
+                "swarm.agent_joined",
+                {
+                    "agent": {
+                        "id": s.seat_id,
+                        "name": s.persona_name,
+                        "role": "worker",
+                        "department": dept,
+                        "parent_id": "M0",
+                        "engine": {"kind": "llm", "label": f"llm:{s.family}"},
+                        "status": "SEATED",
+                        "energy": 100,
+                        "context_tokens": 0,
+                        "context_max": 128000,
+                        "current_task_id": None,
+                        "avatar_seed": s.seat_no + 10,
+                    },
+                    "role_meta": {
+                        "id": s.persona_id,
+                        "name": s.persona_name,
+                        "color": s.color,
+                        "icon": s.icon,
+                        "lens": s.lens,
+                    },
+                    "seat_index": s.seat_no - 1,
+                }
+            )
+
+        self.phase_engine = PhaseEngine(
+            run_id=self.run_id,
+            seats=self.seats,
+            bus=self.bus,
+            repo=self.repo,
+            events=self.events,
+            cluster_tau=self.config.swarm.rounds.cluster.get("tau", 0.55),
+            k_max=self.config.swarm.rounds.cluster.get("k_max", 8),
+        )
+        self.set_state("ADMITTED")
+
+    def set_state(self, new_state: str) -> None:
+        self.state = new_state
+        self.repo.update_run_state(self.run_id, new_state)
+
+    async def _check_gates(self) -> None:
+        if self.cancelled:
+            raise asyncio.CancelledError(f"Run {self.run_id} cancelled")
+        await self._pause_gate.wait()
+        if self.cancelled:
+            raise asyncio.CancelledError(f"Run {self.run_id} cancelled")
+
+    # ---- Execution of Structured Deliberation Protocol ----
+    async def run_deliberation(self, goal: str, constraints: Optional[List[str]] = None) -> Dict[str, Any]:
+        """Runs the 6 structured rounds: Frame -> Pre-Mortem -> Diverge -> Cluster -> Critique -> Vote -> Synthesize."""
+        worth = classify_swarm_worthiness(goal, self.task_kind)
+        if self.adaptive_sizing and not worth["worthy"] and worth["recommended_n"] == 1:
+            self.n = 1
+
+        if not self.phase_engine:
+            self.initialize(topic=goal[:80])
+
+        assert self.phase_engine is not None
+
+        await self._check_gates()
+
+        # 1. Frame
+        self.set_state("FRAME")
+        _frame_res = self.phase_engine.process_frame(
+            goal=goal,
+            constraints=constraints or ["Must be verifiable and modular"],
+            rubric=["Feasibility", "Clarity", "Verification confidence"],
+            task_kind=self.task_kind,
+        )
+        await self._check_gates()
+
+        # 1.5. Pre-Mortem
+        self.set_state("PREMORTEM")
+        await self.phase_engine.run_premortem(
+            goal,
+            self.llm_caller,
+            self.capacity_map,
+            wait_for_user=self.interactive,
+        )
+        await self._check_gates()
+
+        # 2. Diverge (real blind independent LLM proposals per seat)
+        self.set_state("DIVERGE")
+        await self.phase_engine.execute_diverge_llm(self.llm_caller, pause_gate=self._pause_gate)
+        await self._check_gates()
+
+        # 3. Cluster (local TF-IDF/embedding agglomerative clustering preserving singletons)
+        self.set_state("CLUSTER")
+        clusters = self.phase_engine.execute_clustering()
+        await self._check_gates()
+
+        # 4. Critique (family-exclusive real LLM critiques)
+        self.set_state("CRITIQUE")
+        await self.phase_engine.execute_critique_llm(self.llm_caller, pause_gate=self._pause_gate)
+        await self._check_gates()
+
+        # 5. Vote (reliability-weighted Condorcet / Borda + two-family veto audit)
+        self.set_state("VOTE")
+        tally = await self.phase_engine.execute_vote_llm(self.llm_caller, pause_gate=self._pause_gate)
+        await self._check_gates()
+
+        # 6. Synthesize (real synthesizer LLM call addressing critiques & surface residual defeaters)
+        self.set_state("SYNTHESIZE")
+        c_ids = [c.id for c in clusters]
+        winning_id = tally.winning_cluster_id or (c_ids[0] if c_ids else "cluster_1")
+        resolved_ids, llm_summary, synth_targets = await self._run_synthesis_llm(goal, winning_id, clusters)
+        synthesis = self.phase_engine.synthesize(
+            winning_id,
+            resolved_objection_ids=resolved_ids,
+            llm_summary=llm_summary,
+        )
+        if synth_targets:
+            synthesis["target_files"] = synth_targets
+
+        self.final_report = {
+            "run_id": self.run_id,
+            "mode": "swarm",
+            "n": self.n,
+            "goal": goal,
+            "swarm_worthiness": worth,
+            "winning_cluster": winning_id,
+            "synthesis": synthesis,
+            "tally": tally.__dict__,
+            "verifiability_badge": "high" if self.task_kind == "build" else "partial",
+        }
+
+        # If purely deliberative task, finalize assurance case and finish here
+        if self.task_kind != "build":
+            self.set_state("REPORTING")
+            self._finalize_assurance(goal)
+            self.events.emit("swarm.report_ready", {"bundle_ref": f"report_{self.run_id}"})
+            self.events.emit(
+                "result.final",
+                {
+                    "run_id": self.run_id,
+                    "status": "completed",
+                    "summary": synthesis.get("synthesis_summary", ""),
+                    "winning_cluster": winning_id,
+                    "unresolved_high_count": synthesis.get("unresolved_high_count", 0),
+                    "assurance_verdict": self.final_report.get("assurance_verdict"),
+                },
+            )
+            self.set_state("DONE")
+            return self.final_report
+
+        # Otherwise continue to Build Phase
+        return await self.run_build_phase(goal, synthesis)
+
+    def _finalize_assurance(self, goal: str) -> None:
+        assert self.phase_engine is not None
+        bundle = AssuranceCaseBuilder.build_and_sign(
+            run_id=self.run_id,
+            goal=goal,
+            report=self.final_report,
+            premortem_risks=list(self.phase_engine.selected_premortem_failures or []),
+            attestation_chain=self.attestations,
+            private_key_b64=self._priv_key,
+            public_key_b64=self._pub_key,
+        )
+        self.repo.save_assurance_case(
+            run_id=self.run_id,
+            passed=bundle.passed,
+            case_json=bundle.case_json,
+            markdown=bundle.markdown,
+            signature_b64=bundle.signature_b64,
+            public_key_b64=bundle.public_key_b64,
+        )
+        self.final_report["assurance_verdict"] = bundle.case["verdict"]
+        self.final_report["assurance_passed"] = bundle.passed
+        self.final_report["assurance_defeaters"] = bundle.case["defeaters"]
+        self.events.emit(
+            "assurance.case_ready",
+            {
+                "run_id": self.run_id,
+                "verdict": bundle.case["verdict"],
+                "passed": bundle.passed,
+                "defeaters_count": len(bundle.case["defeaters"]),
+                "attestation_count": bundle.case["attestation_count"],
+            },
+        )
+
+    async def _run_synthesis_llm(
+        self,
+        goal: str,
+        winning_id: str,
+        clusters: List[Any],
+    ) -> Tuple[set[str], Optional[str], List[str]]:
+        assert self.phase_engine is not None
+        winning_cluster = next((c for c in clusters if c.id == winning_id), clusters[0] if clusters else None)
+        high_crits = [
+            c for c in self.phase_engine.critiques
+            if c.get("severity") in ("high", "blocker")
+        ]
+        req = {
+            "alias": "lead",
+            "role": "synthesizer",
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "Synthesize the winning engineering proposal and address valid high critiques. "
+                        'Respond ONLY as JSON: {"summary": "...", "resolved_objection_ids": ["crit_..."], "target_files": []}'
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Goal: {goal}\nWinning cluster ({winning_id}): "
+                        f"{winning_cluster.summary if winning_cluster else ''}\n"
+                        f"High critiques: {json.dumps([{'id': c['critique_id'], 'objection': c['objection']} for c in high_crits])}"
+                    ),
+                },
+            ],
+            "max_tokens": 700,
+            "temperature": 0.2,
+        }
+        res = await self.llm_caller(req, agent_id="M0", role="synthesizer")
+        raw = res.content if hasattr(res, "content") else str((res or {}).get("content", ""))
+        resolved: set[str] = set()
+        summary: Optional[str] = raw.strip() or None
+        target_files: List[str] = []
+        try:
+            m = re.search(r"\{.*\}", raw, re.DOTALL)
+            if m:
+                parsed = json.loads(m.group(0))
+                if parsed.get("summary"):
+                    summary = str(parsed["summary"])
+                if isinstance(parsed.get("resolved_objection_ids"), list):
+                    valid_ids = {c["critique_id"] for c in high_crits}
+                    resolved = {str(cid) for cid in parsed["resolved_objection_ids"] if str(cid) in valid_ids}
+                if isinstance(parsed.get("target_files"), list):
+                    target_files = [str(tf) for tf in parsed["target_files"] if str(tf).strip()]
+        except Exception:
+            pass
+        return resolved, summary, target_files
+
+    async def run_build_phase(self, goal: str, synthesis: Dict[str, Any]) -> Dict[str, Any]:
+        """Runs Plan Review -> Contracting -> Real Coder/Tester Build -> L0..L2 & Mutation Gate -> Integrating."""
+        await self._check_gates()
+        self.set_state("PLAN_REVIEW")
+        self.cells = self.planner.plan_cells_from_synthesis(self.run_id, goal, synthesis)
+
+        plan_md = f"Planned {len(self.cells)} verified build cells."
+        dag = [{"id": c.cell_id, "deps": [], "write_set": c.write_set} for c in self.cells]
+        estimate = RunEstimator.calculate_estimate(
+            n=self.n,
+            task_kind=self.task_kind,
+            cells_count=len(self.cells),
+            capacity_map=self.capacity_map,
+        ).to_dict()
+
+        self.events.emit("plan.review_requested", {
+            "run_id": self.run_id,
+            "dag": dag,
+            "plan_md": plan_md,
+            "team_summary": f"Assigned {self.n} agents across {len(self.cells)} cell(s)",
+            "estimate": estimate,
+        })
+
+        self.plan_approval_event = asyncio.Event()
+        if self.interactive and not self.auto_approve_plans:
+            try:
+                await asyncio.wait_for(self.plan_approval_event.wait(), timeout=300.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                pass
+        self.events.emit("plan.approved", {"run_id": self.run_id, "plan_version": 1})
+
+        await self._check_gates()
+        self.set_state("CONTRACTING")
+        for cell in self.cells:
+            self.repo.record_cell(
+                cell.cell_id, self.run_id, cell.title, cell.difficulty,
+                cell.verifiable, cell.write_set, cell.contract, cell.token_cap
+            )
+
+        self.set_state("BUILD")
+        coder = CoderAgent(
+            agent_id="coder_1",
+            role="coder",
+            tier="code",
+            model=self.seats[0].model if self.seats else "default",
+            family=self.seats[0].family if self.seats else "qwen",
+            temperature=0.2,
+            bus=self.bus,
+            blackboard=self.blackboard,
+            events=self.events,
+            call_fn=self.llm_caller,
+        )
+        tester = TesterAgent(
+            agent_id="tester_1",
+            role="tester",
+            tier="qa",
+            model=self.seats[-1].model if self.seats else "default",
+            family=self.seats[-1].family if self.seats else "llama",
+            temperature=0.2,
+            bus=self.bus,
+            blackboard=self.blackboard,
+            events=self.events,
+            call_fn=self.llm_caller,
+        )
+
+        cell_patches: Dict[str, Any] = {}
+        verified_cells = 0
+        for cell in self.cells:
+            await self._check_gates()
+            target_file = cell.write_set[0] if cell.write_set else "solution.py"
+            existing_code = ""
+            try:
+                target_abs = assert_path_in_scope(self.root_path, target_file)
+                if target_abs.is_file():
+                    existing_code = target_abs.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                existing_code = ""
+
+            cand_id = f"cand_{cell.cell_id}_1"
+            proposal = await coder.propose_patch(
+                cell_id=cell.cell_id,
+                files=cell.write_set,
+                contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
+                round_no=1,
+                run_id=self.run_id,
+                existing_code=existing_code,
+                goal=goal,
+            )
+            authored_tests = await tester.author_tests(
+                cell_id=cell.cell_id,
+                contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
+                round_no=1,
+                run_id=self.run_id,
+            )
+            # Combine executable tests from contract if present, else tester-authored pytest code
+            exec_tests = [t for t in (cell.acceptance_tests or []) if "def test_" in t or "assert " in t]
+            tests_for_verify = exec_tests or authored_tests
+
+            patch_code = str(proposal.get("code", ""))
+            patch_diff = str(proposal.get("patch_diff", ""))
+            touched_files = list(proposal.get("files") or cell.write_set)
+
+            # Real L0..L2 Verification (fail closed on missing tests or failed execution)
+            v_res = self.verifier.verify_candidate(
+                cand_id=cand_id,
+                patch_code=patch_code,
+                patch_diff=patch_diff,
+                touched_files=touched_files,
+                write_set=cell.write_set,
+                acceptance_tests=tests_for_verify,
+            )
+
+            mutation_res = None
+            if v_res.passes_l2 and target_file.endswith(".py") and tests_for_verify:
+                named_tests = [(f"test_{i}", t) for i, t in enumerate(tests_for_verify)]
+                mutation_res = run_mutation_gate(
+                    patch_code,
+                    named_tests,
+                    runner=self.verifier.test_runner,
+                    min_score=0.5,
+                    max_mutants=6,
+                )
+
+            cross_rate = 1.0 if v_res.passes_l2 else 0.0
+            score_res = self.scorer.score_candidate(
+                cand_id=cand_id,
+                cross_exam_pass_rate=cross_rate,
+                cluster_support=1.0,
+                diff_lines=max(1, len(patch_diff.splitlines())),
+                has_scope_violation=v_res.touches_out_of_bounds,
+            )
+            cand_status = "verified" if v_res.passes_l2 else "rejected"
+            if v_res.passes_l2:
+                verified_cells += 1
+                self.events.emit("validation.passed", {"cell_id": cell.cell_id, "cand_id": cand_id})
+            else:
+                self.events.emit(
+                    "validation.failed",
+                    {"cell_id": cell.cell_id, "cand_id": cand_id, "error": v_res.error_message or "verification_failed"},
+                )
+
+            self.repo.record_candidate(
+                cand_id=cand_id,
+                cell_id=cell.cell_id,
+                agent_id=coder.agent_id,
+                round_no=1,
+                patch=patch_diff,
+                reason=str(proposal.get("reason", f"Implements {cell.title}")),
+                linked_check=str(proposal.get("linked_check", "authored_tests")),
+                l0=1 if v_res.l0_passed else 0,
+                l1=1 if v_res.l1_passed else 0,
+                l2=1 if v_res.l2_passed else 0,
+                cross_pass=cross_rate,
+                score=score_res.total_score,
+                status=cand_status,
+            )
+            cell_patches[cell.cell_id] = {
+                "cand_id": cand_id,
+                "patch": patch_diff,
+                "code": patch_code,
+                "reason": str(proposal.get("reason", "")),
+                "verified": v_res.passes_l2,
+                "l0": v_res.l0_passed,
+                "l1": v_res.l1_passed,
+                "l2": v_res.l2_passed,
+                "error": v_res.error_message,
+                "mutation_score": mutation_res.mutation_score if mutation_res else None,
+                "quarantined_tests": mutation_res.quarantined_tests if mutation_res else [],
+                "score": score_res.total_score,
+            }
+
+        self.set_state("INTEGRATING")
+        integration_state = "merged" if (self.cells and verified_cells == len(self.cells)) else "partial_or_rejected"
+        self.events.emit("swarm.integration", {"state": integration_state, "verified_cells": verified_cells, "total_cells": len(self.cells)})
+
+        self.set_state("FINAL_VERIFY")
+        self.set_state("REPORTING")
+        self.final_report["cell_patches"] = cell_patches
+        self.final_report["verified_cells"] = verified_cells
+        self.final_report["total_cells"] = len(self.cells)
+        self.final_report["verifiability_badge"] = "high" if (self.cells and verified_cells == len(self.cells)) else "degraded"
+        self._finalize_assurance(goal)
+        self.events.emit("swarm.report_ready", {"bundle_ref": f"report_{self.run_id}"})
+        self.events.emit(
+            "result.final",
+            {
+                "run_id": self.run_id,
+                "status": "completed" if verified_cells == len(self.cells) else "partial",
+                "verified_cells": verified_cells,
+                "total_cells": len(self.cells),
+                "assurance_verdict": self.final_report.get("assurance_verdict"),
+            },
+        )
+        self.set_state("DONE")
+        return self.final_report
+
+    # Steering (WP-08 / C1: cooperates via _pause_gate & cancelled flag)
+    def steer(self, command_type: str, args: Optional[Dict[str, Any]] = None) -> None:
+        if command_type == "pause":
+            self.paused = True
+            self._pause_gate.clear()
+            self.set_state("PAUSED")
+            self.events.emit("run.pause_requested", {"run_id": self.run_id})
+            try:
+                asyncio.get_running_loop().create_task(self._steer_pause())
+            except RuntimeError:
+                pass
+        elif command_type == "resume":
+            self.paused = False
+            self._pause_gate.set()
+            self.set_state("RUNNING")
+            self.events.emit("run.resumed", {"run_id": self.run_id})
+            try:
+                asyncio.get_running_loop().create_task(self._steer_resume())
+            except RuntimeError:
+                pass
+        elif command_type == "cancel":
+            self.cancelled = True
+            self.paused = False
+            self._pause_gate.set()
+            self.set_state("CANCELLED")
+            self.events.emit("run.cancelled", {"run_id": self.run_id})
+        elif command_type == "approve_plan":
+            if hasattr(self, "plan_approval_event"):
+                self.plan_approval_event.set()
+
+    async def _steer_pause(self) -> None:
+        self.set_state("PAUSING")
+        await self.zero_in_flight_event.wait()
+        self.set_state("PAUSED")
+        self.events.emit("run.paused", {"run_id": self.run_id})
+
+    async def _steer_resume(self) -> None:
+        self.set_state("RUNNING")

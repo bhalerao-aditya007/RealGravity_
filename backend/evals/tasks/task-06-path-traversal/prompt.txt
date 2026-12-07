@@ -1,0 +1,1 @@
+Harden safe_join(base_dir: str, rel_path: str) in safe_path.py to resolve both paths, prevent '..' directory escapes, reject absolute rel_path, and avoid sibling-prefix bypasses like '/app_secret' matching '/app'. Raise ValueError on traversal attempts.

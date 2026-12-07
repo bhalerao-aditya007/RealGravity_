@@ -1,0 +1,53 @@
+# One entry = one rate-limit bucket family. A provider is only active if its key env var is set.
+# !! The numbers below are conservative starting limits; the gateway adjusts dynamically from
+#    x-ratelimit-* / retry-after response headers. Never hardcode rate limits in Python code.
+global:
+  max_concurrency: 4       # in-flight LLM calls across ALL providers (this is gate.state.limit)
+  queue_max: 200
+  max_wait_s: 180          # queue wait before the caller gets 429 + Retry-After (GatewayBusy)
+  safety: 0.9              # use 90% of any configured rate
+
+groq:
+  base_url: https://api.groq.com/openai/v1
+  key_env: GROQ_API_KEY
+  rpm: 25
+  tpm: 7200
+  concurrency: 2
+  scope: per_model
+openrouter:
+  base_url: https://openrouter.ai/api/v1
+  key_env: OPENROUTER_API_KEY
+  rpm: 15
+  daily: 40
+  concurrency: 2
+  scope: per_key
+nvidia:
+  base_url: https://integrate.api.nvidia.com/v1
+  key_env: NVIDIA_API_KEY
+  rpm: 40
+  credits: 1000
+  concurrency: 4
+  scope: per_key
+google_ai_studio:
+  base_url: https://generativelanguage.googleapis.com/v1beta/openai
+  key_env: GOOGLE_AI_STUDIO_API_KEY
+  key_env_aliases: [GEMINI_API_KEY]
+  rpm: 15
+  tpm: 100000
+  concurrency: 2
+  scope: per_model
+go:
+  base_url: https://opencode.ai/zen/go/v1
+  key_env: GO_API_KEY
+  rpm: 30
+  window_usd: { five_hour: null, weekly: null }
+  concurrency: 3
+  scope: per_key
+ollama_local:
+  base_url: http://127.0.0.1:11434/v1
+  key_env: null
+  rpm: 600
+  tpm: 200000
+  concurrency: 1
+  scope: per_key
+  local_only: true

@@ -350,6 +350,32 @@ Format each file with:
       );
     }
 
+    const outputDir = path.resolve(process.cwd(), 'output', sanitizeFolderName(synthesisData.projectName));
+    fs.mkdirSync(outputDir, { recursive: true });
+
+    const savedSources: { title: string; url: string; verified: boolean }[] = [];
+    for (const f of synthesisData.files as { filename: string; content: string }[]) {
+      const safeName = path.basename(f.filename) || 'output.txt';
+      const targetPath = path.join(outputDir, safeName);
+      fs.writeFileSync(targetPath, f.content, 'utf-8');
+      savedSources.push({
+        title: safeName,
+        url: `file:///${targetPath.replace(/\\/g, '/')}`,
+        verified: true,
+      });
+    }
+
+    const specMd = [
+      `# ${synthesisData.summaryTitle}`,
+      '',
+      `> [SIMULATION DATA] Goal: ${goal}`,
+      '',
+      synthesisData.executiveSummary,
+      '',
+      '## Synthesized Deliverables',
+      ...savedSources.map((s) => `- \`${s.title}\``),
+    ].join('\n');
+
     // Phase 7: Complete
     emitEvent(run, 'swarm.phase', undefined, undefined, { phase: 'done', round: 1 });
 

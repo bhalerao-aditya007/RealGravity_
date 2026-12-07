@@ -1,8 +1,8 @@
-import { test, describe } from 'node:test';
+import { test, describe } from 'vitest';
 import assert from 'node:assert/strict';
-import { parseEvent, RiskLevel } from '../api/types.ts';
-import { generatePreMortemEvents } from '../mock/simulator.ts';
-import { getDefaultProfile, exportTeamProfile, importTeamProfile } from '../services/teamProfile.ts';
+import { parseEvent, RiskLevel } from '../api/types';
+import { generatePreMortemEvents } from '../mock/simulator';
+import { getDefaultProfile, exportTeamProfile, importTeamProfile } from '../services/teamProfile';
 
 const baseEnv = {
   seq: 1,

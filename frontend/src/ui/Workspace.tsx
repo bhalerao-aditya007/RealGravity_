@@ -25,8 +25,10 @@ export function Workspace() {
   const toast = useStore((s) => s.toast);
   const dev = useStore((s) => s.dev);
   const appMode = useStore((s) => s.appMode);
-  const premortem = useStore((s: any) => s.premortem);
-  const planReview = useStore((s: any) => s.planReview);
+  const swarmSize = useStore((s) => s.swarmSize);
+  const runId = useStore((s) => (s as any).currentRunId ?? s.runEvents[0]?.run_id ?? 'local');
+  const premortem = useStore((s) => s.premortem);
+  const planReview = useStore((s) => s.planReview);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -89,13 +91,30 @@ export function Workspace() {
           {(premortem?.active && premortem?.phase === 'selecting') && (
             <div className="absolute inset-0 z-30 pointer-events-none flex items-center justify-center">
               <div className="pointer-events-auto">
-                <PreMortemCard />
+                <PreMortemCard
+                  reasons={premortem.reasons}
+                  totalAgents={swarmSize}
+                  onSelect={(ids) => {
+                    useStore.getState().setPremortemSelected(ids);
+                    useStore.getState().setPremortemPhase('done');
+                    useStore.setState({ premortem: { ...useStore.getState().premortem, active: false } });
+                  }}
+                  onDismiss={() => {
+                    useStore.getState().setPremortemPhase('done');
+                    useStore.setState({ premortem: { ...useStore.getState().premortem, active: false } });
+                  }}
+                />
               </div>
             </div>
           )}
           {planReview?.active && (
             <div className="absolute inset-0 z-50 bg-ink/40 backdrop-blur-sm flex items-center justify-center pointer-events-auto">
-              <PlanReview />
+              <PlanReview
+                runId={runId}
+                onApprove={() => useStore.getState().approvePlan()}
+                onReplan={() => useStore.getState().clearPlanReview()}
+                onCancel={() => useStore.getState().clearPlanReview()}
+              />
             </div>
           )}
 

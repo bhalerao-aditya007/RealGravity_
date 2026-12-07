@@ -132,11 +132,12 @@ export function blueprintSwap(current: THREE.Material, fallback: THREE.Material)
 export const bpLineMat = bpMat;
 
 export type ThemeConfig = 'light' | 'dark' | 'blueprint' | 'warm';
-export function getThemeMaterials(theme: ThemeConfig): Record<string, THREE.MaterialParameters> {
+export type ThemeMaterialConfig = { color?: number; wireframe?: boolean; intensity?: number };
+export function getThemeMaterials(theme: ThemeConfig): Record<string, ThemeMaterialConfig> {
   switch (theme) {
     case 'light': return { wallSolid: { color: 0xffffff }, wood: { color: 0xd2b48c }, ambient: { intensity: 1.0, color: 0xffffff } };
     case 'dark': return { wallSolid: { color: 0x333333 }, wood: { color: 0x222222 }, ambient: { intensity: 0.3, color: 0x88bbff } };
-    case 'blueprint': return { wallSolid: { color: 0x0a192f }, wireframe: true, ambient: { intensity: 0.5, color: 0x00ffff } };
+    case 'blueprint': return { wallSolid: { color: 0x0a192f, wireframe: true }, ambient: { intensity: 0.5, color: 0x00ffff } };
     case 'warm': return { wallSolid: { color: 0xfffdd0 }, wood: { color: 0x8b5a2b }, ambient: { intensity: 0.8, color: 0xffbf00 } };
     default: return {};
   }

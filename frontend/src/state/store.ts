@@ -93,7 +93,7 @@ interface Store {
 }
 
 let logId = 0;
-export const useStore = create<Store>((set) => ({
+export const useStore = create<Store>((set, get) => ({
   phase: 'landing',
   goal: '', modelId: 'openrouter/google/gemma-4-31b-it:free', models: [], mode: 'live',
   view: '3d', night: false, flows: false, dev: false,
@@ -159,11 +159,11 @@ export const useStore = create<Store>((set) => ({
   setTheme: (theme) => set((s) => ({ teamProfile: { ...s.teamProfile, theme } })),
   setLogo: (logoDataUrl) => set((s) => ({ teamProfile: { ...s.teamProfile, logoDataUrl } })),
   setAutoApprovePlans: (autoApprovePlans) => set((s) => ({ settings: { ...s.settings, autoApprovePlans } })),
-  getAgentDisplayName: (agentId) => { const s = useStore.getState(); return s.teamProfile.agentNames[agentId] || s.agents[agentId]?.name || agentId; },
+  getAgentDisplayName: (agentId) => { const s = get(); return s.teamProfile.agentNames[agentId] || s.agents[agentId]?.name || agentId; },
 }));
 
 export const pushLog = (e: Envelope, text: string) => {
   const s = useStore.getState();
-  const log = [...s.log, { id: ++logId, ts_sim: e.ts_sim, type: e.type, text, agentId: e.agent_id, taskId: e.task_id }];
+  const log = [...s.log, { id: ++logId, ts_sim: e.ts_sim, type: e.type, text, agentId: e.agent_id ?? undefined, taskId: e.task_id ?? undefined }];
   useStore.setState({ log: log.length > 600 ? log.slice(log.length - 600) : log });
 };

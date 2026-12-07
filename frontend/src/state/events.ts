@@ -11,7 +11,7 @@ import { swarmDirector } from '@/swarm/directorRef';
 import { registerRole } from '@/swarm/roles';
 import { voteFx } from '@/swarm/IdeaBoard';
 
-const name = (id?: string) =>
+const name = (id?: string | null) =>
   useStore.getState().agents[id ?? '']?.name ??
   useStore.getState().swarm.agents[id ?? '']?.name ??
   id ??

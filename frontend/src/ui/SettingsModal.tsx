@@ -73,7 +73,7 @@ export function SettingsModal() {
               </p>
             </div>
           ) : (
-            <TeamStudio />
+            <TeamStudio onClose={() => setTab('general')} />
           )}
         </div>
       </motion.div>

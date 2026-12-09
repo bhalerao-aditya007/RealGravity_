@@ -51,12 +51,18 @@ function Lights({ layout }: { layout: HallLayout }) {
   );
 }
 
+const SWARM_DAY_SKY = new THREE.Color(0xf3ede2);
+const SWARM_NIGHT_SKY = new THREE.Color(0x14181f);
+
 function Sky() {
   const { scene } = useThree();
+  const lastNight = useRef<boolean | null>(null);
   useFrame(() => {
-    const want = new THREE.Color(useStore.getState().night ? 0x14181f : 0xf3ede2);
-    const cur = scene.background as THREE.Color | null;
-    if (!cur || !cur.equals(want)) scene.background = want;
+    const isNight = useStore.getState().night;
+    if (lastNight.current !== isNight) {
+      lastNight.current = isNight;
+      scene.background = isNight ? SWARM_NIGHT_SKY : SWARM_DAY_SKY;
+    }
   });
   return null;
 }

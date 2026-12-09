@@ -1,0 +1,1 @@
+Fix deep_merge(base, patch) in merge_mod.py to recursively merge nested dicts without mutating inputs and ignore unsafe keys ('__proto__', 'constructor', 'prototype').

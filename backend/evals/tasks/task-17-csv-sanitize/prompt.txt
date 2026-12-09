@@ -1,0 +1,1 @@
+Fix sanitize_csv_cell in csv_safe.py so cells starting with '=', '+', '-', '@', '\t', or '\r' (even after leading spaces) are prefixed with a single quote to neutralize spreadsheet formula injection.

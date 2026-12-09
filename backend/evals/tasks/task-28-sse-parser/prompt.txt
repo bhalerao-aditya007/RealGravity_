@@ -1,0 +1,1 @@
+Fix SSEParser in sse_mod.py to buffer partial chunks across feed(chunk) calls and emit complete event dicts ({'event': ..., 'data': ...}) separated by blank lines (\n\n or \r\n\r\n).

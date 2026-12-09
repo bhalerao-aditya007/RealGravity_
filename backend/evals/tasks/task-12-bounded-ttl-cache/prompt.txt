@@ -1,0 +1,1 @@
+Fix TTLCache in ttl_cache.py so get(key, now) returns None and evicts expired entries (now >= expires_at), and set(key, value, ttl_s, now) enforces max_size via LRU eviction.

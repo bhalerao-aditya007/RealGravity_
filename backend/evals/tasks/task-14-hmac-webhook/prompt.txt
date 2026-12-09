@@ -1,0 +1,1 @@
+Fix verify_signature in webhook.py to compute HMAC-SHA256 hex digest of payload bytes and compare with hmac.compare_digest (accepting optional 'sha256=' prefix), rejecting empty secrets.

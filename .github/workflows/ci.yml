@@ -20,6 +20,8 @@ jobs:
         run: python scripts/check_claims.py
       - name: Verify model registry
         run: python scripts/verify_models.py
+      - name: Run static security gate
+        run: python scripts/security_check.py
       - name: Run Python tests
         run: pytest bridge/tests -v --tb=short
 

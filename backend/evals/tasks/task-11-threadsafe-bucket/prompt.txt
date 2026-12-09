@@ -1,0 +1,1 @@
+Fix TokenBucket in bucket.py so acquire(tokens, now) refills at rate_per_s capped at capacity, uses a threading.Lock for thread safety, and rejects non-positive capacity/rate or negative tokens.

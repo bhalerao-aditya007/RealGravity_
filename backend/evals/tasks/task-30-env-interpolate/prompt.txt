@@ -1,0 +1,1 @@
+Fix interpolate_config(text, env, allowlist) in env_interp.py to expand ${VAR} ONLY when VAR is in allowlist and present in env (raising KeyError if missing or ValueError if not allowlisted).

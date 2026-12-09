@@ -1,0 +1,1 @@
+Fix matches_cron(expr, minute, hour) in cron_mod.py supporting '*', '*/n', ranges 'a-b', comma lists 'a,b', and exact integers for minute (0-59) and hour (0-23) in a 5-field cron.

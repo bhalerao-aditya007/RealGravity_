@@ -6,11 +6,15 @@ import { buildRig, Rig } from './AgentRig';
 import { useStore } from '@/state/store';
 import { cameraCtl } from './cameraCtl';
 
+const SHARED_PAUSE_GEO = new THREE.CapsuleGeometry(0.3, 1, 4, 8);
+const SHARED_PAUSE_MAT = new THREE.MeshBasicMaterial({ color: 0x888888, transparent: true, opacity: 0.5 });
+
 export function AgentsLayer() {
   const rigs = useRef(new Map<string, Rig>());
   const sceneRef = useRef<THREE.Group>(null);
   const { camera } = useThree();
   const camPos = useMemo(() => new THREE.Vector3(), []);
+  const tmpPos = useMemo(() => new THREE.Vector3(), []);
 
   useFrame((_, dt) => {
     const s = useStore.getState();
@@ -35,7 +39,7 @@ export function AgentsLayer() {
       let pauseMesh = rig.group.getObjectByName('pauseOverlay') as THREE.Mesh;
       if (isPaused) {
         if (!pauseMesh) {
-          pauseMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1, 4, 8), new THREE.MeshBasicMaterial({ color: 0x888888, transparent: true, opacity: 0.5 }));
+          pauseMesh = new THREE.Mesh(SHARED_PAUSE_GEO, SHARED_PAUSE_MAT);
           pauseMesh.name = 'pauseOverlay';
           pauseMesh.position.y = 0.8;
           rig.group.add(pauseMesh);
@@ -43,8 +47,6 @@ export function AgentsLayer() {
       } else {
         if (pauseMesh) {
           rig.group.remove(pauseMesh);
-          (pauseMesh.material as THREE.Material).dispose();
-          pauseMesh.geometry.dispose();
         }
       }
 
@@ -56,7 +58,7 @@ export function AgentsLayer() {
         rig.applyCustomColors({});
       }
 
-      const dist = camPos.distanceTo(new THREE.Vector3(rt.x, 1, rt.z));
+      const dist = camPos.distanceTo(tmpPos.set(rt.x, 1, rt.z));
       rig.group.visible = dist < s.settings.lodDist + 24;
       const activity = rt.celebrateT > 0 ? 'celebrate' : rt.activity;
       rig.update(rt.x, rt.z, rt.heading, {

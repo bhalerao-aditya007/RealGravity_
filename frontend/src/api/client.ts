@@ -47,6 +47,13 @@ export interface ApiClient {
   getDeliverables(runIdOrDir: string): Promise<{ files: Record<string, string> }>;
   getAssuranceCase(runId: string): Promise<any>;
   sendDirective(runId: string, prompt: string, system?: string): Promise<{ reply: string }>;
+  editPlan(runId: string, edits: Record<string, unknown>): Promise<any>;
+  replan(runId: string, feedback: string): Promise<any>;
+  runControl(runId: string, action: 'merge_branch' | 'discard_branch', branch: string): Promise<any>;
+  getProvidersHealth(): Promise<{ buckets: any[] }>;
+  profileProviders(): Promise<any>;
+  getTelemetry(): Promise<any>;
+  setTelemetryBudget(budgetCapUsd: number): Promise<any>;
   health(): Promise<boolean>;
 }
 
@@ -64,6 +71,11 @@ export class UnauthorizedError extends Error {
   }
 }
 
+let unauthorizedHandler: ((path: string) => void) | null = null;
+export function setUnauthorizedHandler(fn: ((path: string) => void) | null): void {
+  unauthorizedHandler = fn;
+}
+
 export class HttpClient implements ApiClient {
   private base = API_URL;
   private async req(path: string, init?: RequestInit) {
@@ -74,7 +86,10 @@ export class HttpClient implements ApiClient {
     };
     if (token) headers['Authorization'] = `Bearer ${token}`;
     const r = await fetch(this.base + path, { ...init, headers });
-    if (r.status === 401) throw new UnauthorizedError(path);
+    if (r.status === 401) {
+      unauthorizedHandler?.(path);
+      throw new UnauthorizedError(path);
+    }
     if (!r.ok) throw new Error(`${path} -> ${r.status}`);
     return r.json();
   }
@@ -111,6 +126,39 @@ export class HttpClient implements ApiClient {
     return this.req(`/api/runs/${encodeURIComponent(runId)}/directive`, {
       method: 'POST',
       body: JSON.stringify({ prompt, system }),
+    });
+  }
+  editPlan(runId: string, edits: Record<string, unknown>) {
+    return this.req(`/api/runs/${encodeURIComponent(runId)}/plan/edit`, {
+      method: 'POST',
+      body: JSON.stringify({ edits }),
+    });
+  }
+  replan(runId: string, feedback: string) {
+    return this.req(`/api/runs/${encodeURIComponent(runId)}/plan/replan`, {
+      method: 'POST',
+      body: JSON.stringify({ feedback }),
+    });
+  }
+  runControl(runId: string, action: 'merge_branch' | 'discard_branch', branch: string) {
+    return this.req(`/api/runs/${encodeURIComponent(runId)}/control`, {
+      method: 'POST',
+      body: JSON.stringify({ action, branch }),
+    });
+  }
+  getProvidersHealth() {
+    return this.req('/api/providers/health');
+  }
+  profileProviders() {
+    return this.req('/api/providers/profile', { method: 'POST' });
+  }
+  getTelemetry() {
+    return this.req('/api/telemetry');
+  }
+  setTelemetryBudget(budgetCapUsd: number) {
+    return this.req('/api/telemetry/budget', {
+      method: 'POST',
+      body: JSON.stringify({ budget_cap_usd: budgetCapUsd }),
     });
   }
   async health() {

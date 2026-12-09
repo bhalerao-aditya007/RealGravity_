@@ -115,7 +115,74 @@ class LiveEngine implements RunEngine {
   private stream: EventStream | null = null;
   private client: ApiClient = new HttpClient();
   private currentRunId: string | null = null;
+  private replayTimer: ReturnType<typeof setTimeout> | null = null;
+  private replayPaused = false;
+  private replaySpeed = 1;
+  private replayCursor = 0;
   replayTape: Envelope[] = [];
+
+  private clearReplayTimer() {
+    if (this.replayTimer) {
+      clearTimeout(this.replayTimer);
+      this.replayTimer = null;
+    }
+  }
+
+  private scheduleNextReplay() {
+    this.clearReplayTimer();
+    if (this.replayPaused || this.replayCursor >= this.replayTape.length) return;
+    const prev = this.replayCursor > 0 ? this.replayTape[this.replayCursor - 1] : null;
+    const next = this.replayTape[this.replayCursor];
+    let deltaMs = 250;
+    if (prev?.ts_real && next?.ts_real) {
+      const diff = Date.parse(next.ts_real) - Date.parse(prev.ts_real);
+      if (Number.isFinite(diff) && diff >= 0) {
+        deltaMs = Math.min(2500, Math.max(40, diff));
+      }
+    }
+    const delay = Math.max(20, Math.round(deltaMs / Math.max(0.25, this.replaySpeed)));
+    this.replayTimer = setTimeout(() => {
+      if (this.replayPaused || this.replayCursor >= this.replayTape.length) return;
+      const ev = this.replayTape[this.replayCursor++];
+      useStore.setState({ runEvents: this.replayTape.slice(0, this.replayCursor), replayIdx: this.replayCursor });
+      applyEvent(ev, false);
+      this.scheduleNextReplay();
+    }, delay);
+  }
+
+  private async startLiveReplay(goal: string) {
+    const st = useStore.getState();
+    let targetRunId = st.selectedReplayRunId;
+    if (!targetRunId) {
+      const runs = await this.client.getRuns();
+      const firstValid = Array.isArray(runs) ? runs.find((r: any) => r?.run_id) : null;
+      targetRunId = firstValid?.run_id ?? null;
+    }
+    let loaded: Envelope[] = [];
+    if (targetRunId) {
+      const res = await this.client.getEvents(targetRunId, 0, 1000);
+      loaded = (res?.events ?? []).map((e: any) => parseEvent(e)).filter(Boolean) as Envelope[];
+    }
+    if (!loaded.length) {
+      // Fallback to deterministic MockSimulator tape when no recorded live events exist yet
+      const mockSim = new MockSimulator(GOLDEN_GOAL);
+      const collected: Envelope[] = [];
+      mockSim.start((e) => {
+        const parsed = parseEvent(e);
+        if (parsed) collected.push(parsed);
+      });
+      mockSim.setSpeed(60);
+      for (let i = 0; i < 400; i++) mockSim.poll();
+      mockSim.stop();
+      loaded = collected;
+    }
+    this.replayTape = loaded;
+    this.replayCursor = 0;
+    this.replayPaused = false;
+    useStore.setState({ replayIdx: 0, replayPlaying: true, offline: false, demoMode: false, goal });
+    this.scheduleNextReplay();
+  }
+
   async start(goal: string) {
     this.stop();
     director.reset();
@@ -123,6 +190,10 @@ class LiveEngine implements RunEngine {
     this.replayTape = [];
     try {
       const st = useStore.getState();
+      if (st.mode === 'replay') {
+        await this.startLiveReplay(goal);
+        return;
+      }
       if (st.appMode === 'swarm') {
         const { rebuildSwarmDirector } = await import('@/swarm/directorRef');
         const { applyRoleColors } = await import('@/swarm/roles');
@@ -132,7 +203,12 @@ class LiveEngine implements RunEngine {
       const { run_id } = await this.client.createTask(
         goal,
         st.modelId,
-        { profile: st.profile, mode: st.appMode, swarm_size: st.swarmSize } as any
+        {
+          profile: st.profile,
+          mode: st.appMode,
+          swarm_size: st.swarmSize,
+          triage_override: st.triageOverride ?? undefined,
+        } as any
       );
       this.currentRunId = run_id;
       useStore.setState({ currentRunId: run_id } as any);
@@ -150,6 +226,7 @@ class LiveEngine implements RunEngine {
     }
   }
   stop() {
+    this.clearReplayTimer();
     if (this.currentRunId) {
       this.client.cancelTask(this.currentRunId).catch(() => {});
       this.currentRunId = null;
@@ -157,17 +234,40 @@ class LiveEngine implements RunEngine {
     this.stream?.stop();
     this.stream = null;
   }
-  setSpeed(f: number) { this.stream?.setSpeed(f); }
-  pause(p: boolean) { useStore.setState({ paused: p }); }
-  seek(_idx: number) { /* live runs are not scrubbable */ }
+  setSpeed(f: number) {
+    this.replaySpeed = f;
+    this.stream?.setSpeed(f);
+  }
+  pause(p: boolean) {
+    this.replayPaused = p;
+    useStore.setState({ paused: p, replayPlaying: !p });
+    if (!p && useStore.getState().mode === 'replay') this.scheduleNextReplay();
+  }
+  seek(idx: number) {
+    if (!this.replayTape.length) return;
+    this.clearReplayTimer();
+    director.reset();
+    useStore.getState().resetRun(useStore.getState().goal);
+    const clamped = Math.max(0, Math.min(idx, this.replayTape.length));
+    const slice = this.replayTape.slice(0, clamped);
+    for (const ev of slice) applyEvent(ev, true);
+    this.replayCursor = clamped;
+    useStore.setState({ runEvents: slice, replayIdx: clamped });
+    if (!this.replayPaused) this.scheduleNextReplay();
+  }
   respondPermission(requestId: string, decision: 'once' | 'always' | 'reject') {
     this.stream?.send({ type: 'permission.respond', request_id: requestId, decision });
   }
   runControl(action: 'merge_branch' | 'discard_branch', branch: string) {
+    if (this.currentRunId) {
+      this.client.runControl(this.currentRunId, action, branch).catch(() => {});
+    }
     this.stream?.send({ type: 'run.control', action, branch });
+    pushLogSafe(`${action === 'merge_branch' ? 'Merged' : 'Discarded'} branch ${branch}`);
   }
 }
 
+export const ambientEngine: RunEngine = new MockEngine();
 export const engine: RunEngine = USE_MOCK ? new MockEngine() : new LiveEngine();
 
 export async function haltEntireSystem() {

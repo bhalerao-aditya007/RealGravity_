@@ -3,8 +3,8 @@ Real OpenAI-compatible HTTP upstream client and Gateway factory reading
 config/models.yaml, config/providers.yaml, and settings.py.
 """
 from __future__ import annotations
-from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+import re
+from typing import Any, AsyncIterator, Callable, Dict, Optional
 import httpx
 import yaml
 from .clock import RealClock
@@ -15,8 +15,58 @@ from ..swarm.privacy.egress import DataClass, EgressFirewall
 from ..swarm.privacy.trust_registry import PrivacyMode
 
 
+def parse_reset_duration(raw: Optional[str]) -> Optional[float]:
+    """Parse provider reset headers like '1m20s', '45s', '250ms', or numeric seconds."""
+    if not raw:
+        return None
+    s = raw.strip().lower()
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        return float(s)
+    total = 0.0
+    matched = False
+    for val, unit in re.findall(r"(\d+(?:\.\d+)?)(ms|h|m|s)", s):
+        matched = True
+        num = float(val)
+        if unit == "ms":
+            total += num / 1000.0
+        elif unit == "s":
+            total += num
+        elif unit == "m":
+            total += num * 60.0
+        elif unit == "h":
+            total += num * 3600.0
+    return total if matched else None
+
+
+def extract_rate_limit_headers(headers: httpx.Headers) -> Dict[str, Any]:
+    """Extract dynamic RPM/TPM/remaining/reset metadata from OpenAI-compatible headers."""
+    out: Dict[str, Any] = {}
+    for hdr_name, out_key in (
+        ("x-ratelimit-limit-requests", "rpm"),
+        ("x-ratelimit-limit-tokens", "tpm"),
+    ):
+        val = headers.get(hdr_name)
+        if val and re.fullmatch(r"\d+(?:\.\d+)?", val.strip()):
+            out[out_key] = float(val.strip())
+    for hdr_name, out_key in (
+        ("x-ratelimit-remaining-requests", "remaining_requests"),
+        ("x-ratelimit-remaining-tokens", "remaining_tokens"),
+    ):
+        val = headers.get(hdr_name)
+        if val and re.fullmatch(r"\d+", val.strip()):
+            out[out_key] = int(val.strip())
+    for hdr_name, out_key in (
+        ("x-ratelimit-reset-requests", "reset_requests_s"),
+        ("x-ratelimit-reset-tokens", "reset_tokens_s"),
+    ):
+        parsed = parse_reset_duration(headers.get(hdr_name))
+        if parsed is not None:
+            out[out_key] = parsed
+    return out
+
+
 class OpenAICompatUpstream(Upstream):
-    def __init__(self, provider_urls: Dict[str, str], timeout_s: float = 15.0) -> None:
+    def __init__(self, provider_urls: Dict[str, str], timeout_s: float = 60.0) -> None:
         self.provider_urls = provider_urls
         self.timeout_s = timeout_s
 
@@ -83,7 +133,47 @@ class OpenAICompatUpstream(Upstream):
         usage = data.get("usage") or {}
         tokens_in = int(usage.get("prompt_tokens") or 0)
         tokens_out = int(usage.get("completion_tokens") or 0)
-        return UpstreamResponse(content=content, tokens_in=tokens_in, tokens_out=tokens_out, raw=data)
+        rate_limits = extract_rate_limit_headers(resp.headers)
+        return UpstreamResponse(
+            content=content,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            raw=data,
+            rate_limits=rate_limits,
+        )
+
+    async def stream_send(self, model: ModelSpec, request: dict) -> AsyncIterator[str]:
+        """Yield raw SSE `data: ...` lines from upstream OpenAI-compatible streaming endpoint."""
+        base_url = self.provider_urls.get(model.provider, "").rstrip("/")
+        if not base_url:
+            raise UpstreamError("notfound", msg=f"No base_url configured for provider {model.provider}")
+        is_local = model.provider in ("ollama_local", "local")
+        api_key = "" if is_local else get_provider_api_key(model.provider)
+        if not is_local and not api_key:
+            raise UpstreamError("auth", status=401, msg=f"Missing API key for provider {model.provider}")
+
+        headers = {"Content-Type": "application/json", "User-Agent": "RealGravity/0.2"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        if model.provider == "openrouter":
+            headers["HTTP-Referer"] = "https://github.com/realgravity"
+            headers["X-Title"] = "RealGravity"
+
+        payload: Dict[str, Any] = {
+            "model": model.upstream_id or model.id,
+            "messages": request.get("messages", []),
+            "max_tokens": int(request.get("max_tokens", 1024)),
+            "temperature": float(request.get("temperature", 0.3)),
+            "stream": True,
+        }
+        async with httpx.AsyncClient(timeout=self.timeout_s, trust_env=(not is_local)) as client:
+            async with client.stream("POST", f"{base_url}/chat/completions", headers=headers, json=payload) as resp:
+                if resp.status_code >= 400:
+                    body = await resp.aread()
+                    raise UpstreamError("server", status=resp.status_code, msg=body.decode("utf-8", errors="replace")[:200])
+                async for line in resp.aiter_lines():
+                    if line.startswith("data:"):
+                        yield line + "\n\n"
 
 
 def build_default_gateway(

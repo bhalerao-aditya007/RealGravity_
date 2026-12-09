@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 from .breaker import CircuitBreaker
 from .clock import Clock
@@ -39,6 +39,7 @@ class UpstreamResponse:
     tokens_in: int
     tokens_out: int
     raw: Any = None
+    rate_limits: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -299,6 +300,14 @@ class Gateway:
                     else:
                         lease.release(resp.tokens_in + resp.tokens_out)
                         lane.on_success()
+                        if getattr(resp, "rate_limits", None):
+                            rl = resp.rate_limits
+                            lane.learn_limits(
+                                rpm=rl.get("rpm"),
+                                tpm=rl.get("tpm"),
+                                remaining=rl.get("remaining_requests"),
+                                reset_s=rl.get("reset_requests_s") or rl.get("reset_tokens_s"),
+                            )
                         br.record_success()
                         restored_content = self.firewall.restore_response(resp.content)
                         resp = UpstreamResponse(
@@ -325,3 +334,69 @@ class Gateway:
         if isinstance(last, GatewayBusy):
             raise last
         raise AllModelsFailed(last, tried)
+
+    async def stream_chat(
+        self,
+        alias: str,
+        request: dict,
+        *,
+        priority: int = 3,
+        agent_id: str | None = None,
+        role: str = "worker",
+        run_id: str = "run_0",
+        data_class: DataClass | None = None,
+    ):
+        """Yield OpenAI-compatible SSE lines (`data: ...\\n\\n`) through EgressFirewall + Gateway."""
+        import json as _json
+        stream_fn = getattr(self.upstream, "stream_send", None)
+        chain = self.router.chain_for_request(alias, request.get("model"))
+        if callable(stream_fn):
+            est_in = self.estimator.estimate_messages(request.get("messages", []))
+            max_out = int(request.get("max_tokens", 1024))
+            for model in chain:
+                if model.provider in self.dead_providers or self._breaker(model).state == "dead":
+                    continue
+                if est_in + max_out > model.context * self.CONTEXT_USE:
+                    continue
+                try:
+                    filtered_msgs = self.firewall.filter_payload(
+                        provider=model.provider,
+                        model=model.id,
+                        key_id=f"env:{model.provider}",
+                        messages=request.get("messages", []),
+                        run_id=run_id,
+                        data_class=data_class,
+                    )
+                except EgressFirewallViolation:
+                    continue
+                safe_req = dict(request)
+                safe_req["messages"] = filtered_msgs
+                lane = self.lane_for(model)
+                lease = await lane.acquire(priority, est_in + max_out, self.max_wait_s)
+                try:
+                    async for line in stream_fn(model, safe_req):
+                        yield line
+                    lane.on_success()
+                    return
+                except Exception:
+                    continue
+                finally:
+                    lease.release(est_in)
+
+        resp = await self.call(
+            alias,
+            request,
+            priority=priority,
+            agent_id=agent_id,
+            role=role,
+            run_id=run_id,
+            data_class=data_class,
+        )
+        chunk = {
+            "id": f"chatcmpl-{run_id}",
+            "object": "chat.completion.chunk",
+            "model": request.get("model") or alias,
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": resp.content}, "finish_reason": "stop"}],
+        }
+        yield f"data: {_json.dumps(chunk)}\n\n"
+        yield "data: [DONE]\n\n"

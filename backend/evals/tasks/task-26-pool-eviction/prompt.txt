@@ -1,0 +1,1 @@
+Fix ConnPool in pool_mod.py to enforce max_size, return released connections for reuse, evict connections older than max_idle_s, and close/reset on release(broken=True).

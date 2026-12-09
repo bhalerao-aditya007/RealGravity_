@@ -1,0 +1,1 @@
+Fix render_badge in html_safe.py so both label and color attributes are safely HTML-escaped (escaping &, <, >, ", ') to prevent XSS.

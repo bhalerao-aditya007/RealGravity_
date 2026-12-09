@@ -120,3 +120,99 @@ async def test_office_runner_pause_and_execute(tmp_path, monkeypatch):
     assert "result.final" in types
     for ev in events:
         jsonschema.validate(instance=ev, schema=SCHEMA)
+
+
+@pytest.mark.asyncio
+async def test_office_runner_multifile_pytest_and_rework(tmp_path, monkeypatch):
+    monkeypatch.setenv("REALGRAVITY_OUTPUT_DIR", str(tmp_path))
+    repo = SwarmRepository(tmp_path / "office_rework.db")
+
+    def emit(rid, ev_type, payload, **kw):
+        return repo.append_event(rid, ev_type, payload, **kw)
+
+    code_calls = 0
+
+    async def fake_llm(req):
+        nonlocal code_calls
+        user_txt = req["messages"][-1]["content"]
+        sys_txt = req["messages"][0]["content"]
+        if '"tasks"' in user_txt:
+            return {"content": '{"tasks":[{"id":"T1","title":"Build API","owner":"backend"},{"id":"T2","title":"Run tests","owner":"qa"}]}'}
+        if "Rohan" in sys_txt:
+            code_calls += 1
+            if code_calls == 1:
+                # Simulate truncated JSON wrapper like the real bug we fixed
+                return {"content": '{"filename": "solution.py", "code": "def broken('}
+            return {
+                "content": (
+                    "=== FILE: app.py ===\n"
+                    "def add(a: int, b: int) -> int:\n"
+                    "    return a + b\n"
+                    "=== END FILE ===\n\n"
+                    "=== FILE: tests/test_app.py ===\n"
+                    "from app import add\n\n"
+                    "def test_add():\n"
+                    "    assert add(2, 3) == 5\n"
+                    "=== END FILE ===\n"
+                )
+            }
+        # QA (Nisha)
+        if "Local check passed: False" in user_txt:
+            return {"content": "VERDICT: FAIL\nCode was truncated and missing tests."}
+        assert "def test_add():" in user_txt
+        return {"content": "VERDICT: PASS\nAll files complete and pytest passed."}
+
+    runner = OfficeRunner("run_off_rework", "Build add module with tests", None, emit, llm_caller=fake_llm, max_rework=2)
+    res = await runner.run()
+    assert res["state"] == "DONE"
+    assert res["attempts"] == 2
+    assert set(res["files"]) == {"app.py", "tests/test_app.py"}
+    events = repo.get_events("run_off_rework")
+    types = [e["type"] for e in events]
+    assert "validation.failed" in types
+    assert "task.rework" in types
+    assert "runtime.stream" in types
+    assert "validation.passed" in types
+    for ev in events:
+        jsonschema.validate(instance=ev, schema=SCHEMA)
+
+
+@pytest.mark.asyncio
+async def test_office_runner_fails_honestly_when_rework_exhausted(tmp_path, monkeypatch):
+    monkeypatch.setenv("REALGRAVITY_OUTPUT_DIR", str(tmp_path))
+    repo = SwarmRepository(tmp_path / "office_fail.db")
+
+    def emit(rid, ev_type, payload, **kw):
+        return repo.append_event(rid, ev_type, payload, **kw)
+
+    async def fake_llm(req):
+        user_txt = req["messages"][-1]["content"]
+        sys_txt = req["messages"][0]["content"]
+        if '"tasks"' in user_txt:
+            return {"content": '{"tasks":[{"id":"T1","title":"Build","owner":"backend"},{"id":"T2","title":"Test","owner":"qa"}]}'}
+        if "Rohan" in sys_txt:
+            return {
+                "content": (
+                    "=== FILE: app.py ===\n"
+                    "def add(a, b):\n"
+                    "    return a - b\n"
+                    "=== END FILE ===\n"
+                    "=== FILE: tests/test_app.py ===\n"
+                    "from app import add\n"
+                    "def test_add():\n"
+                    "    assert add(2, 3) == 5\n"
+                    "=== END FILE ===\n"
+                )
+            }
+        return {"content": "VERDICT: FAIL\nTests are failing."}
+
+    runner = OfficeRunner("run_off_fail", "Build add module with tests", None, emit, llm_caller=fake_llm, max_rework=1)
+    res = await runner.run()
+    assert res["state"] == "FAILED"
+    events = repo.get_events("run_off_fail")
+    types = [e["type"] for e in events]
+    assert "validation.failed" in types
+    assert "task.failed" in types
+    assert "validation.passed" not in types
+    for ev in events:
+        jsonschema.validate(instance=ev, schema=SCHEMA)

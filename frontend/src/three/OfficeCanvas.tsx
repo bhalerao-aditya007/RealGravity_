@@ -103,21 +103,30 @@ function CameraRig({ ambient }: { ambient: boolean }) {
   );
 }
 
+const DAY_BG = new THREE.Color(0xf3ede2);
+const NIGHT_BG = new THREE.Color(0x14181f);
+const DAY_SUN = new THREE.Color(0xffe8c8);
+const NIGHT_SUN = new THREE.Color(0x8fa3c8);
+
 function Lights() {
   const sun = useRef<THREE.DirectionalLight>(null);
   const hemi = useRef<THREE.HemisphereLight>(null);
   const target = useRef<THREE.Object3D>(null);
+  const lastNight = useRef<boolean | null>(null);
   const { scene } = useThree();
   useEffect(() => { if (sun.current && target.current) { sun.current.target = target.current; scene.add(target.current); } }, [scene]);
   useFrame((_, dt) => {
-    const s = useStore.getState();
-    const nightMix = s.night ? 1 : 0;
+    const isNight = useStore.getState().night;
+    const nightMix = isNight ? 1 : 0;
     if (sun.current) {
       sun.current.intensity = THREE.MathUtils.lerp(sun.current.intensity, nightMix ? 0.12 : 1.35, dt * 2);
-      sun.current.color.set(nightMix ? 0x8fa3c8 : 0xffe8c8);
+      sun.current.color.copy(isNight ? NIGHT_SUN : DAY_SUN);
     }
     if (hemi.current) hemi.current.intensity = THREE.MathUtils.lerp(hemi.current.intensity, nightMix ? 0.28 : 0.55, dt * 2);
-    scene.background = new THREE.Color(nightMix ? 0x14181f : 0xf3ede2);
+    if (lastNight.current !== isNight) {
+      lastNight.current = isNight;
+      scene.background = isNight ? NIGHT_BG : DAY_BG;
+    }
   });
   const shadowSize = useStore((s) => s.settings.shadows);
   const mapSize = shadowSize === 'high' ? 4096 : shadowSize === 'med' ? 2048 : 1024;

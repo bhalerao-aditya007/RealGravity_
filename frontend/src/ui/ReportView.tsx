@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { useStore } from '@/state/store';
 import { Icon, I } from './Icons';
 import { fmtEffort } from '@/state/events';
-import { jsPDF } from 'jspdf';
+import { engine } from '@/state/engine';
 import { downloadProjectZip, downloadMarkdownReport, downloadSingleFile } from '@/services/projectBundle';
 import { HttpClient } from '@/api/client';
 import { PRODUCT_NAME } from '@/config/env';
@@ -40,7 +40,8 @@ export function ReportView() {
   const goal = useStore((s) => s.goal) || '';
   const agents = useStore((s) => s.agents);
   const tasks = useStore((s) => s.tasks);
-  const departments = useStore((s) => s.departments);
+  const checkpoint = useStore((s) => s.checkpoint);
+  const [branchStatus, setBranchStatus] = useState<'idle' | 'merged' | 'discarded'>('idle');
 
   const [activeTab, setActiveTab] = useState<'report' | 'files' | 'assurance'>('report');
   const [selectedFile, setSelectedFile] = useState<string>('');
@@ -100,6 +101,7 @@ export function ReportView() {
 
   const exportPdf = async () => {
     setBuilding(1);
+    const { jsPDF } = await import('jspdf');
     await wait(350); setBuilding(2);
     await wait(350); setBuilding(3);
     const doc = new jsPDF({ unit: 'pt', format: 'a4' });
@@ -212,12 +214,37 @@ export function ReportView() {
             <span className="font-semibold text-amber-700">Output Folder:</span>
             <span className="bg-paper px-2 py-0.5 rounded border border-ink/10">{localOutputDir}</span>
           </div>
-          <button
-            onClick={handleCopyPath}
-            className="text-[11px] font-heading font-medium text-amber-800 hover:text-amber-950 underline decoration-dotted"
-          >
-            {copied ? 'Path Copied!' : 'Copy Local Path'}
-          </button>
+          <div className="flex items-center gap-3">
+            {checkpoint?.branch && (
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-[10px] text-ink/60">{checkpoint.branch}</span>
+                {branchStatus === 'idle' ? (
+                  <>
+                    <button
+                      onClick={() => { engine.runControl('merge_branch', checkpoint.branch); setBranchStatus('merged'); }}
+                      className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[11px] font-heading hover:opacity-90"
+                    >
+                      Merge Branch
+                    </button>
+                    <button
+                      onClick={() => { engine.runControl('discard_branch', checkpoint.branch); setBranchStatus('discarded'); }}
+                      className="px-2 py-0.5 rounded bg-rose-600 text-white text-[11px] font-heading hover:opacity-90"
+                    >
+                      Discard
+                    </button>
+                  </>
+                ) : (
+                  <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-ink/10">{branchStatus}</span>
+                )}
+              </div>
+            )}
+            <button
+              onClick={handleCopyPath}
+              className="text-[11px] font-heading font-medium text-amber-800 hover:text-amber-950 underline decoration-dotted"
+            >
+              {copied ? 'Path Copied!' : 'Copy Local Path'}
+            </button>
+          </div>
         </div>
 
         {/* Tab Selector */}
@@ -295,7 +322,16 @@ export function ReportView() {
                       selectedFile === fk ? 'bg-[var(--accent)] text-white font-bold' : 'text-ink/75 hover:bg-ink/5'
                     }`}
                   >
-                    <span>{fk.endsWith('.tsx') || fk.endsWith('.ts') ? 'TS' : fk.endsWith('.json') ? '{}' : 'MD'}</span>
+                    <span>
+                      {fk.endsWith('.py') ? 'PY'
+                        : fk.endsWith('.tsx') || fk.endsWith('.ts') ? 'TS'
+                        : fk.endsWith('.jsx') || fk.endsWith('.js') ? 'JS'
+                        : fk.endsWith('.html') ? 'HTML'
+                        : fk.endsWith('.css') ? 'CSS'
+                        : fk.endsWith('.json') ? '{}'
+                        : fk.endsWith('.md') ? 'MD'
+                        : 'TXT'}
+                    </span>
                     <span className="truncate">{fk}</span>
                   </button>
                 ))}

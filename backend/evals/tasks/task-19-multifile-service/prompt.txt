@@ -1,0 +1,1 @@
+Refactor pkg_service/repo.py and pkg_service/service.py so UserService.create_user validates non-empty username, rejects duplicates with ValueError, and stores normalized lowercase usernames.

@@ -1,0 +1,1 @@
+Fix satisfies(version, constraint) in semver_mod.py supporting '=', '>=', '<=', '^' (caret same major), and '~' (tilde same major.minor) for X.Y.Z versions.

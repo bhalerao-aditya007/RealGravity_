@@ -1,0 +1,1 @@
+Fix topo_order(tasks) in scheduler.py where tasks is a dict {id: [deps]} to return deterministic lexicographical topological order and raise ValueError on cycles or missing dependencies.

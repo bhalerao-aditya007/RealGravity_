@@ -1,0 +1,1 @@
+Fix CASStore in cas_store.py so put(key, value, expected_version) increments version atomically and raises KeyError/ValueError on version mismatch instead of overwriting blindly.

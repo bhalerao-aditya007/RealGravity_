@@ -5,7 +5,7 @@ models:
   - { id: "groq/qwen/qwen3.8-27b",                                       provider: groq,       upstream_id: "qwen/qwen3.8-27b",                                       context: 8000 }
   - { id: "groq/openai/gpt-oss-120b",                                    provider: groq,       upstream_id: "openai/gpt-oss-120b",                                    context: 8000 }
   - { id: "groq/openai/gpt-oss-20b",                                     provider: groq,       upstream_id: "openai/gpt-oss-20b",                                     context: 8000 }
-  - { id: "openrouter/baidu/ernie-5.5-flash-preview:free",               provider: openrouter, upstream_id: "baidu/ernie-5.5-flash-preview:free",                   context: 128000 }
+  - { id: "openrouter/google/gemma-4-31b-it:free",                             provider: openrouter, upstream_id: "google/gemma-4-31b-it:free",                         context: 128000 }
   - { id: "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", provider: openrouter, upstream_id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", context: 128000 }
   - { id: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",           provider: openrouter, upstream_id: "nvidia/nemotron-3-ultra-550b-a55b:free",               context: 128000 }
   - { id: "nvidia/minimaxai/minimax-m3.1-flash",                         provider: nvidia,     upstream_id: "minimaxai/minimax-m3.1-flash",                         context: 128000 }
@@ -16,13 +16,13 @@ models:
   - { id: "go/glm-5.3-flash",                                            provider: go,         upstream_id: "glm-5.3-flash",                                          context: 128000 }
 
 aliases:                     # first = preferred; the rest are the failover chain (docs/MODEL_ROUTING §2)
-  triage:             ["groq/qwen/qwen3.8-27b", "openrouter/baidu/ernie-5.5-flash-preview:free", "nvidia/minimaxai/minimax-m3.1-flash"]
-  manager:            ["groq/openai/gpt-oss-120b", "openrouter/baidu/ernie-5.5-flash-preview:free", "nvidia/minimaxai/minimax-m3.1-flash", "go/deepseek-v4-pro"]
+  triage:             ["groq/qwen/qwen3.8-27b", "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "nvidia/minimaxai/minimax-m3.1-flash", "openrouter/google/gemma-4-31b-it:free"]
+  manager:            ["groq/openai/gpt-oss-120b", "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "nvidia/minimaxai/minimax-m3.1-flash", "openrouter/google/gemma-4-31b-it:free", "go/deepseek-v4-pro"]
   manager_escalation: ["groq/openai/gpt-oss-120b", "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", "nvidia/thinkingmachines/inkling-2-small"]
-  lead:               ["groq/qwen/qwen3.8-27b", "openrouter/baidu/ernie-5.5-flash-preview:free", "groq/openai/gpt-oss-120b", "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "nvidia/minimaxai/minimax-m3.1-flash"]
-  code:               ["groq/qwen/qwen3.8-27b", "groq/openai/gpt-oss-120b", "openrouter/baidu/ernie-5.5-flash-preview:free", "nvidia/minimaxai/minimax-m3.1-flash", "go/deepseek-v4-flash"]
-  fast:               ["groq/openai/gpt-oss-20b", "groq/qwen/qwen3.8-27b", "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "nvidia/stepfun-ai/step-5-preview"]
-  research:           ["openrouter/baidu/ernie-5.5-flash-preview:free", "groq/openai/gpt-oss-120b", "nvidia/minimaxai/minimax-m3.1-flash"]
-  qa:                 ["groq/qwen/qwen3.8-27b", "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "groq/openai/gpt-oss-20b", "nvidia/minimaxai/minimax-m3.1-flash"]
-  text:               ["openrouter/baidu/ernie-5.5-flash-preview:free", "groq/qwen/qwen3.8-27b", "nvidia/minimaxai/minimax-m3.1-flash", "go/glm-5.3-flash"]
+  lead:               ["groq/qwen/qwen3.8-27b", "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "groq/openai/gpt-oss-120b", "nvidia/minimaxai/minimax-m3.1-flash", "openrouter/google/gemma-4-31b-it:free"]
+  code:               ["groq/qwen/qwen3.8-27b", "groq/openai/gpt-oss-120b", "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "nvidia/minimaxai/minimax-m3.1-flash", "openrouter/google/gemma-4-31b-it:free", "go/deepseek-v4-flash"]
+  fast:               ["groq/openai/gpt-oss-20b", "groq/qwen/qwen3.8-27b", "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "nvidia/minimaxai/minimax-m3.1-flash"]
+  research:           ["openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "groq/openai/gpt-oss-120b", "nvidia/minimaxai/minimax-m3.1-flash", "openrouter/google/gemma-4-31b-it:free"]
+  qa:                 ["groq/qwen/qwen3.8-27b", "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "nvidia/minimaxai/minimax-m3.1-flash", "groq/openai/gpt-oss-20b", "openrouter/google/gemma-4-31b-it:free"]
+  text:               ["openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "groq/qwen/qwen3.8-27b", "nvidia/minimaxai/minimax-m3.1-flash", "openrouter/google/gemma-4-31b-it:free", "go/glm-5.3-flash"]
 # Providers whose key is missing are skipped automatically; if that empties a chain, use the single-provider playbooks (docs/MODEL_ROUTING §7).

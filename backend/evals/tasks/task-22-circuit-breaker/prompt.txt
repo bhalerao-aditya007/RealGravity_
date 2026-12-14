@@ -1,0 +1,1 @@
+Fix Breaker in breaker_mod.py to open after failure_threshold consecutive failures, transition to half-open after cooldown_s, allow one probe, and close on success or re-open on failure.

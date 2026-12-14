@@ -1,18 +1,24 @@
 """
-Python Control Plane Office Mode Runner (WP-08 / Approach B Layer 1):
-- Dynamic Manager DAG planning (OfficePlanSchema + 1-shot schema repair)
-- Topological parallel task execution across workers
-- Real L0..L2 verification via SandboxedTestRunner + VerificationPipeline
-- Optional live-repo git worktree execution (`workspace_mode="live_repo"`)
+Python Control Plane Office Mode Runner (WP-08 / Phase 1C).
+Implements two-stage triage (heuristic + sizing formula from triage.yaml),
+dynamic department/bay allocation with Department Leads, git branch/worktree
+checkpoints, multi-file coding, multi-language verification (AST + pytest +
+JS/TS checks), policy-driven break/compaction events, and interactive DAG editing.
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import re
+import shutil
+import subprocess
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import yaml
+
 from ..gateway.router import Gateway
 from ..gateway.schema_guard import (
     OfficeFilePatchSchema,
@@ -20,8 +26,8 @@ from ..gateway.schema_guard import (
     TesterTestsSchema,
     call_with_schema,
 )
-from ..settings import Settings
-from ..swarm.planner import assert_path_in_scope
+from ..settings import BRIDGE_ROOT, Settings
+from ..swarm.planner import assert_path_in_scope, validate_dag_acyclic
 from ..swarm.verify.pipeline import SandboxedTestRunner, VerificationPipeline
 from ..swarm.worktree import GitWorktreeManager
 
@@ -29,6 +35,272 @@ from ..swarm.worktree import GitWorktreeManager
 def _slugify(goal: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", goal).strip("-").lower()
     return slug[:36] or "realgravity-run"
+
+
+_FILE_BLOCK_RE = re.compile(
+    r"===\s*FILE:\s*([^\r\n=]+?)\s*===\s*\r?\n(.*?)(?:===\s*END FILE\s*===|(?====\s*FILE:)|\Z)",
+    re.DOTALL,
+)
+
+_BAY_DESKS: Dict[str, List[Dict[str, float]]] = {
+    "NW": [{"x": -10.0, "z": -4.0}, {"x": -12.0, "z": -1.0}, {"x": -8.0, "z": -1.0}],
+    "NE": [{"x": 10.0, "z": -4.0}, {"x": 12.0, "z": -1.0}, {"x": 8.0, "z": -1.0}],
+    "SW": [{"x": -10.0, "z": 5.0}, {"x": -12.0, "z": 8.0}, {"x": -8.0, "z": 8.0}],
+    "SE": [{"x": 10.0, "z": 5.0}, {"x": 12.0, "z": 8.0}, {"x": 8.0, "z": 8.0}],
+}
+
+_LEAD_NAMES: Dict[str, str] = {
+    "backend": "Aanya",
+    "frontend": "Kabir",
+    "research": "Maya",
+    "qa": "Nisha",
+    "data": "Dev",
+    "content": "Tara",
+}
+
+
+def _strip_code_fences(text: str) -> str:
+    s = text.strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```[a-zA-Z0-9_-]*\s*\r?\n?", "", s)
+        s = re.sub(r"\r?\n?```\s*$", "", s)
+    return s.strip()
+
+
+def _parse_generated_files(raw: str) -> Tuple[Dict[str, str], List[str]]:
+    """
+    Parse multi-file output from === FILE: path === blocks or JSON payloads.
+    Never silently dumps a broken JSON wrapper or <tool_call> into a .py file.
+    """
+    errors: List[str] = []
+    files: Dict[str, str] = {}
+    cleaned = _strip_code_fences(raw)
+
+    # 1. Explicit multi-file marker format: === FILE: path === ... === END FILE ===
+    matches = list(_FILE_BLOCK_RE.finditer(cleaned))
+    if matches:
+        for m in matches:
+            rel_path = m.group(1).strip().strip("`\"'").lstrip("/\\")
+            body = m.group(2)
+            if body.lstrip().startswith("```") and body.rstrip().endswith("```"):
+                body = _strip_code_fences(body)
+            if rel_path:
+                files[rel_path] = (body.rstrip() + "\n") if body.strip() else ""
+        last_match = matches[-1]
+        tail = cleaned[last_match.start():]
+        if "=== END FILE ===" not in tail:
+            errors.append(
+                f"Output truncated inside `{last_match.group(1).strip()}` (missing `=== END FILE ===`)."
+            )
+        return files, errors
+
+    # 2. JSON formats: {"files": [{"path": ..., "content": ...}]} or {"filename": ..., "code": ...}
+    json_candidate = cleaned
+    m_json = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    if m_json:
+        json_candidate = m_json.group(0)
+
+    if json_candidate.lstrip().startswith("{"):
+        try:
+            obj = json.loads(json_candidate)
+            if isinstance(obj, dict):
+                if isinstance(obj.get("files"), list):
+                    for item in obj["files"]:
+                        if isinstance(item, dict):
+                            p = str(item.get("path") or item.get("filename") or "").strip().lstrip("/\\")
+                            c = str(item.get("content") if item.get("content") is not None else item.get("code") or "")
+                            if p:
+                                files[p] = c.rstrip() + "\n"
+                elif obj.get("filename") or obj.get("code"):
+                    p = str(obj.get("filename") or "solution.py").strip().lstrip("/\\")
+                    c = str(obj.get("code") or "")
+                    if p:
+                        files[p] = c.rstrip() + "\n"
+                if files:
+                    return files, errors
+        except Exception as exc:
+            errors.append(f"Generated JSON payload was invalid or truncated: {exc}")
+            return {}, errors
+
+    # 3. Fallback: only accept an explicit fenced code block or syntactically valid Python
+    if "<tool_call>" in cleaned or "<function=" in cleaned:
+        errors.append("Model emitted <tool_call> instead of === FILE: ... === blocks.")
+        return {}, errors
+
+    had_fence = raw.strip().startswith("```")
+    if cleaned and not cleaned.lstrip().startswith("{"):
+        if had_fence:
+            files["solution.py"] = cleaned.rstrip() + "\n"
+            return files, errors
+        try:
+            ast.parse(cleaned)
+            files["solution.py"] = cleaned.rstrip() + "\n"
+            return files, errors
+        except SyntaxError:
+            pass
+
+    errors.append("No valid === FILE: ... === blocks could be parsed from the model response.")
+    return {}, errors
+
+
+def _parse_qa_verdict(qa_out: str) -> Tuple[bool, str]:
+    """Return (passed, summary_reason) from QA engineer response."""
+    text = qa_out or ""
+    verdict_match = re.search(r"(?:^|\n)\s*\**\s*VERDICT\s*:\s*\**\s*(PASS|FAIL)\b", text, re.IGNORECASE)
+    if verdict_match:
+        verdict = verdict_match.group(1).upper()
+        if verdict == "FAIL":
+            return False, "QA review returned VERDICT: FAIL"
+        return True, "QA review returned VERDICT: PASS"
+
+    if re.search(r"\bVerdict\s*:\s*FAIL\b", text, re.IGNORECASE) or re.search(
+        r"\bStatus\s*:\s*FAIL\b", text, re.IGNORECASE
+    ):
+        return False, "QA review reported FAIL"
+    return True, "QA review passed"
+
+
+def _goal_expects_tests(goal: str) -> bool:
+    lower = (goal or "").lower()
+    return any(tok in lower for tok in ("test", "tests", "pytest", "vitest", "unit test", "tdd", "verify"))
+
+
+def _is_test_file(rel_path: str) -> bool:
+    name = Path(rel_path).name
+    return (
+        (rel_path.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")))
+        or rel_path.endswith((".test.ts", ".test.tsx", ".spec.ts"))
+    )
+
+
+def compute_triage_plan(
+    goal: str,
+    override: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Two-stage triage sizing using bridge/config/triage.yaml and departments.yaml.
+    Emits valid TriageTaskClasses matching frontend/src/config/office.ts.
+    """
+    cfg_dir = BRIDGE_ROOT / "config"
+    triage_cfg = yaml.safe_load((cfg_dir / "triage.yaml").read_text(encoding="utf-8")) or {}
+    depts_cfg = yaml.safe_load((cfg_dir / "departments.yaml").read_text(encoding="utf-8")) or {}
+
+    lower = (goal or "").lower()
+    words = lower.split()
+
+    has_ui = any(k in lower for k in ("ui", "frontend", "react", "dashboard", "tailwind", "dark mode", "css", "page"))
+    has_api = any(k in lower for k in ("api", "rest", "auth", "backend", "server", "endpoint", "database", "sql", "cli", "python"))
+    has_research = any(k in lower for k in ("compare", "benchmark", "evaluate", "research", "analyze", "survey"))
+    has_docs = any(k in lower for k in ("readme", "summary", "summarize", "document", "report", "guide"))
+    has_data = any(k in lower for k in ("metric", "eval", "dataset", "csv", "chart", "analytics"))
+
+    if has_ui and has_api:
+        task_class = "code_fullstack"
+    elif has_ui:
+        task_class = "code_frontend"
+    elif has_api:
+        task_class = "code_backend"
+    elif has_research and (has_ui or has_api):
+        task_class = "hybrid"
+    elif has_research:
+        task_class = "research"
+    elif has_data:
+        task_class = "data_analysis"
+    elif has_docs and not (has_ui or has_api):
+        task_class = "text_gen"
+    else:
+        task_class = "code_backend"
+
+    # Heuristic factor scores (0..10)
+    scores = {
+        "scope": min(10.0, 2.0 + len(words) * 0.25 + (3.0 if (has_ui and has_api) else 0.0)),
+        "code": 7.0 if (has_ui or has_api) else (2.0 if has_docs else 5.0),
+        "research": 7.0 if has_research else 1.5,
+        "verify": 7.5 if _goal_expects_tests(goal) else 4.0,
+        "ambiguity": 5.0 if len(words) <= 8 else 3.5,
+        "depth": 6.5 if any(k in lower for k in ("auth", "security", "full", "microservice", "refactor")) else 4.0,
+    }
+    weights = triage_cfg.get("weights", {"scope": 4.0, "code": 3.5, "research": 3.0, "verify": 2.0, "ambiguity": 1.5, "depth": 2.0})
+    w_sum = sum(float(weights.get(k, 1.0)) for k in scores) or 1.0
+    complexity = 100.0 * sum(float(weights.get(k, 1.0)) * scores[k] for k in scores) / (10.0 * w_sum)
+
+    thresholds = triage_cfg.get("thresholds", {"light_below": 15, "heavy_from": 45})
+    if complexity < float(thresholds.get("light_below", 15)) or (task_class == "text_gen" and len(words) <= 10):
+        intensity = "light"
+    elif complexity >= float(thresholds.get("heavy_from", 45)) or task_class in ("code_fullstack", "hybrid"):
+        intensity = "heavy"
+    else:
+        intensity = "standard"
+
+    selected_dept_ids: List[str] = []
+    if has_ui:
+        selected_dept_ids.append("frontend")
+    if has_api or not (has_ui or has_research or has_docs or has_data):
+        selected_dept_ids.append("backend")
+    if has_research:
+        selected_dept_ids.append("research")
+    if has_data:
+        selected_dept_ids.append("data")
+    if has_docs and len(selected_dept_ids) < 3:
+        selected_dept_ids.append("content")
+    if _goal_expects_tests(goal) or task_class in ("code_backend", "code_fullstack", "code_frontend", "code_engine"):
+        if "qa" not in selected_dept_ids:
+            selected_dept_ids.append("qa")
+
+    if override:
+        if override.get("intensity") in ("light", "standard", "heavy"):
+            intensity = str(override["intensity"])
+        if isinstance(override.get("departments"), list) and override["departments"]:
+            selected_dept_ids = [str(d) for d in override["departments"] if str(d) in depts_cfg][:4] or selected_dept_ids
+
+    selected_dept_ids = selected_dept_ids[:4]
+    workers_cfg = triage_cfg.get("workers", {"per_c_divisor": 10, "min": 1, "max": 12})
+    raw_workers = max(len(selected_dept_ids), round(complexity / float(workers_cfg.get("per_c_divisor", 10))))
+    est_workers = max(int(workers_cfg.get("min", 1)), min(int(workers_cfg.get("max", 12)), raw_workers))
+
+    effort_tbl = triage_cfg.get("effort_s", {}).get(intensity, {"base": 600, "per_c": 60})
+    est_effort_s = int(effort_tbl.get("base", 600) + complexity * float(effort_tbl.get("per_c", 60)))
+
+    pace_cfg = triage_cfg.get("pace", {}).get(intensity, {"coffee": "on_compaction", "meals": False, "chats": "on_handoff", "pace": "normal"})
+    break_policy = {
+        "coffee": pace_cfg.get("coffee", "on_compaction"),
+        "meals": bool(pace_cfg.get("meals", False)),
+        "chats": pace_cfg.get("chats", "on_handoff"),
+        "pace": pace_cfg.get("pace", "normal"),
+    }
+
+    bays_cycle = ["NW", "NE", "SW", "SE"]
+    used_bays: set[str] = set()
+    departments: List[Dict[str, Any]] = []
+    for idx, did in enumerate(selected_dept_ids):
+        dcfg = depts_cfg.get(did, {})
+        bay = str(dcfg.get("preferred_bay") or bays_cycle[idx % 4])
+        if bay in used_bays:
+            for cand in bays_cycle:
+                if cand not in used_bays:
+                    bay = cand
+                    break
+        used_bays.add(bay)
+        departments.append({
+            "id": did,
+            "name": str(dcfg.get("name", did.capitalize())),
+            "bay": bay,
+            "hue": int(dcfg.get("hue", 200)),
+            "capability": str(dcfg.get("capability", "Execution")),
+            "lead_model": str(dcfg.get("lead_alias", "lead")),
+            "worker_model": str(dcfg.get("worker_alias", "code")),
+            "est_workers": max(1, est_workers // max(1, len(selected_dept_ids))),
+        })
+
+    return {
+        "task_class": task_class,
+        "intensity": intensity,
+        "est_effort_s": est_effort_s,
+        "est_workers": est_workers,
+        "rationale": f"C={complexity:.1f} ({intensity}); departments={[d['id'] for d in departments]} for: {goal[:72]}",
+        "break_policy": break_policy,
+        "departments": departments,
+    }
 
 
 class OfficeRunner:
@@ -40,9 +312,11 @@ class OfficeRunner:
         emit: Callable[..., Dict[str, Any]],
         settings: Optional[Settings] = None,
         llm_caller: Optional[Callable[[dict], Any]] = None,
-        *,
+        preferred_model: Optional[str] = None,
+        max_rework: int = 2,
+        triage_override: Optional[Dict[str, Any]] = None,
         root_path: Optional[Path | str] = None,
-        workspace_mode: Literal["output_dir", "live_repo"] = "output_dir",
+        workspace_mode: str = "output_dir",
         verifier: Optional[VerificationPipeline] = None,
     ) -> None:
         self.run_id = run_id
@@ -51,30 +325,39 @@ class OfficeRunner:
         self.emit = emit
         self.settings = settings or Settings.from_env()
         self.llm_caller = llm_caller
-        self.workspace_mode = workspace_mode
+        self.preferred_model = preferred_model
+        self.max_rework = max_rework
+        self.triage_override = triage_override
         self.root_path = Path(root_path).resolve() if root_path else None
-        self.output_dir = (
-            self.root_path
-            if (self.workspace_mode == "live_repo" and self.root_path is not None)
-            else (self.settings.workspace_root / f"{_slugify(goal)}_{run_id}")
-        )
-        self.verifier = verifier or VerificationPipeline(
-            test_runner=SandboxedTestRunner(
-                use_docker=getattr(self.settings, "docker_sandbox", False)
-            )
-        )
-        self.worktree_mgr = (
-            GitWorktreeManager(self.root_path, run_id)
-            if (self.workspace_mode == "live_repo" and self.root_path is not None)
-            else None
-        )
+        self.workspace_mode = workspace_mode
         self.pause_event = asyncio.Event()
         self.pause_event.set()
         self.cancelled = False
         self.state = "CREATED"
+        self.output_dir = (
+            self.root_path
+            if self.workspace_mode == "live_repo" and self.root_path is not None
+            else self.settings.workspace_root / f"{_slugify(goal)}_{run_id}"
+        )
         self.files: Dict[str, str] = {}
         self.metrics = {"llm_calls": 0, "tool_calls": 0, "tokens_in": 0, "tokens_out": 0}
         self.agents: Dict[str, Dict[str, Any]] = {}
+        self.agent_outputs: Dict[str, List[Dict[str, Any]]] = {}
+        self.blackboard_notes: List[Dict[str, Any]] = []
+        self.nodes: List[Dict[str, Any]] = []
+        self.edges: List[Dict[str, str]] = []
+        self.branches: Dict[str, str] = {}
+        self.checkpoint: Optional[Dict[str, str]] = None
+        self.replan_feedback: Optional[str] = None
+        self.verifier_runner = SandboxedTestRunner(use_docker=False, timeout_s=25.0)
+        self.verifier = verifier or VerificationPipeline(test_runner=self.verifier_runner)
+        self.worktree_mgr = (
+            GitWorktreeManager(self.root_path, run_id)
+            if self.workspace_mode == "live_repo" and self.root_path is not None
+            else None
+        )
+        self.triage_result: Dict[str, Any] = {}
+        self.final_report: Optional[Dict[str, Any]] = None
 
     def pause(self) -> None:
         self.pause_event.clear()
@@ -92,52 +375,94 @@ class OfficeRunner:
         self.state = "CANCELLED"
         self.emit(self.run_id, "run.cancelled", {"reason": "cancelled by operator"})
 
+    def edit_plan(self, edits: Dict[str, Any]) -> Dict[str, Any]:
+        """Mutate active DAG nodes/edges safely after acyclic validation."""
+        new_nodes = edits.get("nodes") if isinstance(edits.get("nodes"), list) else list(self.nodes)
+        new_edges = edits.get("edges") if isinstance(edits.get("edges"), list) else list(self.edges)
+        if not validate_dag_acyclic(new_nodes, new_edges):
+            raise ValueError("Edited DAG contains a cycle")
+        self.nodes = new_nodes
+        self.edges = new_edges
+        self.emit(
+            self.run_id,
+            "plan.updated",
+            {"reason": str(edits.get("reason") or "operator plan edit"), "nodes": self.nodes, "edges": self.edges},
+        )
+        return {"nodes": self.nodes, "edges": self.edges}
+
+    def replan(self, feedback: str) -> Dict[str, Any]:
+        """Record replan feedback and update pending/ready DAG tasks."""
+        self.replan_feedback = feedback
+        for node in self.nodes:
+            if node.get("status") in ("pending", "ready"):
+                node["description"] = f"{node['description']} [Replan: {feedback[:60]}]"
+        self.emit(self.run_id, "plan.replanned", {"run_id": self.run_id, "feedback": feedback})
+        self.emit(self.run_id, "plan.updated", {"reason": f"Replan: {feedback[:80]}", "nodes": self.nodes, "edges": self.edges})
+        return {"nodes": self.nodes, "edges": self.edges}
+
+    def run_branch_control(self, action: str, branch: str) -> Dict[str, Any]:
+        """Merge or discard a worker git branch inside output_dir when git is initialized."""
+        status = "merged" if action == "merge_branch" else "discarded"
+        if (self.output_dir / ".git").exists() and shutil.which("git"):
+            if action == "merge_branch":
+                subprocess.run(["git", "merge", "--no-ff", branch, "-m", f"Merge {branch}"], cwd=self.output_dir, capture_output=True, check=False)
+            else:
+                subprocess.run(["git", "branch", "-D", branch], cwd=self.output_dir, capture_output=True, check=False)
+        self.branches[branch] = status
+        return {"branch": branch, "status": status}
+
     async def _gate(self) -> None:
         await self.pause_event.wait()
         if self.cancelled:
             raise asyncio.CancelledError("Office run cancelled")
 
-    async def _raw_call(self, req: Dict[str, Any], *, alias: str, agent_id: str, role: str) -> Dict[str, Any]:
+    async def _schema_call(
+        self,
+        alias: str,
+        agent_id: str,
+        role: str,
+        request: Dict[str, Any],
+        schema: Any,
+    ) -> Any:
+        async def caller(req: Dict[str, Any]) -> Dict[str, Any]:
+            return await self._raw_call(req, alias=alias, agent_id=agent_id, role=role)
+
+        return await call_with_schema(caller, request, schema, max_repairs=1)
+
+    async def _raw_call(self, request: Dict[str, Any], *, alias: str, agent_id: str, role: str) -> Dict[str, Any]:
         await self._gate()
+        if self.preferred_model:
+            request = {**request, "model": request.get("model") or self.preferred_model}
         self.metrics["llm_calls"] += 1
         if self.llm_caller is not None:
-            res = self.llm_caller(req)
-            if asyncio.iscoroutine(res):
-                res = await res
-            content = res.content if hasattr(res, "content") else str((res or {}).get("content", ""))
-            t_in = int(getattr(res, "tokens_in", (res or {}).get("tokens_in", 200) if isinstance(res, dict) else 200))
-            t_out = int(getattr(res, "tokens_out", (res or {}).get("tokens_out", 200) if isinstance(res, dict) else 200))
-            self.metrics["tokens_in"] += t_in
-            self.metrics["tokens_out"] += t_out
-            return {"content": content, "tokens_in": t_in, "tokens_out": t_out}
-        if self.gateway is not None:
-            resp = await self.gateway.call(
+            response = self.llm_caller(request)
+            if asyncio.iscoroutine(response):
+                response = await response
+            content = response.content if hasattr(response, "content") else str(
+                (response or {}).get("content", "") if isinstance(response, dict) else response or ""
+            )
+            tokens_in = int(getattr(response, "tokens_in", response.get("tokens_in", 0) if isinstance(response, dict) else 0))
+            tokens_out = int(getattr(response, "tokens_out", response.get("tokens_out", 0) if isinstance(response, dict) else 0))
+        elif self.gateway is not None:
+            response = await self.gateway.call(
                 alias,
-                req,
-                priority=1 if role == "manager" else 3,
+                request,
                 agent_id=agent_id,
                 role=role,
                 run_id=self.run_id,
             )
-            self.metrics["tokens_in"] += resp.tokens_in
-            self.metrics["tokens_out"] += resp.tokens_out
-            return {"content": resp.content, "tokens_in": resp.tokens_in, "tokens_out": resp.tokens_out}
-        raise RuntimeError("No LLM gateway configured for OfficeRunner")
+            content = response.content
+            tokens_in = int(response.tokens_in)
+            tokens_out = int(response.tokens_out)
+        else:
+            raise RuntimeError("No LLM gateway configured for OfficeRunner")
+        self.metrics["tokens_in"] += tokens_in
+        self.metrics["tokens_out"] += tokens_out
+        self._emit_agent_metrics(agent_id, tokens_added=tokens_in + tokens_out)
+        return {"content": content, "tokens_in": tokens_in, "tokens_out": tokens_out}
 
-    async def _call_llm(self, alias: str, agent_id: str, role: str, prompt: str, system: str) -> str:
-        req = {
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": prompt},
-            ],
-            "max_tokens": 1400,
-            "temperature": 0.25,
-        }
-        res = await self._raw_call(req, alias=alias, agent_id=agent_id, role=role)
-        return str(res.get("content", ""))
-
-    async def _plan_dag(self) -> List[Dict[str, Any]]:
-        req = {
+    async def _plan_live_dag(self) -> List[Dict[str, Any]]:
+        request = {
             "messages": [
                 {"role": "system", "content": "You are Diya, engineering manager. Output compact valid JSON matching OfficePlanSchema."},
                 {
@@ -152,42 +477,542 @@ class OfficeRunner:
             "temperature": 0.2,
         }
         try:
-            plan = await call_with_schema(
-                lambda r: self._raw_call(r, alias="manager", agent_id="M0", role="manager"),
-                req,
-                OfficePlanSchema,
-                max_repairs=1,
-            )
-            nodes: List[Dict[str, Any]] = []
-            for idx, t in enumerate(plan.tasks):
-                owner = t.owner if t.owner in ("backend", "qa") else ("qa" if "test" in t.title.lower() or "verify" in t.title.lower() else "backend")
+            plan = await self._schema_call("manager", "M0", "manager", request, OfficePlanSchema)
+            nodes = []
+            for idx, task in enumerate(plan.tasks):
+                owner = task.owner if task.owner in ("backend", "qa") else (
+                    "qa" if any(word in task.title.lower() for word in ("test", "verify")) else "backend"
+                )
                 nodes.append({
-                    "id": t.id,
+                    "id": task.id,
                     "parent_id": "M0",
-                    "description": t.title,
+                    "description": task.title,
                     "owner_role": owner,
                     "assigned_agent": "W_qa_0" if owner == "qa" else f"W_backend_{idx % 2}",
-                    "status": "ready" if not t.depends_on else "pending",
+                    "status": "ready" if not task.depends_on else "pending",
                     "priority": idx + 1,
-                    "depends_on": list(t.depends_on),
-                    "files": list(t.files) or ["solution.py"],
+                    "depends_on": list(task.depends_on),
+                    "files": list(task.files) or ["solution.py"],
                     "attempts": 0,
                     "progress_pct": 0,
                     "est_effort_s": 300 if owner == "qa" else 600,
                 })
-            return nodes
+            if nodes and validate_dag_acyclic(
+                nodes,
+                [{"from": dep, "to": node["id"]} for node in nodes for dep in node["depends_on"]],
+            ):
+                return nodes
         except Exception:
-            return [
+            pass
+        return [
+            {
+                "id": "T1", "parent_id": "M0", "description": f"Implement solution for: {self.goal[:80]}",
+                "owner_role": "backend", "assigned_agent": "W_backend_0", "status": "ready",
+                "priority": 1, "depends_on": [], "files": ["solution.py"], "attempts": 0,
+                "progress_pct": 0, "est_effort_s": 600,
+            },
+            {
+                "id": "T2", "parent_id": "M0", "description": "Verify implementation with unit checks",
+                "owner_role": "qa", "assigned_agent": "W_qa_0", "status": "pending",
+                "priority": 2, "depends_on": ["T1"], "files": ["solution.py"], "attempts": 0,
+                "progress_pct": 0, "est_effort_s": 300,
+            },
+        ]
+
+    async def _run_live_code_task(self, node: Dict[str, Any], target_dir: Path) -> None:
+        task_id = str(node["id"])
+        agent_id = str(node["assigned_agent"])
+        filename = str((node.get("files") or ["solution.py"])[0])
+        target = assert_path_in_scope(target_dir, filename)
+        existing = target.read_text(encoding="utf-8", errors="replace")[:2500] if target.is_file() else ""
+        self.emit(self.run_id, "task.assigned", {"task_id": task_id, "agent_id": agent_id, "from_agent_id": "M0"}, agent_id=agent_id, task_id=task_id)
+        self.emit(self.run_id, "task.started", {"task_id": task_id, "agent_id": agent_id}, agent_id=agent_id, task_id=task_id)
+        request = {
+            "messages": [
+                {"role": "system", "content": "You are an engineer in RealGravity. Output valid JSON only."},
+                {
+                    "role": "user",
+                    "content": (
+                        f'Task ({task_id}): {node["description"]}\nGoal: "{self.goal}"\nTarget filename: {filename}\n'
+                        f"Existing content:\n```\n{existing}\n```\n"
+                        f'Respond as JSON {{"filename":"{filename}","code":"...","summary":"..."}}'
+                    ),
+                },
+            ],
+            "max_tokens": 1600,
+            "temperature": 0.2,
+        }
+        patch = await self._schema_call("code", agent_id, "worker", request, OfficeFilePatchSchema)
+        rel_path = str(patch.filename).strip().lstrip("/\\") or filename
+        target = assert_path_in_scope(target_dir, rel_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(patch.code, encoding="utf-8")
+        self.files[rel_path] = patch.code
+        self.metrics["tool_calls"] += 1
+        self.emit(
+            self.run_id,
+            "file.edit",
+            {"agent_id": agent_id, "path": rel_path, "line_ranges": [[1, max(1, len(patch.code.splitlines()))]]},
+            agent_id=agent_id,
+            task_id=task_id,
+        )
+        self.emit(self.run_id, "task.completed", {"task_id": task_id, "result_preview": f"Wrote {rel_path}"}, agent_id=agent_id, task_id=task_id)
+
+    async def _run_live_qa_task(self, node: Dict[str, Any]) -> str:
+        task_id = str(node["id"])
+        agent_id = str(node["assigned_agent"])
+        self.emit(self.run_id, "task.assigned", {"task_id": task_id, "agent_id": agent_id, "from_agent_id": "M0"}, agent_id=agent_id, task_id=task_id)
+        self.emit(self.run_id, "task.started", {"task_id": task_id, "agent_id": agent_id}, agent_id=agent_id, task_id=task_id)
+        preview = "\n\n".join(f"### {name}\n```\n{source[:1500]}\n```" for name, source in self.files.items())
+        request = {
+            "messages": [
+                {"role": "system", "content": "You are Nisha, QA engineer. Output valid JSON: {\"tests\": [\"def test_...(): ...\"]}. Never use assert True."},
+                {"role": "user", "content": f"Author pytest unit tests for goal `{self.goal}` covering these files:\n{preview}"},
+            ],
+            "max_tokens": 900,
+            "temperature": 0.2,
+        }
+        parsed = await self._schema_call("qa", agent_id, "qa", request, TesterTestsSchema)
+        tests = [test for test in parsed.tests if test.strip()]
+        ok, error = self.verifier.verify_workspace(self.files, tests)
+        summary = await self._call_llm(
+            "qa", agent_id, "qa",
+            f"Summarize verification risks/checks for goal `{self.goal}`:\n{preview}",
+            "You are Nisha, QA engineer. Summarize real risks or checks.",
+        )
+        if ok:
+            self.emit(self.run_id, "validation.passed", {"task_id": task_id, "validator": "l0_l2_qa"}, agent_id=agent_id, task_id=task_id)
+        else:
+            self.emit(self.run_id, "validation.failed", {"task_id": task_id, "validator": "l0_l2_qa", "error": error or ""}, agent_id=agent_id, task_id=task_id)
+        self.emit(self.run_id, "task.completed", {"task_id": task_id, "result_preview": summary[:120]}, agent_id=agent_id, task_id=task_id)
+        return summary
+
+    async def _run_live_repo(self) -> Dict[str, Any]:
+        started = time.time()
+        self.state = "RUNNING"
+        self.emit(self.run_id, "task.created", {"goal": self.goal})
+        try:
+            if self.worktree_mgr is None:
+                raise RuntimeError("live_repo mode requires root_path")
+            triage_payload = compute_triage_plan(self.goal, override=self.triage_override)
+            self.triage_result = triage_payload
+            self.emit(self.run_id, "task.triaged", triage_payload)
+            self._pin_note("M0", "triage", triage_payload["rationale"])
+            checkpoint = self.worktree_mgr.setup_run_branch()
+            self.emit(self.run_id, "run.checkpoint", checkpoint)
+            roster = [
+                ({"id": "M0", "name": "Diya", "role": "manager", "department": None, "parent_id": None, "engine": {"kind": "llm", "label": "gateway:manager"}, "status": "WORKING", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 1}, {"x": 0.0, "z": -6.0}),
+                ({"id": "W_backend_0", "name": "Rohan", "role": "worker", "department": "backend", "parent_id": "M0", "engine": {"kind": "code", "label": "gateway:code"}, "status": "IDLE", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 11}, {"x": 4.0, "z": 2.0}),
+                ({"id": "W_backend_1", "name": "Vikram", "role": "worker", "department": "backend", "parent_id": "M0", "engine": {"kind": "code", "label": "gateway:code"}, "status": "IDLE", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 13}, {"x": 7.0, "z": 2.0}),
+                ({"id": "W_qa_0", "name": "Nisha", "role": "worker", "department": "qa", "parent_id": "M0", "engine": {"kind": "llm", "label": "gateway:qa"}, "status": "IDLE", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 12}, {"x": -4.0, "z": 2.0}),
+            ]
+            for agent, desk in roster:
+                self.agents[agent["id"]] = agent
+                self.emit(self.run_id, "worker.hired", {"agent": agent, "desk": desk}, agent_id=agent["id"])
+
+            self.nodes = await self._plan_live_dag()
+            self.edges = [{"from": dep, "to": node["id"]} for node in self.nodes for dep in node.get("depends_on", [])]
+            self.emit(self.run_id, "plan.ready", {"nodes": self.nodes, "edges": self.edges})
+            remaining = list(self.nodes)
+            done = set()
+            qa_outputs = []
+            while remaining:
+                await self._gate()
+                ready = [node for node in remaining if all(dep in done for dep in node.get("depends_on", []))]
+                if not ready:
+                    raise ValueError("Office plan contains an unresolved dependency cycle")
+                for node in ready:
+                    if node["owner_role"] == "qa":
+                        qa_outputs.append(await self._run_live_qa_task(node))
+                    else:
+                        target_dir = self.worktree_mgr.create_worker_worktree(node["assigned_agent"])
+                        await self._run_live_code_task(node, target_dir)
+                        if self.worktree_mgr.is_git_repo:
+                            self.worktree_mgr.commit_worker_changes(node["assigned_agent"], f"Office task {node['id']}: {node['description']}")
+                            if not self.worktree_mgr.merge_worker_worktree(node["assigned_agent"]):
+                                raise RuntimeError(f"Unable to merge worktree for {node['assigned_agent']}")
+                    done.add(node["id"])
+                    remaining.remove(node)
+
+            if self.worktree_mgr.is_git_repo:
+                if not self.worktree_mgr.apply_to_workspace():
+                    raise RuntimeError("Unable to apply verified worktree changes to workspace")
+            elif self.files:
+                self.worktree_mgr.write_verified_files(self.files, self.root_path)
+            self.worktree_mgr.cleanup()
+            elapsed = max(0.1, time.time() - started)
+            report = {
+                "report_markdown": f"# RealGravity Execution Report\n\n**Goal:** {self.goal}\n\n## Generated Files\n"
+                + "\n".join(f"- `{name}`" for name in self.files)
+                + "\n\n## QA Review\n" + ("\n\n".join(qa_outputs) or "Verified."),
+                "sources": [
+                    {"title": name, "url": (self.output_dir / name).resolve().as_uri(), "verified": True}
+                    for name in self.files
+                ],
+                "effort_logical_s": 900,
+                "effort_real_s": elapsed,
+            }
+            self.emit(self.run_id, "result.final", report, agent_id="M0")
+            self.state = "DONE"
+            return {"run_id": self.run_id, "state": "DONE", "output_dir": str(self.output_dir), "files": list(self.files)}
+        except asyncio.CancelledError:
+            self.state = "CANCELLED"
+            self.worktree_mgr.cleanup()
+            raise
+        except Exception as exc:
+            self.state = "FAILED"
+            self.worktree_mgr.cleanup()
+            self.emit(self.run_id, "run.error", {"message": str(exc), "recoverable": True})
+            return {"run_id": self.run_id, "state": "FAILED", "error": str(exc)}
+
+    def _emit_agent_metrics(self, agent_id: str, *, tokens_added: int = 0, done_inc: int = 0, failed_inc: int = 0) -> None:
+        ag = self.agents.get(agent_id)
+        if not ag:
+            return
+        ag["context_tokens"] = int(ag.get("context_tokens", 0)) + tokens_added
+        cmax = int(ag.get("context_max", 128000)) or 128000
+        frac = min(1.0, ag["context_tokens"] / cmax)
+        ag["energy"] = max(10, int(round((1.0 - frac * 0.8) * 100)))
+        self.emit(
+            self.run_id,
+            "agent.metrics",
+            {
+                "agent_id": agent_id,
+                "energy": ag["energy"],
+                "context_tokens": ag["context_tokens"],
+                "context_max": cmax,
+                "pending": 0,
+                "done": done_inc,
+                "failed": failed_inc,
+            },
+            agent_id=agent_id,
+        )
+        stage = 2 if frac >= 0.6 else (1 if frac >= 0.35 else 0)
+        if stage > 0:
+            self.emit(
+                self.run_id,
+                "context.stage_changed",
+                {"agent_id": agent_id, "stage": stage, "frac": round(frac, 3)},
+                agent_id=agent_id,
+            )
+            coffee_mode = self.triage_result.get("break_policy", {}).get("coffee", "never")
+            if stage >= 2 and coffee_mode != "never":
+                self.emit(
+                    self.run_id,
+                    "agent.break_start",
+                    {"agent_id": agent_id, "kind": "coffee", "duration_sim_s": 180, "reason": "context compaction"},
+                    agent_id=agent_id,
+                )
+                ag["context_tokens"] = int(ag["context_tokens"] * 0.45)
+                self.emit(self.run_id, "agent.break_end", {"agent_id": agent_id}, agent_id=agent_id)
+
+    def _pin_note(self, author_agent_id: str, topic: str, note: str) -> None:
+        rec = {
+            "id": f"note_{len(self.blackboard_notes) + 1}",
+            "author_agent_id": author_agent_id,
+            "topic": topic,
+            "note": note[:300],
+            "ts": time.strftime("%H:%M"),
+        }
+        self.blackboard_notes.append(rec)
+        self.emit(self.run_id, "blackboard.note", rec, agent_id=author_agent_id)
+
+    def _init_git_checkpoint(self) -> None:
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        if (self.output_dir / ".git").exists() or not shutil.which("git"):
+            return
+        try:
+            subprocess.run(["git", "init"], cwd=self.output_dir, capture_output=True, check=False, timeout=10)
+            subprocess.run(["git", "config", "user.email", "realgravity@local"], cwd=self.output_dir, capture_output=True, check=False, timeout=5)
+            subprocess.run(["git", "config", "user.name", "RealGravity"], cwd=self.output_dir, capture_output=True, check=False, timeout=5)
+            readme = self.output_dir / ".realgravity-init"
+            readme.write_text(f"run_id={self.run_id}\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=self.output_dir, capture_output=True, check=False, timeout=10)
+            subprocess.run(["git", "commit", "-m", "checkpoint: init"], cwd=self.output_dir, capture_output=True, check=False, timeout=10)
+            rev = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.output_dir, capture_output=True, text=True, check=False, timeout=5)
+            sha = rev.stdout.strip() or "0000000"
+            branch_name = f"agent/{self.run_id}"
+            subprocess.run(["git", "checkout", "-b", branch_name], cwd=self.output_dir, capture_output=True, check=False, timeout=5)
+            self.checkpoint = {"branch": branch_name, "start_commit": sha}
+            self.branches[branch_name] = "active"
+            self.emit(self.run_id, "run.checkpoint", self.checkpoint)
+        except Exception:
+            pass
+
+    async def _call_llm(
+        self,
+        alias: str,
+        agent_id: str,
+        role: str,
+        prompt: str,
+        system: str,
+        *,
+        max_tokens: int = 2048,
+        temperature: float = 0.2,
+    ) -> str:
+        await self._gate()
+        req: Dict[str, Any] = {
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+        }
+        if self.preferred_model:
+            req["model"] = self.preferred_model
+        self.metrics["llm_calls"] += 1
+        if self.llm_caller is not None:
+            res = self.llm_caller(req)
+            if asyncio.iscoroutine(res):
+                res = await res
+            content = res.content if hasattr(res, "content") else str(res.get("content", ""))
+            tin = int(getattr(res, "tokens_in", 200))
+            tout = int(getattr(res, "tokens_out", 200))
+            self.metrics["tokens_in"] += tin
+            self.metrics["tokens_out"] += tout
+            self._emit_agent_metrics(agent_id, tokens_added=tin + tout)
+            return content
+        if self.gateway is not None:
+            resp = await self.gateway.call(
+                alias,
+                req,
+                priority=1 if role == "manager" else 3,
+                agent_id=agent_id,
+                role=role,
+                run_id=self.run_id,
+            )
+            self.metrics["tokens_in"] += resp.tokens_in
+            self.metrics["tokens_out"] += resp.tokens_out
+            self._emit_agent_metrics(agent_id, tokens_added=resp.tokens_in + resp.tokens_out)
+            return resp.content
+        raise RuntimeError("No LLM gateway configured for OfficeRunner")
+
+    def _safe_write_files(
+        self,
+        parsed_files: Dict[str, str],
+        *,
+        agent_id: str,
+        task_id: str,
+        reset: bool = True,
+    ) -> List[Path]:
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        root_resolved = self.output_dir.resolve()
+        if reset:
+            self.files.clear()
+        branch = self.checkpoint["branch"] if self.checkpoint else None
+        for rel_name, body in parsed_files.items():
+            clean_rel = rel_name.strip().lstrip("/\\")
+            candidate = (self.output_dir / clean_rel).resolve()
+            try:
+                candidate.relative_to(root_resolved)
+            except ValueError:
+                clean_rel = Path(clean_rel).name or "solution.py"
+                candidate = (self.output_dir / clean_rel).resolve()
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(body, encoding="utf-8")
+            norm_rel = candidate.relative_to(root_resolved).as_posix()
+            self.files[norm_rel] = body
+            self.metrics["tool_calls"] += 1
+            payload: Dict[str, Any] = {
+                "agent_id": agent_id,
+                "path": norm_rel,
+                "line_ranges": [[1, max(1, len(body.splitlines()))]],
+            }
+            if branch:
+                payload["branch"] = branch
+            self.emit(self.run_id, "file.edit", payload, agent_id=agent_id, task_id=task_id)
+            self.agent_outputs.setdefault(agent_id, []).append({
+                "task_id": task_id,
+                "ts": time.strftime("%H:%M"),
+                "kind": "file_edit",
+                "preview": f"Wrote {norm_rel} ({len(body.splitlines())} lines)",
+            })
+        return [(self.output_dir / p).resolve() for p in self.files.keys()]
+
+    @staticmethod
+    def _is_valid_python(source: str) -> bool:
+        try:
+            ast.parse(source)
+            return True
+        except SyntaxError:
+            return False
+
+    async def _run_local_checks(self, parse_errors: List[str]) -> Tuple[bool, str, str]:
+        """Run multi-language AST/JS/TS checks and real pytest/vitest execution via SandboxedTestRunner."""
+        issues: List[str] = list(parse_errors)
+        if not self.files:
+            issues.append("No files were generated.")
+
+        test_files = [p for p in self.files if _is_test_file(p)]
+        if _goal_expects_tests(self.goal) and not test_files:
+            issues.append("Goal requires automated tests, but no `test_*.py` test file was generated.")
+
+        ok_ml, ml_summary = await asyncio.to_thread(
+            self.verifier_runner.run_multilang_checks,
+            dict(self.files),
+            self.output_dir,
+        )
+        if test_files or not ok_ml:
+            self.emit(
+                self.run_id,
+                "runtime.stream",
+                {"agent_id": "W_qa_0", "kind": "test", "data": ml_summary[:400]},
+                agent_id="W_qa_0",
+                task_id="T2",
+            )
+        if not ok_ml:
+            issues.append(ml_summary)
+
+        summary = ml_summary if test_files else ("No pytest files present." if ok_ml else ml_summary)
+        return len(issues) == 0, "\n".join(issues), summary
+
+    def _format_files_for_review(self, max_total_chars: int = 14000) -> str:
+        sections: List[str] = []
+        used = 0
+        for rel_path, body in self.files.items():
+            block = f"=== FILE: {rel_path} ===\n{body}\n=== END FILE ==="
+            if used + len(block) > max_total_chars:
+                remaining = max(200, max_total_chars - used)
+                block = block[:remaining] + "\n... [truncated for context budget]"
+            sections.append(block)
+            used += len(block)
+            if used >= max_total_chars:
+                break
+        return "\n\n".join(sections)
+
+    def _hire_org_from_triage(self, triage_payload: Dict[str, Any]) -> Tuple[str, str]:
+        """Hire Manager Diya + dynamic Department Leads + Workers across allocated bays."""
+        mgr = {
+            "id": "M0",
+            "name": "Diya",
+            "role": "manager",
+            "department": None,
+            "parent_id": None,
+            "engine": {"kind": "llm", "label": "gateway:manager"},
+            "status": "WORKING",
+            "energy": 100,
+            "context_tokens": 0,
+            "context_max": 128000,
+            "current_task_id": None,
+            "avatar_seed": 1,
+        }
+        self.agents[mgr["id"]] = mgr
+        self.emit(self.run_id, "worker.hired", {"agent": mgr, "desk": {"x": 0.0, "z": -6.0}}, agent_id="M0")
+
+        primary_worker_id = "W_backend_0"
+        qa_worker_id = "W_qa_0"
+        has_primary = False
+        has_qa = False
+
+        for d_idx, dept in enumerate(triage_payload.get("departments", [])):
+            did = str(dept["id"])
+            bay = str(dept.get("bay", "NE"))
+            desks = _BAY_DESKS.get(bay, _BAY_DESKS["NE"])
+            lead_id = f"L_{did}"
+            lead_agent = {
+                "id": lead_id,
+                "name": _LEAD_NAMES.get(did, f"{did.capitalize()} Lead"),
+                "role": "lead",
+                "department": did,
+                "parent_id": "M0",
+                "engine": {"kind": "llm", "label": f"gateway:{dept.get('lead_model', 'lead')}"},
+                "status": "IDLE",
+                "energy": 100,
+                "context_tokens": 0,
+                "context_max": 128000,
+                "current_task_id": None,
+                "avatar_seed": 20 + d_idx,
+            }
+            self.agents[lead_id] = lead_agent
+            self.emit(self.run_id, "worker.hired", {"agent": lead_agent, "desk": desks[0]}, agent_id=lead_id)
+
+            worker_id = f"W_{did}_0"
+            worker_names = {"backend": "Rohan", "frontend": "Meera", "research": "Isha", "qa": "Nisha", "data": "Vikram", "content": "Arjun"}
+            w_agent = {
+                "id": worker_id,
+                "name": worker_names.get(did, f"{did.capitalize()} Dev"),
+                "role": "worker",
+                "department": did,
+                "parent_id": lead_id,
+                "engine": {"kind": "code" if did in ("backend", "frontend") else "llm", "label": f"gateway:{dept.get('worker_model', 'code')}"},
+                "status": "IDLE",
+                "energy": 100,
+                "context_tokens": 0,
+                "context_max": 128000,
+                "current_task_id": None,
+                "avatar_seed": 30 + d_idx,
+            }
+            self.agents[worker_id] = w_agent
+            self.emit(self.run_id, "worker.hired", {"agent": w_agent, "desk": desks[1]}, agent_id=worker_id)
+
+            if did == "qa":
+                qa_worker_id = worker_id
+                has_qa = True
+            elif not has_primary:
+                primary_worker_id = worker_id
+                has_primary = True
+
+        if not has_qa:
+            w2 = {
+                "id": "W_qa_0",
+                "name": "Nisha",
+                "role": "worker",
+                "department": "qa",
+                "parent_id": "M0",
+                "engine": {"kind": "llm", "label": "gateway:qa"},
+                "status": "IDLE",
+                "energy": 100,
+                "context_tokens": 0,
+                "context_max": 128000,
+                "current_task_id": None,
+                "avatar_seed": 12,
+            }
+            self.agents[w2["id"]] = w2
+            self.emit(self.run_id, "worker.hired", {"agent": w2, "desk": {"x": -4.0, "z": 2.0}}, agent_id="W_qa_0")
+            qa_worker_id = "W_qa_0"
+
+        return primary_worker_id, qa_worker_id
+
+    async def run(self) -> Dict[str, Any]:
+        if self.workspace_mode == "live_repo":
+            return await self._run_live_repo()
+        t0 = time.time()
+        self.state = "RUNNING"
+        self.emit(self.run_id, "task.created", {"goal": self.goal})
+
+        try:
+            # 1. Two-stage Triage & Git Checkpoint
+            await self._gate()
+            triage_payload = compute_triage_plan(self.goal, override=self.triage_override)
+            self.triage_result = triage_payload
+            self.emit(self.run_id, "task.triaged", triage_payload)
+            self._init_git_checkpoint()
+
+            # 2. Hire Manager, Department Leads & Workers
+            primary_worker_id, qa_worker_id = self._hire_org_from_triage(triage_payload)
+            self._pin_note("M0", "triage", triage_payload["rationale"])
+
+            # 3. Manager plans DAG
+            plan_raw = await self._call_llm(
+                "manager",
+                "M0",
+                "manager",
+                f'Break down this engineering goal into 2 concise tasks (implementation + tests): "{self.goal}". '
+                'Respond as JSON {"tasks":[{"id":"T1","title":"...","owner":"backend"},{"id":"T2","title":"...","owner":"qa"}]}',
+                "You are Diya, engineering manager. Output compact valid JSON.",
+                max_tokens=1000,
+            )
+            self.nodes = [
                 {
                     "id": "T1",
                     "parent_id": "M0",
                     "description": f"Implement solution for: {self.goal[:80]}",
-                    "owner_role": "backend",
-                    "assigned_agent": "W_backend_0",
+                    "owner_role": self.agents[primary_worker_id].get("department") or "backend",
+                    "assigned_agent": primary_worker_id,
                     "status": "ready",
                     "priority": 1,
                     "depends_on": [],
-                    "files": ["solution.py"],
                     "attempts": 0,
                     "progress_pct": 0,
                     "est_effort_s": 600,
@@ -195,274 +1020,270 @@ class OfficeRunner:
                 {
                     "id": "T2",
                     "parent_id": "M0",
-                    "description": "Verify implementation with unit checks",
+                    "description": "Execute checks and QA verification",
                     "owner_role": "qa",
-                    "assigned_agent": "W_qa_0",
+                    "assigned_agent": qa_worker_id,
                     "status": "pending",
                     "priority": 2,
                     "depends_on": ["T1"],
-                    "files": ["solution.py"],
                     "attempts": 0,
                     "progress_pct": 0,
                     "est_effort_s": 300,
                 },
             ]
+            self.edges = [{"from": "T1", "to": "T2"}]
+            try:
+                m = re.search(r"\{.*\}", plan_raw, re.DOTALL)
+                if m:
+                    parsed = json.loads(m.group(0))
+                    if isinstance(parsed.get("tasks"), list) and len(parsed["tasks"]) >= 2:
+                        self.nodes[0]["description"] = str(parsed["tasks"][0].get("title", self.nodes[0]["description"]))
+                        self.nodes[1]["description"] = str(parsed["tasks"][1].get("title", self.nodes[1]["description"]))
+            except Exception:
+                pass
 
-    async def _run_code_task(self, node: Dict[str, Any], target_dir: Path) -> Dict[str, Any]:
-        tid = node["id"]
-        aid = node["assigned_agent"]
-        target_hint = (node.get("files") or ["solution.py"])[0]
-        existing = ""
-        try:
-            existing_abs = assert_path_in_scope(target_dir, target_hint)
-            if existing_abs.is_file():
-                existing = existing_abs.read_text(encoding="utf-8", errors="replace")[:2500]
-        except Exception:
-            pass
+            self.emit(self.run_id, "plan.ready", {"nodes": self.nodes, "edges": self.edges})
 
-        self.emit(self.run_id, "task.assigned", {"task_id": tid, "agent_id": aid, "from_agent_id": "M0"}, agent_id=aid, task_id=tid)
-        self.emit(self.run_id, "task.started", {"task_id": tid, "agent_id": aid}, agent_id=aid, task_id=tid)
-
-        req = {
-            "messages": [
-                {"role": "system", "content": "You are an engineer in RealGravity. Output valid JSON only."},
-                {
-                    "role": "user",
-                    "content": (
-                        f'Task ({tid}): {node["description"]}\nGoal: "{self.goal}"\nTarget filename: {target_hint}\n'
-                        f'Existing content:\n```\n{existing}\n```\n'
-                        'Respond as JSON {"filename":"' + target_hint + '","code":"...","summary":"..."}'
-                    ),
-                },
-            ],
-            "max_tokens": 1600,
-            "temperature": 0.2,
-        }
-        filename = target_hint.lstrip("/\\")
-        code_body = ""
-        try:
-            parsed = await call_with_schema(
-                lambda r: self._raw_call(r, alias="code", agent_id=aid, role="worker"),
-                req,
-                OfficeFilePatchSchema,
-                max_repairs=1,
-            )
-            filename = parsed.filename.lstrip("/\\") or filename
-            code_body = parsed.code
-        except Exception:
-            raw = await self._call_llm("code", aid, "worker", req["messages"][1]["content"], req["messages"][0]["content"])
-            code_body = raw
-
-        target_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            target_file = assert_path_in_scope(target_dir, filename)
-        except Exception:
-            filename = "solution.py"
-            target_file = target_dir / filename
-        target_file.parent.mkdir(parents=True, exist_ok=True)
-        target_file.write_text(code_body, encoding="utf-8")
-        self.files[filename] = code_body
-        self.metrics["tool_calls"] += 1
-
-        self.emit(
-            self.run_id,
-            "file.edit",
-            {"agent_id": aid, "path": filename, "line_ranges": [[1, max(1, len(code_body.splitlines()))]]},
-            agent_id=aid,
-            task_id=tid,
-        )
-        self.emit(self.run_id, "task.completed", {"task_id": tid, "result_preview": f"Wrote {filename}"}, agent_id=aid, task_id=tid)
-        return {"filename": filename, "code": code_body, "path": target_file}
-
-    async def _run_qa_task(self, node: Dict[str, Any]) -> str:
-        tid = node["id"]
-        aid = node["assigned_agent"]
-        self.emit(self.run_id, "task.assigned", {"task_id": tid, "agent_id": aid, "from_agent_id": "M0"}, agent_id=aid, task_id=tid)
-        self.emit(self.run_id, "task.started", {"task_id": tid, "agent_id": aid}, agent_id=aid, task_id=tid)
-
-        files_preview = "\n\n".join(f"### {fn}\n```\n{src[:1500]}\n```" for fn, src in self.files.items())
-        qa_tests: List[str] = []
-        test_req = {
-            "messages": [
-                {"role": "system", "content": "You are Nisha, QA engineer. Output valid JSON: {\"tests\": [\"def test_...(): ...\"]}. Never use assert True."},
-                {"role": "user", "content": f"Author pytest unit tests for goal `{self.goal}` covering these files:\n{files_preview}"},
-            ],
-            "max_tokens": 900,
-            "temperature": 0.2,
-        }
-        try:
-            parsed_tests = await call_with_schema(
-                lambda r: self._raw_call(r, alias="qa", agent_id=aid, role="qa"),
-                test_req,
-                TesterTestsSchema,
-                max_repairs=1,
-            )
-            qa_tests = [t for t in parsed_tests.tests if t.strip()]
-        except Exception:
-            qa_tests = []
-
-        # Run L0+L1(+L2 across combined workspace modules when Python tests exist)
-        verified_ok, fail_reason_opt = await asyncio.to_thread(
-            self.verifier.verify_workspace,
-            self.files,
-            qa_tests,
-        )
-        fail_reason = fail_reason_opt or ""
-
-        qa_summary = await self._call_llm(
-            "qa",
-            aid,
-            "qa",
-            f"Summarize verification risks/checks for goal `{self.goal}`:\n{files_preview}",
-            "You are Nisha, QA engineer. Summarize real risks or checks.",
-        )
-        if verified_ok:
-            self.emit(self.run_id, "validation.passed", {"task_id": tid, "validator": "l0_l2_qa"}, agent_id=aid, task_id=tid)
-        else:
-            self.emit(self.run_id, "validation.failed", {"task_id": tid, "validator": "l0_l2_qa", "error": fail_reason}, agent_id=aid, task_id=tid)
-        self.emit(self.run_id, "task.completed", {"task_id": tid, "result_preview": qa_summary[:120]}, agent_id=aid, task_id=tid)
-        return qa_summary
-
-    async def run(self) -> Dict[str, Any]:
-        t0 = time.time()
-        self.state = "RUNNING"
-        self.emit(self.run_id, "task.created", {"goal": self.goal})
-
-        try:
+            # 4 & 5. Implementation + Automated Verification + QA Rework Loop
             await self._gate()
-            if self.worktree_mgr is not None:
-                ckpt = self.worktree_mgr.setup_run_branch()
-                self.emit(self.run_id, "run.checkpoint", {"branch": ckpt["branch"], "start_commit": ckpt["start_commit"]})
+            self.nodes[0]["status"] = "running"
+            self.emit(self.run_id, "task.assigned", {"task_id": "T1", "agent_id": primary_worker_id, "from_agent_id": "M0"}, agent_id=primary_worker_id, task_id="T1")
+            self.emit(self.run_id, "task.started", {"task_id": "T1", "agent_id": primary_worker_id}, agent_id=primary_worker_id, task_id="T1")
 
-            triage_payload = {
-                "task_class": "build",
-                "intensity": "standard",
-                "est_effort_s": 1200,
-                "est_workers": 3,
-                "rationale": f"Governed Office execution for: {self.goal[:80]}",
-                "break_policy": {"coffee": "on_compaction", "meals": False, "chats": "on_handoff", "pace": "normal"},
-                "departments": [
-                    {
-                        "id": "backend",
-                        "name": "Engineering",
-                        "bay": "NE",
-                        "hue": 210,
-                        "capability": "Implementation & verification",
-                        "lead_model": "lead",
-                        "worker_model": "code",
-                        "est_workers": 2,
-                    },
-                    {
-                        "id": "qa",
-                        "name": "Verification",
-                        "bay": "NW",
-                        "hue": 150,
-                        "capability": "L0..L2 & QA review",
-                        "lead_model": "qa",
-                        "worker_model": "qa",
-                        "est_workers": 1,
-                    },
-                ],
-            }
-            self.emit(self.run_id, "task.triaged", triage_payload)
+            coder_system = (
+                "You are Rohan, senior software engineer. You have NO tools or shell access here — NEVER emit <tool_call>, <function=...>, or prose explanations. "
+                "Output ONLY file blocks in this exact format:\n"
+                "=== FILE: <relative/filename.ext> ===\n"
+                "<complete file content>\n"
+                "=== END FILE ===\n"
+                "Engineering rules: keep the layout compact and complete (prefer 1-2 clean files like `app.py` + `requirements.txt` rather than many tiny files); "
+                "no truncation, no placeholders or TODOs; "
+                "read secrets from `os.getenv(...)` with a safe runtime fallback (`secrets.token_urlsafe(32)`); "
+                "use Python stdlib `hashlib.pbkdf2_hmac` + random salt + `hmac.compare_digest` for passwords and `hmac`/`base64`/`json` HS256 JWT (plus `fastapi`, `pydantic`, `sqlite3`) so everything runs cleanly; "
+                "use `datetime.now(timezone.utc)` instead of deprecated `datetime.utcnow()`; "
+                "use `sqlite3` persistence with `try/finally: conn.close()` for stateful backends, include `requirements.txt`, "
+                "wire every interactive UI control (toggles, checkboxes, forms, filters) to real backend fields (`PATCH`/`PUT` endpoints must accept partial state like `done: Optional[bool]` and UI handlers must send the actual changed state), "
+                "and if writing tests use synchronous `fastapi.testclient.TestClient(app)` (NEVER `httpx.AsyncClient(app=app)`) and NEVER `time.sleep()` > 1s."
+            )
+            base_coder_prompt = (
+                f'Build a complete, runnable implementation (each file with a valid filename) for: "{self.goal}".\n'
+                "Keep files compact (under ~180 lines total across 1-2 files like `app.py` + `requirements.txt`) and 100% syntactically complete. "
+                "Do NOT write test files in this step — a dedicated QA step will author `tests/test_app.py` next. "
+                "Output ONLY `=== FILE: path/to/filename ===` and `=== END FILE ===` blocks."
+            )
 
-            roster = [
-                ({"id": "M0", "name": "Diya", "role": "manager", "department": None, "parent_id": None, "engine": {"kind": "llm", "label": "gateway:manager"}, "status": "WORKING", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 1}, {"x": 0.0, "z": -6.0}),
-                ({"id": "W_backend_0", "name": "Rohan", "role": "worker", "department": "backend", "parent_id": "M0", "engine": {"kind": "code", "label": "gateway:code"}, "status": "IDLE", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 11}, {"x": 4.0, "z": 2.0}),
-                ({"id": "W_backend_1", "name": "Vikram", "role": "worker", "department": "backend", "parent_id": "M0", "engine": {"kind": "code", "label": "gateway:code"}, "status": "IDLE", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 13}, {"x": 7.0, "z": 2.0}),
-                ({"id": "W_qa_0", "name": "Nisha", "role": "worker", "department": "qa", "parent_id": "M0", "engine": {"kind": "llm", "label": "gateway:qa"}, "status": "IDLE", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 12}, {"x": -4.0, "z": 2.0}),
-            ]
-            for ag, desk in roster:
-                self.agents[ag["id"]] = ag
-                self.emit(self.run_id, "worker.hired", {"agent": ag, "desk": desk}, agent_id=ag["id"])
+            feedback_context = ""
+            written_paths: List[Path] = []
+            qa_out = ""
+            pytest_summary = ""
+            validation_ok = False
+            failure_reason = ""
+            attempts_used = 0
 
-            nodes = await self._plan_dag()
-            edges = [{"from": dep, "to": n["id"]} for n in nodes for dep in n.get("depends_on", []) if any(x["id"] == dep for x in nodes)]
-            self.emit(self.run_id, "plan.ready", {"nodes": nodes, "edges": edges})
+            for attempt in range(self.max_rework + 1):
+                attempts_used = attempt + 1
+                self.nodes[0]["attempts"] = attempts_used
+                replan_note = f"\nOperator replan note: {self.replan_feedback}\n" if self.replan_feedback else ""
+                coder_prompt = (base_coder_prompt + replan_note) if not feedback_context else (
+                    f'Goal: "{self.goal}"{replan_note}\n\n'
+                    f"PREVIOUS ATTEMPT FAILED VALIDATION:\n{feedback_context}\n\n"
+                    f"Output ONLY the missing, truncated, or fixed file(s) in full using `=== FILE: path/to/filename ===` and `=== END FILE ===` blocks "
+                    f"(do NOT re-output unchanged valid files).\n\n"
+                    f"Existing files:\n{self._format_files_for_review(3200)}"
+                )
+                code_out = await self._call_llm(
+                    "code",
+                    primary_worker_id,
+                    "worker",
+                    coder_prompt,
+                    coder_system,
+                    max_tokens=4000 if attempt == 0 else 2800,
+                    temperature=0.15,
+                )
+                parsed_files, parse_errors = _parse_generated_files(code_out)
+                if parsed_files:
+                    if attempt > 0:
+                        kept: Dict[str, str] = {}
+                        for k, v in self.files.items():
+                            if not k.endswith(".py") or self._is_valid_python(v):
+                                kept[k] = v
+                            elif k not in parsed_files:
+                                (self.output_dir / k).unlink(missing_ok=True)
+                        self.files = kept
+                    written_paths = self._safe_write_files(
+                        parsed_files,
+                        agent_id=primary_worker_id,
+                        task_id="T1",
+                        reset=(attempt == 0),
+                    )
+                elif attempt == 0:
+                    self.files.clear()
+                    written_paths = []
 
-            # Execute DAG topologically in concurrent waves
-            done_ids: set[str] = set()
-            qa_outputs: List[str] = []
-            remaining = list(nodes)
-            written_paths: Dict[str, Path] = {}
+                file_list_str = ", ".join(self.files.keys()) or "(none)"
+                if attempt == 0:
+                    self.nodes[0]["status"] = "done"
+                    self.nodes[0]["progress_pct"] = 100
+                    self.emit(self.run_id, "task.completed", {"task_id": "T1", "result_preview": f"Wrote {file_list_str}"}, agent_id=primary_worker_id, task_id="T1")
+                    await self._gate()
+                    self.nodes[1]["status"] = "running"
+                    self.emit(self.run_id, "task.assigned", {"task_id": "T2", "agent_id": qa_worker_id, "from_agent_id": "M0"}, agent_id=qa_worker_id, task_id="T2")
+                    self.emit(self.run_id, "task.started", {"task_id": "T2", "agent_id": qa_worker_id}, agent_id=qa_worker_id, task_id="T2")
 
-            while remaining:
-                await self._gate()
-                ready = [n for n in remaining if all(d in done_ids for d in n.get("depends_on", []))]
-                if not ready:
-                    ready = [remaining[0]]  # break malformed dependency cycle safely
+                app_py_files = {p: b for p, b in self.files.items() if p.endswith(".py") and not _is_test_file(p)}
+                app_syntax_clean = bool(self.files) and (not app_py_files or all(self._is_valid_python(b) for b in app_py_files.values()))
+                app_truncated = any(
+                    not _is_test_file(p) and p in err
+                    for err in parse_errors
+                    for p in self.files
+                )
+                valid_test_files = [
+                    p for p, b in self.files.items()
+                    if _is_test_file(p) and self._is_valid_python(b)
+                ]
+                wants_tests = _goal_expects_tests(self.goal) or (
+                    self.gateway is not None
+                    and triage_payload.get("task_class") in ("code_backend", "code_fullstack", "code_frontend", "code_engine", "hybrid")
+                    and bool(app_py_files)
+                )
+                if wants_tests and not valid_test_files and app_syntax_clean and not app_truncated:
+                    for stale_test in [p for p in list(self.files.keys()) if _is_test_file(p)]:
+                        self.files.pop(stale_test, None)
+                        (self.output_dir / stale_test).unlink(missing_ok=True)
+                    parse_errors = [err for err in parse_errors if "test_" not in err and "_test.py" not in err]
+                    test_out = await self._call_llm(
+                        "qa",
+                        qa_worker_id,
+                        "qa",
+                        f'Write a comprehensive `pytest` behavioral test suite in `tests/test_app.py` for goal: "{self.goal}".\n'
+                        "ALWAYS use synchronous `from fastapi.testclient import TestClient` (`client = TestClient(app)`) for FastAPI apps (NEVER `httpx.AsyncClient(app=app)`); "
+                        "NEVER call `time.sleep()` > 1s (for token expiration tests, construct an expired token with a negative timedelta / past `exp` instead of sleeping); "
+                        "test EVERY state transition end-to-end (create -> read -> toggle/update state like `done`/fields and verify the persisted value actually changed -> delete); "
+                        "if the app serves HTML/JS, assert the rendered HTML includes the UI controls and JS `fetch(...)` payload keys/methods match the backend routes & Pydantic schemas; "
+                        "isolate any sqlite DB file via `tmp_path` or `monkeypatch`.\n"
+                        "Output ONLY using `=== FILE: tests/test_app.py ===` ... `=== END FILE ===`.\n\n"
+                        f"Application files:\n{self._format_files_for_review(5000)}",
+                        "You are Nisha, QA automation engineer. Output complete, runnable pytest behavioral tests using `=== FILE: tests/test_app.py ===` and `=== END FILE ===`.",
+                        max_tokens=2200,
+                        temperature=0.15,
+                    )
+                    test_files, test_parse_err = _parse_generated_files(test_out)
+                    if test_files:
+                        written_paths = self._safe_write_files(
+                            test_files,
+                            agent_id=qa_worker_id,
+                            task_id="T2",
+                            reset=False,
+                        )
+                    parse_errors.extend(test_parse_err)
 
-                code_batch = [n for n in ready if n["owner_role"] != "qa"]
-                qa_batch = [n for n in ready if n["owner_role"] == "qa"]
+                local_ok, local_err, pytest_summary = await self._run_local_checks(parse_errors)
+                if not local_ok and attempt < self.max_rework:
+                    qa_out = f"VERDICT: FAIL\nAutomated local verification failed before QA sign-off:\n{local_err}"
+                    qa_ok, qa_reason = False, "Automated syntax/pytest check failed"
+                else:
+                    files_for_qa = self._format_files_for_review(6500)
+                    qa_out = await self._call_llm(
+                        "qa",
+                        qa_worker_id,
+                        "qa",
+                        f"Goal: {self.goal}\n\n"
+                        f"Automated syntax & pytest results:\n"
+                        f"- Local check passed: {local_ok}\n"
+                        f"- Local errors: {local_err or 'None'}\n"
+                        f"- pytest output: {pytest_summary}\n\n"
+                        f"All generated files:\n{files_for_qa}",
+                        "You are Nisha, QA engineer. Start your response with `VERDICT: PASS` or `VERDICT: FAIL`. "
+                        "Only return `VERDICT: PASS` if all files are syntactically complete, secure, meet the goal, and tests pass.",
+                        max_tokens=1200,
+                        temperature=0.1,
+                    )
+                    qa_ok, qa_reason = _parse_qa_verdict(qa_out)
 
-                if code_batch:
-                    async def _exec_code_node(n: Dict[str, Any]) -> None:
-                        target_dir = self.output_dir
-                        if self.worktree_mgr is not None and self.worktree_mgr.is_git_repo:
-                            target_dir = self.worktree_mgr.create_worker_worktree(n["assigned_agent"])
-                        res = await self._run_code_task(n, target_dir)
-                        written_paths[res["filename"]] = res["path"]
-                        if self.worktree_mgr is not None and self.worktree_mgr.is_git_repo:
-                            self.worktree_mgr.commit_worker_changes(n["assigned_agent"], f"Office task {n['id']}: {n['description']}")
-                            self.worktree_mgr.merge_worker_worktree(n["assigned_agent"])
+                if local_ok and qa_ok:
+                    validation_ok = True
+                    break
 
-                    await asyncio.gather(*[_exec_code_node(n) for n in code_batch])
+                reasons = [r for r in (local_err, None if qa_ok else qa_reason) if r]
+                failure_reason = " | ".join(reasons) or "Validation failed"
+                self.emit(
+                    self.run_id,
+                    "validation.failed",
+                    {"task_id": "T2", "validator": "qa_review", "reason": failure_reason[:240]},
+                    agent_id=qa_worker_id,
+                    task_id="T2",
+                )
+                if attempt < self.max_rework:
+                    self.emit(
+                        self.run_id,
+                        "task.rework",
+                        {"task_id": "T1", "reason": failure_reason[:240]},
+                        agent_id="M0",
+                        task_id="T1",
+                    )
+                    feedback_context = (
+                        f"Local syntax/test errors:\n{(local_err or 'None')[:800]}\n\n"
+                        f"pytest output:\n{pytest_summary[:1000]}\n\n"
+                        f"QA feedback:\n{qa_out[:900]}"
+                    )
 
-                for n in qa_batch:
-                    qa_outputs.append(await self._run_qa_task(n))
+            if validation_ok:
+                self.nodes[1]["status"] = "done"
+                self.nodes[1]["progress_pct"] = 100
+                self.emit(self.run_id, "validation.passed", {"task_id": "T2", "validator": "qa_review"}, agent_id=qa_worker_id, task_id="T2")
+                self.emit(self.run_id, "task.completed", {"task_id": "T2", "result_preview": qa_out[:120]}, agent_id=qa_worker_id, task_id="T2")
+                self._pin_note(qa_worker_id, "verification", f"Verified {len(self.files)} files ({pytest_summary[:80]})")
+            else:
+                self.nodes[1]["status"] = "failed"
+                self.emit(
+                    self.run_id,
+                    "task.failed",
+                    {"task_id": "T2", "reason": failure_reason[:240], "attempt": attempts_used, "will_retry": False},
+                    agent_id=qa_worker_id,
+                    task_id="T2",
+                )
 
-                for n in ready:
-                    done_ids.add(n["id"])
-                    remaining.remove(n)
+            if (self.output_dir / ".git").exists() and shutil.which("git"):
+                subprocess.run(["git", "add", "."], cwd=self.output_dir, capture_output=True, check=False, timeout=10)
+                subprocess.run(["git", "commit", "-m", f"run {self.run_id} ({'PASS' if validation_ok else 'FAIL'})"], cwd=self.output_dir, capture_output=True, check=False, timeout=10)
 
-            if self.worktree_mgr is not None:
-                if self.worktree_mgr.is_git_repo:
-                    self.worktree_mgr.apply_to_workspace()
-                    self.worktree_mgr.cleanup()
-                elif self.files and self.root_path is not None:
-                    self.worktree_mgr.write_verified_files(self.files, self.root_path)
-
+            # 6. Final Report
             elapsed = max(0.1, time.time() - t0)
-            qa_text = "\n\n".join(qa_outputs) if qa_outputs else "Verified."
-            file_list_md = "\n".join(f"- `{fn}`" for fn in self.files)
+            files_md = "\n".join(f"- `{p}`" for p in self.files.keys()) or "- (no valid files generated)"
+            status_badge = "PASS" if validation_ok else "FAIL"
             report_md = (
-                f"# RealGravity Execution Report\n\n"
+                f"# RealGravity Execution Report ({status_badge})\n\n"
                 f"**Goal:** {self.goal}\n\n"
                 f"**Output Directory:** `{self.output_dir}`\n\n"
-                f"## Generated Files\n{file_list_md}\n\n"
-                f"## QA Review\n{qa_text}\n"
+                f"**Verification Status:** `{status_badge}` (attempts: {attempts_used})\n\n"
+                f"## Generated Files\n{files_md}\n\n"
+                f"## Automated Test Run\n```\n{pytest_summary}\n```\n\n"
+                f"## QA Review\n{qa_out}\n"
             )
             sources = [
-                {"title": fn, "url": (self.output_dir / fn).resolve().as_uri(), "verified": True}
-                for fn in self.files
+                {"title": p.relative_to(self.output_dir).as_posix(), "url": p.as_uri(), "verified": validation_ok}
+                for p in written_paths
             ]
-            self.emit(
-                self.run_id,
-                "result.final",
-                {
-                    "report_markdown": report_md,
-                    "sources": sources,
-                    "effort_logical_s": 900,
-                    "effort_real_s": elapsed,
-                },
-                agent_id="M0",
-            )
-            self.state = "DONE"
+            self.final_report = {
+                "report_markdown": report_md,
+                "sources": sources,
+                "effort_logical_s": int(triage_payload.get("est_effort_s", 900)),
+                "effort_real_s": elapsed,
+            }
+            self.emit(self.run_id, "result.final", self.final_report, agent_id="M0")
+            self.state = "DONE" if validation_ok else "FAILED"
             return {
                 "run_id": self.run_id,
-                "state": "DONE",
+                "state": self.state,
                 "output_dir": str(self.output_dir),
                 "files": list(self.files.keys()),
+                "attempts": attempts_used,
             }
 
         except asyncio.CancelledError:
             self.state = "CANCELLED"
-            if self.worktree_mgr is not None:
-                self.worktree_mgr.cleanup()
             raise
         except Exception as exc:
             self.state = "FAILED"
-            if self.worktree_mgr is not None:
-                self.worktree_mgr.cleanup()
             self.emit(self.run_id, "run.error", {"message": str(exc), "recoverable": True})
             return {"run_id": self.run_id, "state": "FAILED", "error": str(exc)}

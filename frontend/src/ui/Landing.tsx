@@ -49,7 +49,19 @@ export function Landing() {
   const swarmSize = useStore((s) => s.swarmSize);
   const [goal, setGoal] = useState('');
   const [mode, setMode] = useState<'live' | 'replay'>('live');
+  const [pastRuns, setPastRuns] = useState<Array<{ run_id: string; mode: string; state: string; task_kind?: string }>>([]);
+  const selectedReplayRunId = useStore((s) => s.selectedReplayRunId);
+  const triageOverride = useStore((s) => s.triageOverride);
   const [liveEstimate, setLiveEstimate] = useState<{ calls: number; tokens: string; time: string; warning?: string; source: 'live' | 'simulation' } | null>(null);
+
+  useEffect(() => {
+    if (mode !== 'replay' || USE_MOCK) return;
+    new HttpClient().getRuns()
+      .then((rows) => {
+        if (Array.isArray(rows)) setPastRuns(rows.slice(0, 10));
+      })
+      .catch(() => {});
+  }, [mode]);
 
   useEffect(() => {
     if (appMode !== 'swarm' || USE_MOCK || mode === 'replay') {
@@ -195,16 +207,49 @@ export function Landing() {
               </button>
             </div>
 
-            {/* live preview or swarm estimate */}
+            {/* live preview or swarm estimate + triage.override */}
             {preview && (
-              <div className="h-7 mt-1 text-[11px] font-body text-ink/55 flex items-center gap-2 flex-wrap">
-                <span className="font-mono">≈</span>
-                <span className="capitalize font-medium">{preview.task_class.replace(/_/g, ' ')} · {preview.intensity}</span>
-                {preview.intensity === 'light' && <span className="text-ink/40">· sprint, no coffee breaks</span>}
-                {preview.departments.length > 0 && (
-                  <span className="text-ink/40">· {preview.departments.map((d) => d.name).join(', ')}</span>
-                )}
-                <span className="text-ink/35">(manager confirms on launch)</span>
+              <div className="mt-1.5 text-[11px] font-body text-ink/60 space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-mono">≈</span>
+                  <span className="capitalize font-medium">{preview.task_class.replace(/_/g, ' ')} · {triageOverride?.intensity ?? preview.intensity}</span>
+                  {(triageOverride?.intensity ?? preview.intensity) === 'light' && <span className="text-ink/40">· sprint, no coffee breaks</span>}
+                  {preview.departments.length > 0 && (
+                    <span className="text-ink/40">· {(triageOverride?.departments ?? preview.departments.map((d) => d.id)).join(', ')}</span>
+                  )}
+                  <span className="text-ink/35">(override:)</span>
+                  {(['light', 'standard', 'heavy'] as const).map((lvl) => {
+                    const active = (triageOverride?.intensity ?? preview.intensity) === lvl;
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => useStore.setState({ triageOverride: { ...triageOverride, intensity: lvl } })}
+                        className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${active ? 'text-white border-transparent' : 'border-ink/15 text-ink/60 hover:border-ink/35'}`}
+                        style={active ? { background: 'var(--accent)' } : {}}
+                      >
+                        {lvl}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {mode === 'replay' && !USE_MOCK && pastRuns.length > 0 && (
+              <div className="mt-2 flex items-center gap-2 text-xs font-body text-ink/70">
+                <span className="font-mono text-[11px]">Replay run:</span>
+                <select
+                  value={selectedReplayRunId ?? pastRuns[0]?.run_id ?? ''}
+                  onChange={(e) => useStore.setState({ selectedReplayRunId: e.target.value })}
+                  className="rounded-lg border border-ink/15 bg-white/90 px-2 py-1 text-xs font-mono max-w-[260px]"
+                >
+                  {pastRuns.map((r) => (
+                    <option key={r.run_id} value={r.run_id}>
+                      {r.run_id} ({r.mode} · {r.state})
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
 

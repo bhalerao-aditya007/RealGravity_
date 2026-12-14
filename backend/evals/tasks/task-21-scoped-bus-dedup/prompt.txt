@@ -1,0 +1,1 @@
+Fix EventBus.publish in bus_dedup.py so deduplication is scoped to (run_id, agent_id, topic, payload_hash): identical payloads from different agents or runs are accepted, duplicates from the same agent on the same run/topic are rejected.

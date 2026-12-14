@@ -1,6 +1,6 @@
 import { useRef, useMemo, useState } from 'react';
 import * as THREE from 'three';
-import { useFrame, ThreeEvent } from '@react-three/fiber';
+import { useFrame, useThree, ThreeEvent } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import { HallLayout } from './hallLayout';
 import { swarmDirector } from './directorRef';
@@ -15,6 +15,9 @@ export function SwarmAgents({ layout: _layout }: { layout: HallLayout }) {
   const spotRef = useRef<THREE.Mesh>(null);
   const [hover, setHover] = useState<string | null>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
+  const { camera } = useThree();
+  const camPos = useMemo(() => new THREE.Vector3(), []);
+  const tmpPos = useMemo(() => new THREE.Vector3(), []);
   const idBySlot = useRef<string[]>([]);
 
   // Light-weight tick so labels/bubbles (React-rendered) refresh ~4x/s without re-rendering every frame.
@@ -27,6 +30,8 @@ export function SwarmAgents({ layout: _layout }: { layout: HallLayout }) {
     const step = Math.min(dt, 0.05) * speed;
     const sub = Math.max(1, Math.ceil(step / 0.033));
     for (let i = 0; i < sub; i++) swarmDirector.update(step / sub);
+    camera.getWorldPosition(camPos);
+    const lodSq = Math.pow((s.settings.lodDist || 40) + 45, 2);
 
     const lodDist = s.settings?.lodDist ?? 42;
     const camX = camera.position.x;
@@ -45,12 +50,16 @@ export function SwarmAgents({ layout: _layout }: { layout: HallLayout }) {
       }
       const distSq = (rt.x - camX) * (rt.x - camX) + (rt.z - camZ) * (rt.z - camZ);
       const isFar = distSq > lodDist * lodDist;
-      rig.update(rt.x, rt.z, rt.heading, {
-        seated: ['seated', 'sitdown', 'standup', 'slot'].includes(rt.state),
-        walkBlend: isFar ? 0 : (['door', 'lane', 'radial', 'walkSlot'].includes(rt.state) ? Math.min(1, rt.speed / 0.8) : 0),
-        phase: rt.phase, speed: isFar ? 0 : rt.speed, activity: isFar ? 'idle' : rt.activity, carry: rt.carry,
-        t: swarmDirector.time,
-      }, Math.min(dt, 0.05));
+      const inLod = camPos.distanceToSquared(tmpPos.set(rt.x, 1, rt.z)) <= lodSq;
+      rig.group.visible = inLod;
+      if (inLod) {
+        rig.update(rt.x, rt.z, rt.heading, {
+          seated: ['seated', 'sitdown', 'standup', 'slot'].includes(rt.state),
+          walkBlend: isFar ? 0 : (['door', 'lane', 'radial', 'walkSlot'].includes(rt.state) ? Math.min(1, rt.speed / 0.8) : 0),
+          phase: rt.phase, speed: isFar ? 0 : rt.speed, activity: isFar ? 'idle' : rt.activity, carry: rt.carry,
+          t: swarmDirector.time,
+        }, Math.min(dt, 0.05));
+      }
       idBySlot.current.push(rt.id);
     }
     for (const [id, rig] of rigs.current) {

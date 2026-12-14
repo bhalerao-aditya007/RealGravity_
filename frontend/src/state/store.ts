@@ -7,7 +7,25 @@ export interface AgentUI extends Agent {
   outputs: { task_id: string; ts: string; kind: string; preview: string }[];
 }
 export interface LogEntry { id: number; ts_sim: string; type: string; text: string; agentId?: string; taskId?: string }
-export interface GateState { in_flight: number; limit: number; queue_depth: number; backoff_active: boolean }
+export interface ProviderLaneState {
+  in_flight: number;
+  concurrency: number;
+  queue_depth: number;
+  rpm: number;
+  tpm: number | null;
+  tpm_used: number;
+  scale: number;
+  backoff_active: boolean;
+  daily_used: number;
+  daily_limit: number | null;
+}
+export interface GateState {
+  in_flight: number;
+  limit: number;
+  queue_depth: number;
+  backoff_active: boolean;
+  by_provider?: Record<string, ProviderLaneState>;
+}
 export interface Settings {
   shadows: 'low' | 'med' | 'high'; post: boolean; lodDist: number; sound: boolean;
   reducedMotion: boolean; concurrency: number; pricePerM: number; showPaidCost: boolean;
@@ -27,6 +45,9 @@ interface Store {
   terminal: Record<string, string[]>;
   report: FinalResult | null; replanCount: number; planOutline: string[];
   selected: string | null; inspectorOpen: boolean; drawerOpen: boolean; settingsOpen: boolean; reportOpen: boolean;
+  authModalOpen: boolean;
+  selectedReplayRunId: string | null;
+  triageOverride: { intensity?: 'light' | 'standard' | 'heavy'; departments?: string[] } | null;
   followId: string | null; toast: string | null; offline: boolean; demoMode: boolean;
   replayIdx: number; replayPlaying: boolean; notePulse: number;
   appMode: 'office' | 'swarm';
@@ -104,6 +125,7 @@ export const useStore = create<Store>((set, get) => ({
   llmByRole: {}, llmByModel: {}, terminal: {},
   report: null, replanCount: 0, planOutline: [],
   selected: null, inspectorOpen: false, drawerOpen: false, settingsOpen: false, reportOpen: false,
+  authModalOpen: false, selectedReplayRunId: null, triageOverride: null,
   followId: null, toast: null, offline: false, demoMode: true,
   replayIdx: 0, replayPlaying: true, notePulse: 0,
   appMode: 'office',

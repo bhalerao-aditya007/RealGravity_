@@ -67,11 +67,34 @@ class Hub:
 
     def gate_state(self) -> dict:
         now = self.clock.now()
+        by_provider: dict[str, dict] = {}
+        for l in self.lanes.values():
+            prov = l.cfg.name.split(":", 1)[0]
+            entry = by_provider.setdefault(prov, {
+                "in_flight": 0,
+                "concurrency": 0,
+                "queue_depth": 0,
+                "rpm": l.cfg.rpm,
+                "tpm": l.cfg.tpm,
+                "tpm_used": 0,
+                "scale": l.scale,
+                "backoff_active": False,
+                "daily_used": 0,
+                "daily_limit": l.cfg.daily,
+            })
+            entry["in_flight"] += l.in_flight
+            entry["concurrency"] += l.cfg.concurrency
+            entry["queue_depth"] += len(l.waiters)
+            entry["tpm_used"] += int(l._tpm_used())
+            entry["scale"] = min(entry["scale"], l.scale)
+            entry["backoff_active"] = entry["backoff_active"] or (l.paused_until > now)
+            entry["daily_used"] += l.daily_used
         return {
             "in_flight": self.in_flight,
             "limit": self.limit,
             "queue_depth": sum(l.queue_depth for l in self.lanes.values()),
             "backoff_active": any(l.paused_until > now for l in self.lanes.values()),
+            "by_provider": by_provider,
         }
 
 
@@ -320,10 +343,19 @@ class ProviderLane:
         self.scale = min(1.0, self.scale + 0.08)
         self._wakeup.set()
 
-    def learn_limits(self, *, rpm: float | None = None, remaining: int | None = None, reset_s: float | None = None) -> None:
+    def learn_limits(
+        self,
+        *,
+        rpm: float | None = None,
+        tpm: float | None = None,
+        remaining: int | None = None,
+        reset_s: float | None = None,
+    ) -> None:
         """Overwrite configured numbers from x-ratelimit-* response headers."""
-        if rpm:
+        if rpm and rpm > 0:
             self.cfg.rpm = float(rpm)
+        if tpm and tpm > 0:
+            self.cfg.tpm = float(tpm)
         if remaining is not None and remaining <= 0 and reset_s:
             self.paused_until = max(self.paused_until, self.clock.now() + reset_s)
         self._wakeup.set()

@@ -5,15 +5,64 @@ L0..L3 Verification Pipeline for candidate patches (WP-13 / H3, H4).
 - L2: Sandboxed contract test execution (fail-closed if no runner configured!).
 """
 from __future__ import annotations
+
 import ast
+import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
+
+from ..privacy.policy_engine import PolicyEngine
 from ..privacy.redact import redact_text
+
+
+def _check_balanced_braces(src: str) -> bool:
+    """Lightweight brace/bracket/paren balance check for JS/TS snippets."""
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    closing = {")": "(", "]": "[", "}": "{"}
+    stack: List[str] = []
+    i = 0
+    n = len(src)
+    in_str: Optional[str] = None
+    in_line_comment = False
+    in_block_comment = False
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+        elif in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 1
+        elif in_str:
+            if ch == "\\":
+                i += 1
+            elif ch == in_str:
+                in_str = None
+        else:
+            if ch == "/" and nxt == "/":
+                in_line_comment = True
+                i += 1
+            elif ch == "/" and nxt == "*":
+                in_block_comment = True
+                i += 1
+            elif ch in ("'", '"', "`"):
+                in_str = ch
+            elif ch in pairs:
+                stack.append(ch)
+            elif ch in closing:
+                if not stack or stack[-1] != closing[ch]:
+                    return False
+                stack.pop()
+        i += 1
+    return len(stack) == 0 and in_str is None
 
 
 def fail_closed_test_runner(_code: str, _test: str) -> bool:
@@ -52,12 +101,69 @@ def check_test_integrity(test_code: str, original_test_code: Optional[str] = Non
     return True, None
 
 
-class SandboxedTestRunner:
-    """Executes Python code + test in an isolated temp dir (or Docker --network none when enabled)."""
+_SCRUB_ENV_KEYS = (
+    "GROQ_API_KEY", "OPENROUTER_API_KEY", "NVIDIA_API_KEY",
+    "GEMINI_API_KEY", "GOOGLE_AI_STUDIO_API_KEY", "GO_API_KEY",
+    "MISTRAL_API_KEY", "CEREBRAS_API_KEY", "DEEPSEEK_API_KEY",
+    "BRIDGE_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "AWS_SECRET_ACCESS_KEY",
+)
 
-    def __init__(self, use_docker: bool = False, timeout_s: float = 15.0, warm_pool: bool = True) -> None:
+
+@dataclass
+class SandboxLimits:
+    timeout_s: float = 15.0
+    max_memory_mb: int = 512
+    scrub_env: bool = True
+
+
+def build_sandboxed_env(extra_pythonpath: Optional[Path] = None, *, scrub_env: bool = True) -> Dict[str, str]:
+    """Build an isolated child environment stripping provider API keys and bridge secrets (WP-17)."""
+    env = dict(os.environ)
+    if scrub_env:
+        for k in list(env.keys()):
+            if k in _SCRUB_ENV_KEYS or k.endswith("_API_KEY") or k.endswith("_SECRET"):
+                env.pop(k, None)
+    if extra_pythonpath is not None:
+        existing = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{extra_pythonpath}{os.pathsep}{existing}" if existing else str(extra_pythonpath)
+    return env
+
+
+def _posix_rlimit_preexec(max_memory_mb: int, timeout_s: float):
+    """Apply RLIMIT_AS and RLIMIT_CPU on POSIX hosts when resource module is available."""
+    try:
+        import resource  # type: ignore
+    except ImportError:
+        return None
+
+    def _apply() -> None:
+        mem_bytes = max(64, int(max_memory_mb)) * 1024 * 1024
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
+        except Exception:
+            pass
+        try:
+            cpu_s = max(5, int(timeout_s) + 2)
+            resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
+        except Exception:
+            pass
+
+    return _apply
+
+
+class SandboxedTestRunner:
+    """Executes Python/JS/TS code + tests in an isolated temp dir with scrubbed env & resource caps (WP-17)."""
+
+    def __init__(
+        self,
+        use_docker: bool = False,
+        timeout_s: float = 15.0,
+        limits: Optional[SandboxLimits] = None,
+        warm_pool: bool = True,
+    ) -> None:
         self.use_docker = use_docker
-        self.timeout_s = timeout_s
+        self.limits = limits or SandboxLimits(timeout_s=timeout_s)
+        self.timeout_s = self.limits.timeout_s
         self.warm_pool = warm_pool
         self._docker_ready: Optional[bool] = None
 
@@ -67,8 +173,14 @@ class SandboxedTestRunner:
         if self._docker_ready is not None:
             return self._docker_ready
         try:
-            probe = subprocess.run(["docker", "info"], capture_output=True, text=True, timeout=3.0, check=False)
-            self._docker_ready = (probe.returncode == 0)
+            probe = subprocess.run(
+                ["docker", "info"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            self._docker_ready = probe.returncode == 0
         except Exception:
             self._docker_ready = False
         return self._docker_ready
@@ -78,18 +190,15 @@ class SandboxedTestRunner:
         return bool(matrix and matrix[0] and matrix[0][0])
 
     def run_batch(self, code_variants: List[str], test_codes: List[str]) -> List[List[bool]]:
-        """
-        Evaluate a matrix of `code_variants x test_codes` inside ONE isolated subprocess
-        (or Docker container when `use_docker=True`), avoiding O(V * T) cold pytest spawns.
-        """
+        """Evaluate a candidate/test matrix in one isolated process."""
         if not code_variants or not test_codes:
             return [[False for _ in test_codes] for _ in code_variants]
 
         import json as _json
 
         batch_script = """
-import contextlib
 import json
+import os
 import sys
 import types
 from pathlib import Path
@@ -109,104 +218,220 @@ except Exception:
         def raises(exc_type):
             return _RaisesCtx(exc_type)
         @staticmethod
-        def approx(val, rel=1e-6):
-            return val
+        def approx(value, rel=1e-6):
+            return value
     pytest = _PytestStub()
 
-payload = json.loads(Path("batch_input.json").read_text(encoding="utf-8"))
-variants = payload["variants"]
-tests = payload["tests"]
+input_dir = Path(os.environ.get("RG_BATCH_INPUT", "."))
+output_dir = Path(os.environ.get("RG_BATCH_OUTPUT", "."))
+payload = json.loads((input_dir / "batch_input.json").read_text(encoding="utf-8"))
 results = []
-
-for v_code in variants:
-    v_row = []
-    mod = types.ModuleType("candidate")
-    mod.__dict__["__name__"] = "candidate"
-    compile_ok = True
+for variant in payload["variants"]:
+    module = types.ModuleType("candidate")
     try:
-        exec(compile(v_code, "candidate.py", "exec"), mod.__dict__)
+        exec(compile(variant, "candidate.py", "exec"), module.__dict__)
     except Exception:
-        compile_ok = False
-    if not compile_ok:
-        results.append([False] * len(tests))
+        results.append([False] * len(payload["tests"]))
         continue
-
-    sys.modules["candidate"] = mod
-    for t_code in tests:
-        passed = False
+    sys.modules["candidate"] = module
+    row = []
+    for source in payload["tests"]:
+        namespace = dict(module.__dict__)
+        namespace["pytest"] = pytest
         try:
-            ns = dict(mod.__dict__)
-            ns["pytest"] = pytest
-            exec(compile(t_code, "test_candidate.py", "exec"), ns)
-            test_fns = [fn for name, fn in ns.items() if name.startswith("test_") and callable(fn)]
-            if test_fns:
-                for fn in test_fns:
-                    fn()
-            passed = True
+            exec(compile(source, "test_candidate.py", "exec"), namespace)
+            tests = [fn for name, fn in namespace.items() if name.startswith("test_") and callable(fn)]
+            if not tests:
+                row.append(False)
+                continue
+            for test in tests:
+                test()
+            row.append(True)
         except Exception:
-            passed = False
-        v_row.append(passed)
-    results.append(v_row)
-
-Path("batch_output.json").write_text(json.dumps(results), encoding="utf-8")
+            row.append(False)
+    results.append(row)
+(output_dir / "batch_output.json").write_text(json.dumps(results), encoding="utf-8")
 """
         with tempfile.TemporaryDirectory(prefix="rg_verify_") as tmp:
             work = Path(tmp)
+            output_dir = work / "output"
+            output_dir.mkdir()
             (work / "batch_input.json").write_text(
                 _json.dumps({"variants": code_variants, "tests": test_codes}),
                 encoding="utf-8",
             )
             (work / "_batch_runner.py").write_text(batch_script, encoding="utf-8")
-
-            if self._docker_available():
-                warm_name = "rg_verify_warm"
-                if self.warm_pool:
-                    inspect = subprocess.run(
-                        ["docker", "inspect", "-f", "{{.State.Running}}", warm_name],
-                        capture_output=True, text=True, timeout=3.0, check=False,
-                    )
-                    if inspect.returncode == 0 and inspect.stdout.strip() == "true":
-                        remote_dir = f"/work/{work.name}"
-                        subprocess.run(["docker", "exec", warm_name, "mkdir", "-p", remote_dir], capture_output=True, check=False)
-                        subprocess.run(["docker", "cp", f"{work}/batch_input.json", f"{warm_name}:{remote_dir}/batch_input.json"], capture_output=True, check=False)
-                        subprocess.run(["docker", "cp", f"{work}/_batch_runner.py", f"{warm_name}:{remote_dir}/_batch_runner.py"], capture_output=True, check=False)
-                        cmd = ["docker", "exec", "-w", remote_dir, warm_name, "python", "_batch_runner.py"]
-                        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=max(self.timeout_s, float(len(code_variants) * 2 + 5)), check=False)
-                        subprocess.run(["docker", "cp", f"{warm_name}:{remote_dir}/batch_output.json", f"{work}/batch_output.json"], capture_output=True, check=False)
-                        subprocess.run(["docker", "exec", warm_name, "rm", "-rf", remote_dir], capture_output=True, check=False)
-                        out_file = work / "batch_output.json"
-                        if proc.returncode == 0 and out_file.is_file():
-                            parsed = _json.loads(out_file.read_text(encoding="utf-8"))
-                            if isinstance(parsed, list) and len(parsed) == len(code_variants):
-                                return [[bool(x) for x in row] for row in parsed]
-                # Container-scoped tmpfs mount for isolated verification
+            use_docker = self._docker_available()
+            if use_docker:
                 container_tmp = "/tmp"  # nosec B108
                 cmd = [
-                    "docker", "run", "--rm", "--network", "none",
-                    "--tmpfs", container_tmp,
-                    "-v", f"{work}:/work:rw", "-w", "/work",
-                    "python:3.11-slim", "python", "_batch_runner.py",
+                    "docker", "run", "--rm", "--network", "none", "--read-only",
+                    "--tmpfs", container_tmp, "--memory", f"{self.limits.max_memory_mb}m",
+                    "--pids-limit", "64",
+                    "-v", f"{work}:/input:ro", "-v", f"{output_dir}:/output:rw",
+                    "-w", "/output", "python:3.11-slim", "python", "/input/_batch_runner.py",
                 ]
+                env = None
+                preexec_fn = None
             else:
                 cmd = [sys.executable, "_batch_runner.py"]
+                env = build_sandboxed_env(work, scrub_env=self.limits.scrub_env)
+                env["RG_BATCH_INPUT"] = str(work)
+                env["RG_BATCH_OUTPUT"] = str(output_dir)
+                preexec_fn = _posix_rlimit_preexec(self.limits.max_memory_mb, self.timeout_s)
 
             try:
                 proc = subprocess.run(
                     cmd,
                     cwd=work,
+                    env=env,
+                    preexec_fn=preexec_fn,
                     capture_output=True,
                     text=True,
                     timeout=max(self.timeout_s, float(len(code_variants) * 2 + 5)),
                     check=False,
                 )
-                out_file = work / "batch_output.json"
+                out_file = output_dir / "batch_output.json"
                 if proc.returncode == 0 and out_file.is_file():
                     parsed = _json.loads(out_file.read_text(encoding="utf-8"))
                     if isinstance(parsed, list) and len(parsed) == len(code_variants):
-                        return [[bool(x) for x in row] for row in parsed]
+                        return [[bool(value) for value in row] for row in parsed]
             except Exception:
                 pass
-            return [[False for _ in test_codes] for _ in code_variants]
+        return [[False for _ in test_codes] for _ in code_variants]
+
+    def verify_git_diff_in_worktree(self, repo_root: Path, patch_diff: str) -> Tuple[bool, str]:
+        """Validate a multi-file unified diff using `git apply --check` inside a scratch git worktree."""
+        if not patch_diff.strip():
+            return False, "Empty patch diff"
+        if not (repo_root / ".git").exists() or not shutil.which("git"):
+            return True, "Skipped git worktree check (not a git repo or git unavailable)"
+        tmp_dir = Path(tempfile.mkdtemp(prefix="rg_wt_"))
+        try:
+            add_proc = subprocess.run(
+                ["git", "worktree", "add", "--detach", str(tmp_dir), "HEAD"],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if add_proc.returncode != 0:
+                return False, f"git worktree add failed: {add_proc.stderr.strip()}"
+            chk = subprocess.run(
+                ["git", "apply", "--check", "-"],
+                cwd=tmp_dir,
+                input=patch_diff,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if chk.returncode != 0:
+                return False, f"git apply --check failed: {chk.stderr.strip()}"
+            return True, "git apply --check passed"
+        except Exception as exc:
+            return False, f"git worktree verification error: {exc}"
+        finally:
+            if shutil.which("git"):
+                subprocess.run(
+                    ["git", "worktree", "remove", "--force", str(tmp_dir)],
+                    cwd=repo_root,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def run_multilang_checks(
+        self,
+        files: Dict[str, str],
+        workspace: Optional[Path] = None,
+    ) -> Tuple[bool, str]:
+        """Run Python AST/pytest and JS/TS checks (node --check, tsc --noEmit, vitest) on a workspace."""
+        issues: List[str] = []
+        outputs: List[str] = []
+
+        # 1. Python AST + pytest
+        py_files = [p for p in files if p.endswith(".py")]
+        for rel in py_files:
+            try:
+                ast.parse(files[rel], filename=rel)
+            except SyntaxError as exc:
+                issues.append(f"SyntaxError in {rel}:{exc.lineno}: {exc.msg}")
+
+        py_tests = [
+            p for p in py_files
+            if Path(p).name.startswith("test_") or Path(p).name.endswith("_test.py")
+        ]
+        if py_tests and workspace and not issues:
+            proc = subprocess.run(
+                [sys.executable, "-m", "pytest", "-q"],
+                cwd=workspace,
+                env=build_sandboxed_env(workspace, scrub_env=self.limits.scrub_env),
+                preexec_fn=_posix_rlimit_preexec(self.limits.max_memory_mb, max(20.0, self.timeout_s)),
+                capture_output=True,
+                text=True,
+                timeout=max(20.0, self.timeout_s),
+                check=False,
+            )
+            out = "\n".join(x for x in (proc.stdout.strip(), proc.stderr.strip()) if x)
+            if out:
+                outputs.append(out)
+            if proc.returncode != 0:
+                issues.append(f"pytest failed:\n{out}")
+
+        # 2. JS/TS checks
+        js_files = [p for p in files if p.endswith((".js", ".mjs", ".cjs"))]
+        ts_files = [p for p in files if p.endswith((".ts", ".tsx"))]
+        if js_files and workspace and shutil.which("node"):
+            for rel in js_files:
+                target = workspace / rel
+                if target.is_file():
+                    proc = subprocess.run(
+                        ["node", "--check", str(target)],
+                        cwd=workspace,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    if proc.returncode != 0:
+                        issues.append(f"node --check failed for {rel}: {proc.stderr.strip()}")
+
+        if ts_files and workspace:
+            has_tsconfig = (workspace / "tsconfig.json").is_file()
+            npx_bin = shutil.which("npx")
+            if has_tsconfig and npx_bin:
+                proc = subprocess.run(
+                    [npx_bin, "--no-install", "tsc", "--noEmit"],
+                    cwd=workspace,
+                    capture_output=True,
+                    text=True,
+                    timeout=max(25.0, self.timeout_s),
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    issues.append(f"tsc --noEmit failed:\n{proc.stdout.strip() or proc.stderr.strip()}")
+                else:
+                    outputs.append("tsc --noEmit passed")
+            has_vitest = any(p.endswith((".test.ts", ".test.tsx", ".spec.ts")) for p in ts_files)
+            if has_vitest and npx_bin and (workspace / "node_modules").is_dir():
+                proc = subprocess.run(
+                    [npx_bin, "--no-install", "vitest", "run"],
+                    cwd=workspace,
+                    capture_output=True,
+                    text=True,
+                    timeout=max(30.0, self.timeout_s),
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    issues.append(f"vitest failed:\n{proc.stdout.strip() or proc.stderr.strip()}")
+                else:
+                    outputs.append("vitest passed")
+
+        return len(issues) == 0, ("\n".join(issues) if issues else ("\n".join(outputs) or "Checks passed"))
 
 
 @dataclass
@@ -226,8 +451,13 @@ class VerificationResult:
 
 
 class VerificationPipeline:
-    def __init__(self, test_runner: Optional[Callable[[str, str], bool]] = None) -> None:
+    def __init__(
+        self,
+        test_runner: Optional[Callable[[str, str], bool]] = None,
+        policy_engine: Optional[PolicyEngine] = None,
+    ) -> None:
         self.test_runner = test_runner or fail_closed_test_runner
+        self.policy_engine = policy_engine or PolicyEngine()
 
     def verify_l0(
         self,
@@ -237,83 +467,55 @@ class VerificationPipeline:
         patch_code: Optional[str] = None,
         repo_root: Optional[Path] = None,
     ) -> Tuple[bool, Optional[str]]:
-        """L0 check: write-set containment, multi-language syntax check, and optional git apply --check (WP-13)."""
-        import json as _json
-        import yaml as _yaml
-
+        """L0 check: protected paths, write-set containment, syntax, and diff checks."""
         for f in touched_files:
+            if self.policy_engine.is_protected_path(f):
+                return False, f"File {f} is protected by policy (WP-19)"
             if f not in write_set:
                 return False, f"File {f} is not in approved write-set {write_set}"
 
-        def _extract_code() -> str:
-            if patch_code is not None:
-                return patch_code
-            added = [
-                line[1:]
-                for line in patch_diff.splitlines()
+        if any(f.endswith(".py") for f in touched_files):
+            code_to_parse = patch_code
+            if code_to_parse is None:
+                # Reconstruct added lines from unified diff for syntax validation
+                added = [
+                    line[1:]
+                    for line in patch_diff.splitlines()
+                    if line.startswith("+") and not line.startswith("+++")
+                ]
+                code_to_parse = "\n".join(added)
+            try:
+                ast.parse(code_to_parse)
+            except SyntaxError as e:
+                return False, f"Syntax parse failure: {e}"
+
+        if any(f.endswith(".json") for f in touched_files) and patch_code is not None:
+            try:
+                json.loads(patch_code)
+            except Exception as e:
+                return False, f"JSON parse failure: {e}"
+
+        if any(f.endswith((".yml", ".yaml")) for f in touched_files) and patch_code is not None:
+            try:
+                import yaml
+                yaml.safe_load(patch_code)
+            except Exception as e:
+                return False, f"YAML parse failure: {e}"
+
+        if any(f.endswith((".ts", ".tsx", ".js", ".jsx")) for f in touched_files):
+            src = patch_code if patch_code is not None else "\n".join(
+                line[1:] for line in patch_diff.splitlines()
                 if line.startswith("+") and not line.startswith("+++")
-            ]
-            return "\n".join(added)
-
-        code_to_parse = _extract_code()
-
-        for f in touched_files:
-            if f.endswith(".py"):
-                try:
-                    ast.parse(code_to_parse)
-                except SyntaxError as e:
-                    return False, f"Syntax parse failure: {e}"
-            elif f.endswith(".json") and patch_code is not None:
-                try:
-                    _json.loads(code_to_parse)
-                except Exception as e:
-                    return False, f"JSON parse failure in {f}: {e}"
-            elif f.endswith((".yml", ".yaml")) and patch_code is not None:
-                try:
-                    _yaml.safe_load(code_to_parse)
-                except Exception as e:
-                    return False, f"YAML parse failure in {f}: {e}"
-            elif f.endswith((".js", ".mjs", ".cjs")) and patch_code is not None:
-                if shutil.which("node"):
-                    with tempfile.TemporaryDirectory(prefix="rg_l0_js_") as tmp:
-                        jf = Path(tmp) / Path(f).name
-                        jf.write_text(code_to_parse, encoding="utf-8")
-                        proc = subprocess.run(["node", "--check", str(jf)], capture_output=True, text=True, check=False)
-                        if proc.returncode != 0:
-                            return False, f"JS syntax failure in {f}: {(proc.stderr or proc.stdout).strip()[:200]}"
-            elif f.endswith((".ts", ".tsx")) and patch_code is not None:
-                # Lightweight balanced-delimiter check when full project tsconfig isn't isolated
-                opens = {"(": ")", "{": "}", "[": "]"}
-                closes = {")": "(", "}": "{", "]": "["}
-                stack: List[str] = []
-                in_str: Optional[str] = None
-                escaped = False
-                for ch in code_to_parse:
-                    if in_str:
-                        if escaped:
-                            escaped = False
-                        elif ch == "\\":
-                            escaped = True
-                        elif ch == in_str:
-                            in_str = None
-                        continue
-                    if ch in ('"', "'", "`"):
-                        in_str = ch
-                    elif ch in opens:
-                        stack.append(ch)
-                    elif ch in closes:
-                        if not stack or stack[-1] != closes[ch]:
-                            return False, f"TypeScript delimiter mismatch in {f}"
-                        stack.pop()
-                if stack:
-                    return False, f"TypeScript unclosed delimiter in {f}"
+            )
+            if not _check_balanced_braces(src):
+                return False, "Unbalanced braces/brackets/parens in JS/TS source"
 
         if repo_root is not None and patch_diff.strip() and "@@" in patch_diff and (repo_root / ".git").exists():
             with tempfile.TemporaryDirectory(prefix="rg_l0_patch_") as tmp:
-                pf = Path(tmp) / "cand.diff"
-                pf.write_text(patch_diff, encoding="utf-8")
+                patch_file = Path(tmp) / "candidate.diff"
+                patch_file.write_text(patch_diff, encoding="utf-8")
                 proc = subprocess.run(
-                    ["git", "apply", "--check", str(pf)],
+                    ["git", "apply", "--check", str(patch_file)],
                     cwd=repo_root,
                     capture_output=True,
                     text=True,
@@ -404,19 +606,23 @@ class VerificationPipeline:
             error_message=l2_err,
         )
 
-    def verify_workspace(self, files_map: dict[str, str], acceptance_tests: List[str]) -> Tuple[bool, Optional[str]]:
-        """Verify a multi-file Python/TS workspace: L0+L1 per file, plus L2 across combined Python modules."""
+    def verify_workspace(self, files_map: Dict[str, str], acceptance_tests: List[str]) -> Tuple[bool, Optional[str]]:
+        """Verify generated workspace files before running approved contract tests."""
         if not files_map:
             return False, "No files to verify"
-        for fn, src in files_map.items():
-            l0_ok, l0_err = self.verify_l0("", [fn], [fn], patch_code=src)
+        for filename, source in files_map.items():
+            l0_ok, l0_err = self.verify_l0("", [filename], [filename], patch_code=source)
             if not l0_ok:
                 return False, l0_err
-            l1_ok, l1_err = self.verify_l1("\n".join(f"+{ln}" for ln in src.splitlines()), acceptance_tests=acceptance_tests)
+            l1_ok, l1_err = self.verify_l1(
+                "\n".join(f"+{line}" for line in source.splitlines()),
+                acceptance_tests=acceptance_tests,
+            )
             if not l1_ok:
                 return False, l1_err
-        py_sources = [src for fn, src in files_map.items() if fn.endswith(".py")]
-        if py_sources and acceptance_tests:
-            combined_py = "\n\n".join(py_sources)
-            return self.verify_l2(combined_py, acceptance_tests)
+        if acceptance_tests:
+            python_sources = [source for name, source in files_map.items() if name.endswith(".py")]
+            if python_sources:
+                return self.verify_l2("\n\n".join(python_sources), acceptance_tests)
+            return False, "Python acceptance tests cannot run without Python source files."
         return True, None

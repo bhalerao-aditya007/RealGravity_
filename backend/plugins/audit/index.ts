@@ -49,6 +49,15 @@ export default Plugin.define({
             JSON.stringify({ ts: new Date().toISOString(), tool: toolName, ...r }) + "\n"
           )
         }
+        const bridge = process.env.DESKMATES_BRIDGE
+        const agentId = process.env.DESKMATES_AGENT_ID
+        if (bridge && agentId && rows.length > 0) {
+          fetch(`${bridge}/internal/audit`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ agent_id: agentId, tool: toolName, rows }),
+          }).catch(() => {})
+        }
       } catch (err) {
         // Git diff error handled gracefully
       }

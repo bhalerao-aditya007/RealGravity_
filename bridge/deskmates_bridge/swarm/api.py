@@ -2,32 +2,48 @@
 FastAPI REST and WebSocket Router for the unified RealGravity Control Plane (WP-05, WP-06, WP-08).
 """
 from __future__ import annotations
+
 import asyncio
 import hmac
+import json
 import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
+
+import httpx
 import yaml
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+
 from ..gateway.upstream import build_default_gateway
 from ..observability import GLOBAL_TRACER, get_finops_summary
 from ..office.runner import OfficeRunner
-from ..settings import BRIDGE_ROOT, Settings
+from ..settings import BRIDGE_ROOT, Settings, get_provider_api_key
+from ..telemetry import TelemetryCollector
 from .controller import SwarmController
+from .privacy.policy_engine import PolicyEngine
 from .rounds.estimator import RunEstimator
 from .scheduler.admission import AdmissionController
 from .scheduler.planner_capacity import CapacityMap
+from .scheduler.profiler import CapacityProfiler
 from .store.repo import SwarmRepository
 
 api_router = APIRouter()
 
 _SETTINGS = Settings.from_env()
 GLOBAL_REPO = SwarmRepository(_SETTINGS.db_path)
-GLOBAL_GATEWAY = build_default_gateway(settings=_SETTINGS)
-GLOBAL_CAPACITY_MAP = CapacityMap.from_gateway(GLOBAL_GATEWAY)
-
+GLOBAL_POLICY_ENGINE = PolicyEngine()
+GLOBAL_TELEMETRY = TelemetryCollector()
 ACTIVE_RUNS: Dict[str, SwarmController] = {}
 ACTIVE_OFFICE_RUNS: Dict[str, OfficeRunner] = {}
 ACTIVE_TASKS: Dict[str, asyncio.Task] = {}
@@ -64,6 +80,35 @@ class WSSubscriber:
 
 
 WS_SUBSCRIPTIONS: Dict[str, List[WSSubscriber]] = {}
+_ACTIVE_CALL_META: Dict[str, Dict[str, Any]] = {}
+_LATEST_RUN_ID: Optional[str] = None
+
+
+def _on_gateway_event(event_type: str, payload: Dict[str, Any]) -> None:
+    if event_type == "llm.call_started":
+        cid = str(payload.get("call_id", ""))
+        if cid:
+            _ACTIVE_CALL_META[cid] = dict(payload)
+    elif event_type == "llm.call_finished":
+        cid = str(payload.get("call_id", ""))
+        meta = _ACTIVE_CALL_META.pop(cid, {})
+        GLOBAL_TELEMETRY.record_llm_span(
+            run_id=_LATEST_RUN_ID or "gateway",
+            model=str(meta.get("model") or "unknown"),
+            tokens_in=int(payload.get("tokens_in", 0)),
+            tokens_out=int(payload.get("tokens_out", 0)),
+            duration_ms=float(payload.get("latency_ms", 0)),
+            attributes={"agent_id": meta.get("agent_id", ""), "role": meta.get("role", "")},
+        )
+    if event_type == "gate.state" and _LATEST_RUN_ID and GLOBAL_REPO.get_run(_LATEST_RUN_ID):
+        try:
+            emit_and_broadcast(_LATEST_RUN_ID, "gate.state", dict(payload))
+        except Exception:
+            pass
+
+
+GLOBAL_GATEWAY = build_default_gateway(settings=_SETTINGS, on_event=_on_gateway_event)
+GLOBAL_CAPACITY_MAP = CapacityMap.from_gateway(GLOBAL_GATEWAY)
 RUNTIME_CONFIG: Dict[str, Any] = {
     "model_id": "openrouter/google/gemma-4-31b-it:free",
     "concurrency_limit": 4,
@@ -227,8 +272,80 @@ def list_runs():
 
 
 @api_router.get("/api/org", dependencies=[Depends(require_auth)])
-def get_org():
-    return {"agents": []}
+def get_org(run_id: str = ""):
+    if run_id and run_id in ACTIVE_OFFICE_RUNS:
+        return {"agents": list(ACTIVE_OFFICE_RUNS[run_id].agents.values())}
+    if run_id and run_id in ACTIVE_RUNS:
+        seats = GLOBAL_REPO.get_seats(run_id)
+        return {"agents": seats}
+    agents: List[Dict[str, Any]] = []
+    for r in ACTIVE_OFFICE_RUNS.values():
+        agents.extend(r.agents.values())
+    return {"agents": agents}
+
+
+@api_router.get("/api/tasks/{run_id}", dependencies=[Depends(require_auth)])
+def get_task_status(run_id: str):
+    if run_id in ACTIVE_OFFICE_RUNS:
+        r = ACTIVE_OFFICE_RUNS[run_id]
+        return {"run_id": run_id, "mode": "office", "state": r.state, "goal": r.goal, "files": list(r.files.keys()), "triage": r.triage_result}
+    if run_id in ACTIVE_RUNS:
+        c = ACTIVE_RUNS[run_id]
+        return {"run_id": run_id, "mode": "swarm", "state": c.state}
+    rec = GLOBAL_REPO.get_run(run_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return rec
+
+
+@api_router.get("/api/tasks/{run_id}/dag", dependencies=[Depends(require_auth)])
+def get_task_dag(run_id: str):
+    if run_id in ACTIVE_OFFICE_RUNS:
+        r = ACTIVE_OFFICE_RUNS[run_id]
+        return {"nodes": r.nodes, "edges": r.edges}
+    cells = GLOBAL_REPO.get_cells(run_id)
+    return {"nodes": cells, "edges": []}
+
+
+@api_router.get("/api/tasks/{run_id}/result", dependencies=[Depends(require_auth)])
+def get_task_result(run_id: str):
+    if run_id in ACTIVE_OFFICE_RUNS:
+        r = ACTIVE_OFFICE_RUNS[run_id]
+        return r.final_report or {"state": r.state, "files": list(r.files.keys())}
+    rec = GLOBAL_REPO.get_run(run_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return rec
+
+
+@api_router.get("/api/agents/{agent_id}", dependencies=[Depends(require_auth)])
+def get_agent_info(agent_id: str, run_id: str = ""):
+    runs = [ACTIVE_OFFICE_RUNS[run_id]] if run_id in ACTIVE_OFFICE_RUNS else list(ACTIVE_OFFICE_RUNS.values())
+    for r in reversed(runs):
+        if agent_id in r.agents:
+            return r.agents[agent_id]
+    raise HTTPException(status_code=404, detail="Agent not found")
+
+
+@api_router.get("/api/agents/{agent_id}/outputs", dependencies=[Depends(require_auth)])
+def get_agent_outputs(agent_id: str, run_id: str = ""):
+    runs = [ACTIVE_OFFICE_RUNS[run_id]] if run_id in ACTIVE_OFFICE_RUNS else list(ACTIVE_OFFICE_RUNS.values())
+    for r in reversed(runs):
+        if agent_id in r.agent_outputs:
+            return r.agent_outputs[agent_id]
+    return []
+
+
+@api_router.get("/api/blackboard", dependencies=[Depends(require_auth)])
+def get_blackboard(run_id: str = ""):
+    if run_id in ACTIVE_OFFICE_RUNS:
+        return ACTIVE_OFFICE_RUNS[run_id].blackboard_notes
+    if run_id:
+        return GLOBAL_REPO.get_facts(run_id)
+    notes: List[Dict[str, Any]] = []
+    for r in ACTIVE_OFFICE_RUNS.values():
+        notes.extend(r.blackboard_notes)
+    return notes
 
 
 @api_router.get("/api/metrics", dependencies=[Depends(require_auth)])
@@ -258,7 +375,9 @@ def get_gateway_status():
 @api_router.post("/runs", dependencies=[Depends(require_auth)])
 @api_router.post("/api/runs", dependencies=[Depends(require_auth)])
 async def create_task(req: SwarmRunRequest):
+    global _LATEST_RUN_ID
     run_id = f"run_{int(time.time() * 1000)}_{os.getpid() % 1000}"
+    _LATEST_RUN_ID = run_id
     swarm_opts = req.swarm or (req.options.get("swarm", {}) if req.options else {})
     size = req.swarm_size or (req.options.get("swarm_size") if req.options else None) or int(swarm_opts.get("size", 10))
     kind = str(swarm_opts.get("task_kind", "deliberative"))
@@ -272,6 +391,7 @@ async def create_task(req: SwarmRunRequest):
     )
     effective_mode = (req.options.get("mode") if req.options else None) or req.mode
     auto_approve = req.options.get("auto_approve_plans", False) if req.options else False
+    triage_override = req.options.get("triage_override") if req.options else None
 
     if effective_mode == "office":
         GLOBAL_REPO.create_run(
@@ -290,6 +410,8 @@ async def create_task(req: SwarmRunRequest):
             settings=_SETTINGS,
             root_path=Path(root) if root != "." else None,
             workspace_mode=workspace_mode if root != "." else "output_dir",
+            preferred_model=req.model,
+            triage_override=triage_override if isinstance(triage_override, dict) else None,
         )
         ACTIVE_OFFICE_RUNS[run_id] = office_runner
         ACTIVE_TASKS[run_id] = asyncio.create_task(office_runner.run())
@@ -399,7 +521,10 @@ def get_deliverables(dir: str = Query("")):
     if not target.is_dir():
         return {"files": {}}
     files: Dict[str, str] = {}
+    skip_dirs = {".git", ".pytest_cache", "__pycache__", "node_modules", ".venv"}
     for p in sorted(target.rglob("*")):
+        if any(part in skip_dirs for part in p.parts) or p.name == ".realgravity-init":
+            continue
         if p.is_file() and p.stat().st_size <= 256_000:
             rel = p.relative_to(target).as_posix()
             files[rel] = p.read_text(encoding="utf-8", errors="replace")
@@ -486,7 +611,40 @@ def get_providers_health():
 
 @api_router.post("/api/providers/profile", dependencies=[Depends(require_auth)])
 async def trigger_profile():
-    return {"status": "profiled", "ts": time.time()}
+    providers_cfg = yaml.safe_load((BRIDGE_ROOT / "config" / "providers.yaml").read_text(encoding="utf-8")) or {}
+    profiler = CapacityProfiler(GLOBAL_CAPACITY_MAP)
+
+    async def _probe(bucket):
+        pcfg = providers_cfg.get(bucket.provider, {})
+        base_url = str(pcfg.get("base_url", "")).rstrip("/")
+        is_local = bool(pcfg.get("local_only"))
+        key = "" if is_local else get_provider_api_key(bucket.provider)
+        if not base_url or (not is_local and not key):
+            bucket.state = "unconfigured"
+            return {}
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        async with httpx.AsyncClient(timeout=8.0, trust_env=(not is_local)) as client:
+            resp = await client.get(f"{base_url}/models", headers=headers)
+        bucket.state = "healthy" if resp.status_code == 200 else f"http_{resp.status_code}"
+        return {}
+
+    buckets = list(GLOBAL_CAPACITY_MAP.buckets.values())
+    await profiler.run_full_profile(buckets, probe_func=_probe)
+    return {
+        "status": "profiled",
+        "ts": GLOBAL_CAPACITY_MAP.last_profiled_ts,
+        "buckets": [
+            {
+                "provider": b.provider,
+                "model": b.model,
+                "state": b.state,
+                "p50_latency_s": round(b.p50_latency_s, 3),
+                "rpm": b.rpm,
+                "tpm": b.tpm,
+            }
+            for b in GLOBAL_CAPACITY_MAP.buckets.values()
+        ],
+    }
 
 
 @api_router.post("/api/swarm/{run_id}/frame/approve", dependencies=[Depends(require_auth)])
@@ -520,14 +678,90 @@ def approve_plan(run_id: str, req: PlanApproveRequest):
 
 @api_router.post("/api/runs/{run_id}/plan/edit", dependencies=[Depends(require_auth)])
 def edit_plan(run_id: str, req: PlanEditRequest):
+    if run_id in ACTIVE_OFFICE_RUNS:
+        try:
+            dag = ACTIVE_OFFICE_RUNS[run_id].edit_plan(req.edits)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        emit_and_broadcast(run_id, "plan.edited", {"run_id": run_id, "version": 2, "changes": list(req.edits.keys())})
+        return {"status": "ok", "dag": dag}
+    if run_id in ACTIVE_RUNS:
+        ctrl = ACTIVE_RUNS[run_id]
+        if isinstance(req.edits.get("root_path"), str):
+            ctrl.root_path = Path(req.edits["root_path"]).resolve()
     emit_and_broadcast(run_id, "plan.edited", {"run_id": run_id, "version": 2, "changes": list(req.edits.keys())})
     return {"status": "ok"}
 
 
 @api_router.post("/api/runs/{run_id}/plan/replan", dependencies=[Depends(require_auth)])
 def replan(run_id: str, req: PlanReplanRequest):
+    if run_id in ACTIVE_OFFICE_RUNS:
+        dag = ACTIVE_OFFICE_RUNS[run_id].replan(req.feedback)
+        return {"status": "ok", "dag": dag}
+    if run_id in ACTIVE_RUNS:
+        ctrl = ACTIVE_RUNS[run_id]
+        ctrl.blackboard.post("operator_replan", req.feedback, author="operator")
     emit_and_broadcast(run_id, "plan.replanned", {"run_id": run_id, "feedback": req.feedback})
     return {"status": "ok"}
+
+
+@api_router.post("/api/runs/{run_id}/control", dependencies=[Depends(require_auth)])
+def run_branch_control(run_id: str, payload: Dict[str, Any]):
+    action = str(payload.get("action", ""))
+    branch = str(payload.get("branch", ""))
+    if run_id in ACTIVE_OFFICE_RUNS and action in ("merge_branch", "discard_branch"):
+        res = ACTIVE_OFFICE_RUNS[run_id].run_branch_control(action, branch)
+        return {"status": "ok", **res}
+    return {"status": "ok", "action": action, "branch": branch}
+
+
+class OpenAIChatRequest(BaseModel):
+    model: Optional[str] = None
+    messages: List[Dict[str, Any]]
+    max_tokens: int = 1024
+    temperature: float = 0.2
+    stream: bool = False
+
+
+@api_router.post("/v1/chat/completions", dependencies=[Depends(require_auth)])
+async def openai_chat_proxy(req: OpenAIChatRequest):
+    """OpenAI-compatible proxy route (:8000/v1/chat/completions) routed through Gateway + EgressFirewall."""
+    alias_or_model = req.model or "code"
+    alias = alias_or_model if alias_or_model in GLOBAL_GATEWAY.router.aliases else "code"
+    call_req: Dict[str, Any] = {
+        "messages": req.messages,
+        "max_tokens": req.max_tokens,
+        "temperature": req.temperature,
+    }
+    if alias_or_model in GLOBAL_GATEWAY.router.models:
+        call_req["model"] = alias_or_model
+    run_id = _LATEST_RUN_ID or "proxy_v1"
+
+    if req.stream:
+        return StreamingResponse(
+            GLOBAL_GATEWAY.stream_chat(alias, call_req, run_id=run_id, agent_id="proxy", role="worker"),
+            media_type="text/event-stream",
+        )
+
+    resp = await GLOBAL_GATEWAY.call(alias, call_req, run_id=run_id, agent_id="proxy", role="worker")
+    return {
+        "id": f"chatcmpl-{int(time.time() * 1000)}",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": alias_or_model,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": resp.content},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": resp.tokens_in,
+            "completion_tokens": resp.tokens_out,
+            "total_tokens": resp.tokens_in + resp.tokens_out,
+        },
+    }
 
 
 @api_router.get("/api/swarm/{run_id}/phase", dependencies=[Depends(require_auth)])
@@ -557,7 +791,7 @@ class PermissionRespondRequest(BaseModel):
 
 def resolve_permission_request(run_id: str, request_id: str, decision: Literal["once", "always", "reject"]) -> bool:
     entry = PENDING_PERMISSIONS.get(request_id)
-    if not entry:
+    if not entry or entry.get("run_id") != run_id:
         return False
     entry["decision"] = decision
     entry["event"].set()
@@ -580,8 +814,18 @@ def respond_permission_endpoint(run_id: str, req: PermissionRespondRequest):
 
 @api_router.post("/internal/permission")
 async def internal_permission_hook(body: Dict[str, Any]):
-    run_id = str(body.get("run_id") or next(iter(ACTIVE_OFFICE_RUNS.keys()), None) or next(iter(ACTIVE_RUNS.keys()), None) or "internal")
-    agent_id = str(body.get("agent_id") or "W0")
+    action = str(body.get("action", "tool"))
+    resource = str(body.get("resource") or body.get("command") or "")
+    profile = str(body.get("profile", "assist"))
+    agent_id = str(body.get("agent_id") or "W_backend_0")
+    policy = GLOBAL_POLICY_ENGINE.evaluate(action=action, resource=resource, profile=profile)
+    if policy.effect == "forbid":
+        return {"decision": "reject", "rule_id": policy.rule_id, "reason": policy.reason}
+    if policy.effect == "permit":
+        return {"decision": "once", "rule_id": policy.rule_id, "reason": policy.reason}
+    run_id = _active_hook_run_id(body)
+    if not run_id:
+        return {"decision": "reject", "rule_id": policy.rule_id, "reason": "No active run to approve permission"}
     request_id = f"perm_{int(time.time() * 1000)}_{os.getpid() % 1000}_{len(PENDING_PERMISSIONS) + 1}"
     ev = asyncio.Event()
     PENDING_PERMISSIONS[request_id] = {
@@ -597,18 +841,18 @@ async def internal_permission_hook(body: Dict[str, Any]):
         {
             "request_id": request_id,
             "agent_id": agent_id,
-            "action": body.get("action", "tool"),
-            "resource": body.get("resource", ""),
+            "action": action,
+            "resource": resource,
             "preview": body.get("preview", ""),
             "risk_level": body.get("risk_level", "medium"),
-            "risk_reasoning": body.get("risk_reasoning", ""),
+            "risk_reasoning": body.get("risk_reasoning", policy.reason),
             "risk_factors": body.get("risk_factors", []),
-            "action_summary": body.get("action_summary", body.get("action", "")),
-            "command": body.get("command", body.get("resource", "")),
+            "action_summary": body.get("action_summary", action),
+            "command": body.get("command", resource),
         },
         agent_id=agent_id,
     )
-    timeout_s = float(body.get("timeout_s", 300.0))
+    timeout_s = float(body.get("wait_timeout_s", body.get("timeout_s", 120.0)))
     try:
         await asyncio.wait_for(ev.wait(), timeout=timeout_s)
     except asyncio.TimeoutError:
@@ -632,9 +876,10 @@ def internal_compaction_hook(body: Dict[str, Any]):
     emit_and_broadcast(
         run_id,
         "agent.break_start",
-        {"agent_id": agent_id, "reason": "compaction", "duration_s": 5.0},
+        {"agent_id": agent_id, "kind": "coffee", "reason": "compaction", "duration_s": 5.0, "duration_sim_s": 120},
         agent_id=agent_id,
     )
+    emit_and_broadcast(run_id, "agent.break_end", {"agent_id": agent_id}, agent_id=agent_id)
     return {"ok": True, "run_id": run_id}
 
 
@@ -647,7 +892,7 @@ def internal_tool_hook(body: Dict[str, Any]):
     emit_and_broadcast(
         run_id,
         "runtime.stream",
-        {"agent_id": agent_id, "stream": kind, "line": data},
+        {"agent_id": agent_id, "stream": kind, "line": data, "kind": kind, "data": data[:400]},
         agent_id=agent_id,
         task_id=body.get("task_id"),
     )
@@ -722,15 +967,20 @@ async def websocket_events(
         while True:
             raw_msg = await websocket.receive_text()
             try:
-                import json as _json
-                msg = _json.loads(raw_msg)
-                if isinstance(msg, dict) and msg.get("type") == "permission.respond":
-                    req_id = str(msg.get("request_id") or "")
-                    dec = str(msg.get("decision") or "reject")
-                    if req_id and dec in ("once", "always", "reject"):
-                        resolve_permission_request(run_id, req_id, dec)  # type: ignore[arg-type]
+                cmd = json.loads(raw_msg)
             except Exception:
-                pass
+                continue
+            if not isinstance(cmd, dict):
+                continue
+            if cmd.get("type") == "run.control":
+                runner = ACTIVE_OFFICE_RUNS.get(run_id)
+                if runner is not None:
+                    runner.run_branch_control(str(cmd.get("action", "")), str(cmd.get("branch", "")))
+            elif cmd.get("type") == "permission.respond":
+                req_id = str(cmd.get("request_id") or "")
+                decision = str(cmd.get("decision") or "reject")
+                if decision in ("once", "always", "reject"):
+                    resolve_permission_request(run_id, req_id, decision)  # type: ignore[arg-type]
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
@@ -739,3 +989,72 @@ async def websocket_events(
         if sender_task is not None and not sender_task.done():
             sender_task.cancel()
             await asyncio.gather(sender_task, return_exceptions=True)
+
+# ---- WP-18 / WP-19 / WP-22: Internal Plugin Hooks, Policy & FinOps Telemetry ----
+@api_router.get("/api/telemetry", dependencies=[Depends(require_auth)])
+def get_telemetry():
+    return GLOBAL_TELEMETRY.summary()
+
+
+@api_router.post("/api/telemetry/budget", dependencies=[Depends(require_auth)])
+def set_telemetry_budget(payload: Dict[str, Any]):
+    cap = float(payload.get("budget_cap_usd", GLOBAL_TELEMETRY.budget_cap_usd))
+    GLOBAL_TELEMETRY.budget_cap_usd = max(0.01, cap)
+    return GLOBAL_TELEMETRY.summary()
+
+
+@api_router.post("/api/policy/evaluate", dependencies=[Depends(require_auth)])
+def evaluate_policy(payload: Dict[str, Any]):
+    dec = GLOBAL_POLICY_ENGINE.evaluate(
+        action=str(payload.get("action", "")),
+        resource=str(payload.get("resource", "")),
+        profile=str(payload.get("profile", "assist")),
+        data_class=str(payload.get("data_class", "P")),
+        is_hosted=bool(payload.get("is_hosted", False)),
+    )
+    return {"effect": dec.effect, "rule_id": dec.rule_id, "reason": dec.reason, "matched_rules": dec.matched_rules}
+
+
+@api_router.post("/api/runs/{run_id}/permission", dependencies=[Depends(require_auth)])
+def resolve_permission_rest(run_id: str, payload: Dict[str, Any]):
+    req_id = str(payload.get("request_id", ""))
+    decision = str(payload.get("decision", "reject"))
+    if decision not in ("once", "always", "reject"):
+        raise HTTPException(status_code=400, detail="Invalid permission decision")
+    if not resolve_permission_request(run_id, req_id, decision):
+        raise HTTPException(status_code=404, detail="Permission request not found")
+    return {"ok": True, "request_id": req_id, "decision": decision}
+
+
+def _active_hook_run_id(payload: Dict[str, Any]) -> Optional[str]:
+    rid = str(payload.get("run_id") or _LATEST_RUN_ID or "")
+    if rid and GLOBAL_REPO.get_run(rid):
+        return rid
+    return None
+
+
+@api_router.post("/internal/audit")
+def internal_audit_hook(payload: Dict[str, Any]):
+    rid = _active_hook_run_id(payload)
+    agent_id = str(payload.get("agent_id", "W_backend_0"))
+    rows = payload.get("rows") or ([payload] if payload.get("file") else [])
+    if rid:
+        for r in rows:
+            fpath = str(r.get("file") or r.get("path") or "")
+            if not fpath:
+                continue
+            hunks = r.get("hunks") or []
+            ranges = [[int(h.get("newStart", 1)), int(h.get("newStart", 1)) + max(1, int(h.get("newLen", 1)))] for h in hunks] or [[1, 1]]
+            emit_and_broadcast(rid, "file.edit", {"agent_id": agent_id, "path": fpath, "line_ranges": ranges}, agent_id=agent_id)
+    return {"ok": True, "recorded": len(rows)}
+
+
+@api_router.post("/internal/context")
+def internal_context_hook(payload: Dict[str, Any]):
+    rid = _active_hook_run_id(payload)
+    agent_id = str(payload.get("agent_id", "W_backend_0"))
+    stage = int(payload.get("stage", 0))
+    frac = float(payload.get("frac", 0.0))
+    if rid:
+        emit_and_broadcast(rid, "context.stage_changed", {"agent_id": agent_id, "stage": stage, "frac": frac}, agent_id=agent_id)
+    return {"ok": True}

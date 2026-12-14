@@ -1,0 +1,56 @@
+# Declarative Policy Engine Rules (WP-19)
+# Evaluation precedence: FORBID > ASK > PERMIT (fail-closed default: ask)
+version: 1
+
+protected_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - ".git/**"
+  - "**/.git/**"
+  - "backend/hosted-allowed.txt"
+
+rules:
+  - id: forbid-secret-files
+    effect: forbid
+    actions: ["write", "edit", "patch", "delete", "read"]
+    resources: [".env", ".env.*", "*.pem", "*.key", ".git/**"]
+    reason: "Access to credential or git internal files is prohibited by policy."
+
+  - id: forbid-destructive-shell
+    effect: forbid
+    actions: ["shell", "exec", "bash"]
+    resource_patterns:
+      - "(?i)rm\\s+-rf\\s+/"
+      - "(?i)mkfs\\b"
+      - "(?i)curl\\s+.*\\|\\s*(sh|bash)"
+      - "(?i)invoke-expression|iex\\s"
+    reason: "Destructive or remote-pipe shell pattern blocked by policy."
+
+  - id: ask-git-push-or-network
+    effect: ask
+    actions: ["shell", "exec", "bash"]
+    resource_patterns:
+      - "(?i)git\\s+push"
+      - "(?i)\\b(curl|wget|Invoke-WebRequest|ssh|scp)\\b"
+    reason: "Outbound network or remote push requires operator approval."
+
+  - id: forbid-class-r-hosted-egress
+    effect: forbid
+    actions: ["egress"]
+    data_classes: ["R"]
+    hosted_only: true
+    reason: "Restricted (Class R) data may not leave to hosted providers."
+
+  - id: permit-safe-read-and-test
+    effect: permit
+    actions: ["read", "list", "search", "test"]
+    profiles: ["strict", "assist", "turbo"]
+    reason: "Read-only inspection and local test execution permitted."
+
+  - id: permit-assist-writes
+    effect: permit
+    actions: ["write", "edit", "patch"]
+    profiles: ["assist", "turbo"]
+    reason: "Workspace edits permitted in assist/turbo profile."

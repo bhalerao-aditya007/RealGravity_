@@ -1,0 +1,1 @@
+Fix IdempotencyStore in idemp.py so duplicate key within ttl_s with matching payload_hash replays cached result, mismatched payload_hash raises ValueError, and expired keys re-execute.

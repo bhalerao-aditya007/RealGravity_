@@ -1,0 +1,1 @@
+Fix verify_hs256_jwt in jwt_guard.py to reject 'none' or mismatched algorithms, verify HMAC-SHA256 signature with hmac.compare_digest, and reject expired tokens (now >= exp).

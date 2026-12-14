@@ -74,6 +74,36 @@ services:
       - internal
       - outbound
 
+  bridge:
+    build:
+      context: ../..
+      dockerfile: backend/docker/Dockerfile.bridge
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - BRIDGE_TOKEN=${BRIDGE_TOKEN:-change-me-dev-token}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
+    ports:
+      - "8000:8000"
+    mem_limit: 512m
+    networks:
+      - internal
+      - outbound
+
+  frontend:
+    build:
+      context: ../..
+      dockerfile: backend/docker/Dockerfile.frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - bridge
+    mem_limit: 128m
+    networks:
+      - outbound
+
 networks:
   internal:
     internal: true

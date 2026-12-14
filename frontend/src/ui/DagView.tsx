@@ -14,6 +14,16 @@ export function DagView() {
   const NODE_W = 160;
   const NODE_H = 52;
 
+  const topoKey = useMemo(() => {
+    const ids = Object.keys(tasks).sort().join(',');
+    const edgeList = edges
+      .filter((e) => tasks[e.from] && tasks[e.to])
+      .map((e) => `${e.from}->${e.to}`)
+      .sort()
+      .join(',');
+    return `${ids}|${edgeList}`;
+  }, [tasks, edges]);
+
   const layout = useMemo(() => {
     const ids = Object.keys(tasks);
     if (!ids.length) return null;
@@ -24,7 +34,8 @@ export function DagView() {
     for (const e of edges) if (tasks[e.from] && tasks[e.to]) g.setEdge(e.from, e.to);
     dagre.layout(g);
     return g;
-  }, [tasks, edges]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topoKey]);
 
   if (!layout) {
     return (

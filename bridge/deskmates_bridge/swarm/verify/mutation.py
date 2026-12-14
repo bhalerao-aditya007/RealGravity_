@@ -117,18 +117,38 @@ def run_mutation_gate(
     killed_any: set[int] = set()
     quarantined: List[str] = []
 
-    for test_name, test_code in tests:
-        kills_by_test = 0
-        # First confirm test passes on clean code
-        if not runner(source_code, test_code):
-            quarantined.append(test_name)
-            continue
-        for m_idx, (_desc, m_code) in enumerate(mutants):
-            if not runner(m_code, test_code):
-                kills_by_test += 1
-                killed_any.add(m_idx)
-        if kills_by_test == 0:
-            quarantined.append(test_name)
+    run_batch_fn = getattr(runner, "run_batch", None)
+    if callable(run_batch_fn):
+        variants = [source_code] + [m_code for _desc, m_code in mutants]
+        test_codes = [t_code for _name, t_code in tests]
+        matrix = run_batch_fn(variants, test_codes)
+        clean_row = matrix[0] if matrix else [False] * len(tests)
+        for t_idx, (test_name, _test_code) in enumerate(tests):
+            if t_idx >= len(clean_row) or not clean_row[t_idx]:
+                quarantined.append(test_name)
+                continue
+            kills_by_test = 0
+            for m_idx in range(len(mutants)):
+                m_row = matrix[1 + m_idx] if (1 + m_idx) < len(matrix) else []
+                passed_on_mutant = m_row[t_idx] if t_idx < len(m_row) else False
+                if not passed_on_mutant:
+                    kills_by_test += 1
+                    killed_any.add(m_idx)
+            if kills_by_test == 0:
+                quarantined.append(test_name)
+    else:
+        for test_name, test_code in tests:
+            kills_by_test = 0
+            # First confirm test passes on clean code
+            if not runner(source_code, test_code):
+                quarantined.append(test_name)
+                continue
+            for m_idx, (_desc, m_code) in enumerate(mutants):
+                if not runner(m_code, test_code):
+                    kills_by_test += 1
+                    killed_any.add(m_idx)
+            if kills_by_test == 0:
+                quarantined.append(test_name)
 
     score = len(killed_any) / len(mutants)
     return MutationGateResult(

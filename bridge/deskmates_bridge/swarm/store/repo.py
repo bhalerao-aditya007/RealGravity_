@@ -4,12 +4,14 @@ Persists runs, seats, phases, proposals, clusters, critiques, votes, facts,
 candidates, messages, directives, and egress audit records.
 """
 from __future__ import annotations
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from ..events import RunMode, build_envelope
 
 
@@ -21,7 +23,67 @@ class SwarmRepository:
         self._lock = threading.RLock()
         self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        self._run_seqs: Dict[str, int] = {}
+        self._write_queue: Optional[asyncio.Queue] = None
+        self._writer_task: Optional[asyncio.Task] = None
+        self._writer_executor: Optional[ThreadPoolExecutor] = None
         self._init_db()
+
+    # ---- Async single-writer queue (WP-06 / B3) ----
+    async def start_async_writer(self) -> None:
+        if self._writer_task is not None and not self._writer_task.done():
+            return
+        self._write_queue = asyncio.Queue()
+        self._writer_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rg-sqlite-writer")
+        loop = asyncio.get_running_loop()
+
+        async def _worker() -> None:
+            assert self._write_queue is not None
+            while True:
+                item = await self._write_queue.get()
+                try:
+                    if item is None:
+                        return
+                    fn, fut = item
+                    try:
+                        res = await loop.run_in_executor(self._writer_executor, self._exec_write, fn)
+                        if fut is not None and not fut.done():
+                            fut.set_result(res)
+                    except Exception as exc:
+                        if fut is not None and not fut.done():
+                            fut.set_exception(exc)
+                finally:
+                    self._write_queue.task_done()
+
+        self._writer_task = loop.create_task(_worker())
+
+    def _exec_write(self, fn: Callable[[], Any]) -> Any:
+        with self._lock:
+            return fn()
+
+    def enqueue_write(self, fn: Callable[[], Any]) -> Optional[asyncio.Future]:
+        if self._write_queue is not None and self._writer_task is not None and not self._writer_task.done():
+            loop = asyncio.get_running_loop()
+            fut = loop.create_future()
+            self._write_queue.put_nowait((fn, fut))
+            return fut
+        self._exec_write(fn)
+        return None
+
+    async def flush_async_writes(self) -> None:
+        if self._write_queue is not None:
+            await self._write_queue.join()
+
+    async def stop_async_writer(self) -> None:
+        if self._write_queue is not None and self._writer_task is not None and not self._writer_task.done():
+            await self._write_queue.join()
+            self._write_queue.put_nowait(None)
+            await self._writer_task
+        self._writer_task = None
+        self._write_queue = None
+        if self._writer_executor is not None:
+            self._writer_executor.shutdown(wait=True)
+            self._writer_executor = None
 
     def _init_db(self) -> None:
         with self._lock:
@@ -78,37 +140,76 @@ class SwarmRepository:
         task_kind: str = "deliberative",
         budget: Optional[dict] = None,
     ) -> None:
-        with self.conn:
-            self.conn.execute(
-                """
-                INSERT OR REPLACE INTO swarm_run 
-                (run_id, mode, n, privacy_mode, root_path, supervisor_policy, task_kind, state, started_at, budget_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'CREATED', ?, ?)
-                """,
-                (
-                    run_id, mode, n, privacy_mode, root_path, supervisor_policy, task_kind,
-                    time.time(), json.dumps(budget or {})
+        with self._lock:
+            with self.conn:
+                self.conn.execute(
+                    """
+                    INSERT OR REPLACE INTO swarm_run 
+                    (run_id, mode, n, privacy_mode, root_path, supervisor_policy, task_kind, state, started_at, budget_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'CREATED', ?, ?)
+                    """,
+                    (
+                        run_id, mode, n, privacy_mode, root_path, supervisor_policy, task_kind,
+                        time.time(), json.dumps(budget or {})
+                    )
                 )
-            )
 
     def update_run_state(self, run_id: str, state: str) -> None:
         ended_at = time.time() if state in ("DONE", "FAILED", "CANCELLED") else None
-        with self.conn:
-            if ended_at:
-                self.conn.execute(
-                    "UPDATE swarm_run SET state = ?, ended_at = ? WHERE run_id = ?",
-                    (state, ended_at, run_id)
-                )
-            else:
-                self.conn.execute(
-                    "UPDATE swarm_run SET state = ? WHERE run_id = ?",
-                    (state, run_id)
-                )
+        with self._lock:
+            with self.conn:
+                if ended_at:
+                    self.conn.execute(
+                        "UPDATE swarm_run SET state = ?, ended_at = ? WHERE run_id = ?",
+                        (state, ended_at, run_id)
+                    )
+                else:
+                    self.conn.execute(
+                        "UPDATE swarm_run SET state = ? WHERE run_id = ?",
+                        (state, run_id)
+                    )
 
     def get_run(self, run_id: str) -> Optional[dict]:
-        cur = self.conn.execute("SELECT * FROM swarm_run WHERE run_id = ?", (run_id,))
-        row = cur.fetchone()
-        return dict(row) if row else None
+        with self._lock:
+            cur = self.conn.execute("SELECT * FROM swarm_run WHERE run_id = ?", (run_id,))
+            row = cur.fetchone()
+            return dict(row) if row else None
+
+    def list_active_runs(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            cur = self.conn.execute(
+                "SELECT * FROM swarm_run WHERE state NOT IN ('DONE', 'FAILED', 'CANCELLED') ORDER BY started_at DESC"
+            )
+            return [dict(r) for r in cur.fetchall()]
+
+    def save_runtime_config(self, cfg: Dict[str, Any], key: str = "default") -> None:
+        with self._lock:
+            with self.conn:
+                self.conn.execute(
+                    """
+                    INSERT INTO runtime_config (key, value_json, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value_json = excluded.value_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (key, json.dumps(cfg), time.time()),
+                )
+
+    def load_runtime_config(self, key: str = "default") -> Dict[str, Any]:
+        with self._lock:
+            cur = self.conn.execute(
+                "SELECT value_json FROM runtime_config WHERE key = ?",
+                (key,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return {}
+            try:
+                parsed = json.loads(row["value_json"] or "{}")
+                return parsed if isinstance(parsed, dict) else {}
+            except Exception:
+                return {}
 
     # ---- Seats ----
     def create_seat(
@@ -553,11 +654,14 @@ class SwarmRepository:
         ts_sim: str = "09:00",
     ) -> Dict[str, Any]:
         with self._lock:
-            cur = self.conn.execute(
-                "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM run_events WHERE run_id = ?",
-                (run_id,),
-            )
-            next_seq = int(cur.fetchone()["max_seq"]) + 1
+            if run_id not in self._run_seqs:
+                cur = self.conn.execute(
+                    "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM run_events WHERE run_id = ?",
+                    (run_id,),
+                )
+                self._run_seqs[run_id] = int(cur.fetchone()["max_seq"])
+            next_seq = self._run_seqs[run_id] + 1
+            self._run_seqs[run_id] = next_seq
             envelope = build_envelope(
                 seq=next_seq,
                 run_id=run_id,
@@ -568,6 +672,8 @@ class SwarmRepository:
                 task_id=task_id,
                 ts_sim=ts_sim,
             )
+
+        def _write() -> None:
             with self.conn:
                 self.conn.execute(
                     """
@@ -586,7 +692,9 @@ class SwarmRepository:
                         json.dumps(envelope.get("payload", {})),
                     ),
                 )
-            return envelope
+
+        self.enqueue_write(_write)
+        return envelope
 
     def get_events(self, run_id: str, since_seq: int = 0, limit: int = 500) -> List[Dict[str, Any]]:
         with self._lock:

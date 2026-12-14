@@ -20,6 +20,8 @@ jobs:
         run: python scripts/check_claims.py
       - name: Verify model registry
         run: python scripts/verify_models.py
+      - name: Static security scan (Bandit)
+        run: bandit -r bridge/deskmates_bridge -ll -q
       - name: Run Python tests
         run: pytest bridge/tests -v --tb=short
 

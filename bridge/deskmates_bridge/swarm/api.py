@@ -12,6 +12,7 @@ import yaml
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from ..gateway.upstream import build_default_gateway
+from ..observability import GLOBAL_TRACER, get_finops_summary
 from ..office.runner import OfficeRunner
 from ..settings import BRIDGE_ROOT, Settings
 from .controller import SwarmController
@@ -30,13 +31,63 @@ GLOBAL_CAPACITY_MAP = CapacityMap.from_gateway(GLOBAL_GATEWAY)
 ACTIVE_RUNS: Dict[str, SwarmController] = {}
 ACTIVE_OFFICE_RUNS: Dict[str, OfficeRunner] = {}
 ACTIVE_TASKS: Dict[str, asyncio.Task] = {}
-WS_SUBSCRIPTIONS: Dict[str, List[WebSocket]] = {}
+PENDING_PERMISSIONS: Dict[str, Dict[str, Any]] = {}
+
+
+class WSSubscriber:
+    """Bounded per-WebSocket event queue with backpressure & resync tracking (B8)."""
+
+    def __init__(self, ws: Any, maxsize: int = 256) -> None:
+        self.ws = ws
+        self.queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=maxsize)
+        self.dropped_count: int = 0
+        self.needs_resync: bool = False
+        self.closed: bool = False
+        self.sender_task: Optional[asyncio.Task] = None
+
+    def offer(self, envelope: Dict[str, Any]) -> None:
+        if self.closed:
+            return
+        if self.queue.full():
+            try:
+                self.queue.get_nowait()
+                self.queue.task_done()
+            except asyncio.QueueEmpty:
+                pass
+            self.dropped_count += 1
+            self.needs_resync = True
+        try:
+            self.queue.put_nowait(envelope)
+        except asyncio.QueueFull:
+            self.dropped_count += 1
+            self.needs_resync = True
+
+
+WS_SUBSCRIPTIONS: Dict[str, List[WSSubscriber]] = {}
 RUNTIME_CONFIG: Dict[str, Any] = {
     "model_id": "openrouter/google/gemma-4-31b-it:free",
     "concurrency_limit": 4,
     "speed_factor": 1,
     "break_policy": {"enabled": True, "energy_threshold": 30},
 }
+_persisted_cfg = GLOBAL_REPO.load_runtime_config()
+if _persisted_cfg:
+    RUNTIME_CONFIG.update(_persisted_cfg)
+
+
+def register_ws_subscriber(run_id: str, ws: Any, maxsize: int = 256) -> WSSubscriber:
+    sub = WSSubscriber(ws, maxsize=maxsize)
+    WS_SUBSCRIPTIONS.setdefault(run_id, []).append(sub)
+    return sub
+
+
+def unregister_ws_subscriber(run_id: str, sub: WSSubscriber) -> None:
+    sub.closed = True
+    subs = WS_SUBSCRIPTIONS.get(run_id, [])
+    if sub in subs:
+        subs.remove(sub)
+    if not subs and run_id in WS_SUBSCRIPTIONS:
+        WS_SUBSCRIPTIONS.pop(run_id, None)
 
 
 def _expected_token() -> str:
@@ -70,13 +121,8 @@ def emit_and_broadcast(
         agent_id=agent_id or payload.get("agent_id") or payload.get("moderator_id"),
         task_id=task_id or payload.get("task_id"),
     )
-    clients = list(WS_SUBSCRIPTIONS.get(run_id, []))
-    for client in clients:
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(client.send_json(envelope))
-        except RuntimeError:
-            pass
+    for sub in list(WS_SUBSCRIPTIONS.get(run_id, [])):
+        sub.offer(envelope)
     return envelope
 
 
@@ -171,6 +217,7 @@ def get_config():
 @api_router.patch("/api/config", dependencies=[Depends(require_auth)])
 def patch_config(patch: Dict[str, Any]):
     RUNTIME_CONFIG.update(patch)
+    GLOBAL_REPO.enqueue_write(lambda: GLOBAL_REPO.save_runtime_config(dict(RUNTIME_CONFIG)))
     return dict(RUNTIME_CONFIG)
 
 
@@ -186,9 +233,25 @@ def get_org():
 
 @api_router.get("/api/metrics", dependencies=[Depends(require_auth)])
 def get_metrics(run_id: str = ""):
+    base = {"llm_calls": 0, "tool_calls": 0, "tokens_in": 0, "tokens_out": 0}
     if run_id and run_id in ACTIVE_OFFICE_RUNS:
-        return ACTIVE_OFFICE_RUNS[run_id].metrics
-    return {"llm_calls": 0, "tool_calls": 0, "tokens_in": 0, "tokens_out": 0}
+        base = dict(ACTIVE_OFFICE_RUNS[run_id].metrics)
+    base["finops"] = get_finops_summary(GLOBAL_GATEWAY)
+    return base
+
+
+@api_router.get("/api/finops", dependencies=[Depends(require_auth)])
+def get_finops():
+    return get_finops_summary(GLOBAL_GATEWAY)
+
+
+@api_router.get("/api/gateway/status", dependencies=[Depends(require_auth)])
+def get_gateway_status():
+    return {
+        "gate": GLOBAL_GATEWAY.hub.gate_state(),
+        "finops": get_finops_summary(GLOBAL_GATEWAY),
+        "traces": GLOBAL_TRACER.recent_spans(limit=20),
+    }
 
 
 @api_router.post("/api/tasks", dependencies=[Depends(require_auth)])
@@ -201,7 +264,12 @@ async def create_task(req: SwarmRunRequest):
     kind = str(swarm_opts.get("task_kind", "deliberative"))
     privacy = str(swarm_opts.get("privacy_mode", "free_with_redaction"))
     data_class = str(swarm_opts.get("data_class", "P"))
-    root = str(swarm_opts.get("root", "."))
+    root = str(swarm_opts.get("root") or (req.options.get("workspace_root") if req.options else None) or ".")
+    workspace_mode = str(
+        (req.options.get("workspace_mode") if req.options else None)
+        or swarm_opts.get("workspace_mode")
+        or ("live_repo" if root != "." else "output_dir")
+    )
     effective_mode = (req.options.get("mode") if req.options else None) or req.mode
     auto_approve = req.options.get("auto_approve_plans", False) if req.options else False
 
@@ -220,6 +288,8 @@ async def create_task(req: SwarmRunRequest):
             gateway=GLOBAL_GATEWAY,
             emit=lambda rid, ev, pl, **kw: emit_and_broadcast(rid, ev, pl, **kw),
             settings=_SETTINGS,
+            root_path=Path(root) if root != "." else None,
+            workspace_mode=workspace_mode if root != "." else "output_dir",
         )
         ACTIVE_OFFICE_RUNS[run_id] = office_runner
         ACTIVE_TASKS[run_id] = asyncio.create_task(office_runner.run())
@@ -480,6 +550,110 @@ def get_ideas(run_id: str):
     }
 
 
+class PermissionRespondRequest(BaseModel):
+    request_id: str
+    decision: Literal["once", "always", "reject"]
+
+
+def resolve_permission_request(run_id: str, request_id: str, decision: Literal["once", "always", "reject"]) -> bool:
+    entry = PENDING_PERMISSIONS.get(request_id)
+    if not entry:
+        return False
+    entry["decision"] = decision
+    entry["event"].set()
+    emit_and_broadcast(
+        entry.get("run_id") or run_id,
+        "permission.resolved",
+        {"request_id": request_id, "decision": decision},
+        agent_id=entry.get("agent_id"),
+    )
+    return True
+
+
+@api_router.post("/api/runs/{run_id}/permission/respond", dependencies=[Depends(require_auth)])
+def respond_permission_endpoint(run_id: str, req: PermissionRespondRequest):
+    ok = resolve_permission_request(run_id, req.request_id, req.decision)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Permission request not found")
+    return {"status": "ok", "request_id": req.request_id, "decision": req.decision}
+
+
+@api_router.post("/internal/permission")
+async def internal_permission_hook(body: Dict[str, Any]):
+    run_id = str(body.get("run_id") or next(iter(ACTIVE_OFFICE_RUNS.keys()), None) or next(iter(ACTIVE_RUNS.keys()), None) or "internal")
+    agent_id = str(body.get("agent_id") or "W0")
+    request_id = f"perm_{int(time.time() * 1000)}_{os.getpid() % 1000}_{len(PENDING_PERMISSIONS) + 1}"
+    ev = asyncio.Event()
+    PENDING_PERMISSIONS[request_id] = {
+        "event": ev,
+        "decision": "reject",
+        "run_id": run_id,
+        "agent_id": agent_id,
+        "payload": body,
+    }
+    emit_and_broadcast(
+        run_id,
+        "permission.requested",
+        {
+            "request_id": request_id,
+            "agent_id": agent_id,
+            "action": body.get("action", "tool"),
+            "resource": body.get("resource", ""),
+            "preview": body.get("preview", ""),
+            "risk_level": body.get("risk_level", "medium"),
+            "risk_reasoning": body.get("risk_reasoning", ""),
+            "risk_factors": body.get("risk_factors", []),
+            "action_summary": body.get("action_summary", body.get("action", "")),
+            "command": body.get("command", body.get("resource", "")),
+        },
+        agent_id=agent_id,
+    )
+    timeout_s = float(body.get("timeout_s", 300.0))
+    try:
+        await asyncio.wait_for(ev.wait(), timeout=timeout_s)
+    except asyncio.TimeoutError:
+        PENDING_PERMISSIONS[request_id]["decision"] = "reject"
+    decision = PENDING_PERMISSIONS.pop(request_id, {}).get("decision", "reject")
+    return {"request_id": request_id, "decision": decision}
+
+
+@api_router.post("/internal/compaction")
+def internal_compaction_hook(body: Dict[str, Any]):
+    run_id = str(body.get("run_id") or next(iter(ACTIVE_OFFICE_RUNS.keys()), None) or next(iter(ACTIVE_RUNS.keys()), None) or "internal")
+    agent_id = str(body.get("agent_id") or "W0")
+    stage = int(body.get("stage", 2))
+    frac = float(body.get("frac", 0.75))
+    emit_and_broadcast(
+        run_id,
+        "context.stage_changed",
+        {"agent_id": agent_id, "stage": stage, "frac": frac, "sessionID": body.get("sessionID")},
+        agent_id=agent_id,
+    )
+    emit_and_broadcast(
+        run_id,
+        "agent.break_start",
+        {"agent_id": agent_id, "reason": "compaction", "duration_s": 5.0},
+        agent_id=agent_id,
+    )
+    return {"ok": True, "run_id": run_id}
+
+
+@api_router.post("/internal/tool")
+def internal_tool_hook(body: Dict[str, Any]):
+    run_id = str(body.get("run_id") or next(iter(ACTIVE_OFFICE_RUNS.keys()), None) or next(iter(ACTIVE_RUNS.keys()), None) or "internal")
+    agent_id = str(body.get("agent_id") or "W0")
+    kind = str(body.get("kind") or "terminal")
+    data = str(body.get("data") or "")
+    emit_and_broadcast(
+        run_id,
+        "runtime.stream",
+        {"agent_id": agent_id, "stream": kind, "line": data},
+        agent_id=agent_id,
+        task_id=body.get("task_id"),
+    )
+    return {"ok": True, "run_id": run_id}
+
+
 @api_router.get("/api/runs/{run_id}/events", dependencies=[Depends(require_auth)])
 def get_run_events(run_id: str, since_seq: int = 0, limit: int = 100):
     events = GLOBAL_REPO.get_events(run_id=run_id, since_seq=since_seq, limit=limit)
@@ -505,6 +679,8 @@ async def websocket_events(
         return
 
     await websocket.accept()
+    sub: Optional[WSSubscriber] = None
+    sender_task: Optional[asyncio.Task] = None
     try:
         # Replay missed events from durable SQLite WAL log (C2 fix)
         last_sent = since_seq
@@ -513,18 +689,53 @@ async def websocket_events(
             await websocket.send_json(ev)
             last_sent = ev["seq"]
 
-        # Catch any events emitted while sending backlog, then register live subscription
+        # Catch any events emitted while sending backlog, then register bounded subscriber
+        sub = register_ws_subscriber(run_id, websocket, maxsize=256)
         tail = GLOBAL_REPO.get_events(run_id=run_id, since_seq=last_sent, limit=1000)
-        WS_SUBSCRIPTIONS.setdefault(run_id, []).append(websocket)
         for ev in tail:
             await websocket.send_json(ev)
             last_sent = ev["seq"]
 
+        async def _sender_loop() -> None:
+            nonlocal last_sent
+            assert sub is not None
+            while not sub.closed:
+                ev = await sub.queue.get()
+                try:
+                    if sub.needs_resync:
+                        sub.needs_resync = False
+                        missed = GLOBAL_REPO.get_events(run_id=run_id, since_seq=last_sent, limit=1000)
+                        for m_ev in missed:
+                            await websocket.send_json(m_ev)
+                            last_sent = m_ev["seq"]
+                        if ev.get("seq", 0) <= last_sent:
+                            continue
+                    if ev.get("seq", 0) > last_sent:
+                        await websocket.send_json(ev)
+                        last_sent = ev["seq"]
+                finally:
+                    sub.queue.task_done()
+
+        sender_task = asyncio.create_task(_sender_loop())
+        sub.sender_task = sender_task
+
         while True:
-            await websocket.receive_text()
-    except WebSocketDisconnect:
+            raw_msg = await websocket.receive_text()
+            try:
+                import json as _json
+                msg = _json.loads(raw_msg)
+                if isinstance(msg, dict) and msg.get("type") == "permission.respond":
+                    req_id = str(msg.get("request_id") or "")
+                    dec = str(msg.get("decision") or "reject")
+                    if req_id and dec in ("once", "always", "reject"):
+                        resolve_permission_request(run_id, req_id, dec)  # type: ignore[arg-type]
+            except Exception:
+                pass
+    except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
-        subs = WS_SUBSCRIPTIONS.get(run_id, [])
-        if websocket in subs:
-            subs.remove(websocket)
+        if sub is not None:
+            unregister_ws_subscriber(run_id, sub)
+        if sender_task is not None and not sender_task.done():
+            sender_task.cancel()
+            await asyncio.gather(sender_task, return_exceptions=True)

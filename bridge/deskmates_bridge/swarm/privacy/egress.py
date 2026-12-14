@@ -9,6 +9,7 @@ import json
 from typing import Any, Dict, List, Literal, Optional
 from .audit import CanaryManager
 from .classify import FileClassifier
+from .policy import PolicyEngine
 from .pseudonymize import Pseudonymizer
 from .redact import redact_text
 from .trust_registry import PrivacyMode, TrustRegistry
@@ -35,6 +36,7 @@ class EgressFirewall:
         on_audit: Optional[Any] = None,
         data_class: DataClass = "P",
         disable_hosted: bool = False,
+        policy_engine: Optional[PolicyEngine] = None,
     ) -> None:
         self.privacy_mode: PrivacyMode = privacy_mode
         self.trust_registry = trust_registry or TrustRegistry()
@@ -44,6 +46,7 @@ class EgressFirewall:
         self.on_audit = on_audit or (lambda rec: None)
         self.data_class: DataClass = data_class
         self.disable_hosted = disable_hosted
+        self.policy_engine = policy_engine or PolicyEngine.from_default()
 
     def filter_payload(
         self,
@@ -74,9 +77,20 @@ class EgressFirewall:
                 f"Provider '{provider}' rejected by policy (data_class={effective_class}, mode={effective_mode})."
             )
 
-        # 2. Classification check on referenced source files (never None)
+        pol_egress = self.policy_engine.evaluate_egress(
+            provider,
+            data_class=effective_class,
+            privacy_mode=effective_mode,
+        )
+        if not pol_egress.allowed:
+            raise EgressFirewallViolation(f"[{pol_egress.rule_id}] {pol_egress.reason}")
+
+        # 2. Classification & declarative policy check on referenced source files (never None)
         if source_files:
             for f in source_files:
+                pol_path = self.policy_engine.evaluate_file_path(f)
+                if not pol_path.allowed:
+                    raise EgressFirewallViolation(f"[{pol_path.rule_id}] {pol_path.reason}")
                 classification = self.file_classifier.classify_file(f)
                 if classification == "restricted":
                     raise EgressFirewallViolation(

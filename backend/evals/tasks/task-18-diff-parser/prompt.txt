@@ -1,0 +1,1 @@
+Implement parse_modified_files(diff_text: str) -> list[str] in diff_parse.py extracting unique b/ paths while ignoring /dev/null.

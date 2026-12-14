@@ -6,6 +6,7 @@ import random
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 from .breaker import CircuitBreaker
+from .cache import SemanticCache
 from .clock import Clock
 from .estimator import TokenEstimator
 from .lane import GatewayBusy, Hub, LaneConfig, ProviderLane
@@ -70,8 +71,19 @@ class ModelRouter:
             return [self.models[alias]]
         raise KeyError(f"unknown alias or model: {alias}")
 
-    def chain_for_request(self, alias: str, preferred_model: str | None = None) -> list[ModelSpec]:
-        base = self.chain(alias)
+    def chain_for_request(
+        self,
+        alias: str,
+        preferred_model: str | None = None,
+        complexity_tier: str | None = None,
+    ) -> list[ModelSpec]:
+        effective_alias = alias
+        if not preferred_model:
+            if complexity_tier == "low" and "fast" in self.aliases and alias in ("code", "lead", "qa", "triage"):
+                effective_alias = "fast"
+            elif complexity_tier == "high" and "manager_escalation" in self.aliases and alias in ("manager", "lead"):
+                effective_alias = "manager_escalation"
+        base = self.chain(effective_alias)
         if preferred_model and preferred_model in self.models:
             pref = self.models[preferred_model]
             return [pref] + [m for m in base if m.id != pref.id]
@@ -97,6 +109,8 @@ class Gateway:
         rng: random.Random | None = None,
         poll_s: float = 0.05,
         firewall: EgressFirewall | None = None,
+        semantic_cache: SemanticCache | None = None,
+        edge_fallback_model: ModelSpec | None = None,
     ) -> None:
         self.router, self.upstream, self.clock = router, upstream, clock
         self.max_wait_s = max_wait_s
@@ -112,6 +126,15 @@ class Gateway:
         self._paused = False
         # Mandatory fail-closed egress firewall middleware (H9)
         self.firewall = firewall or EgressFirewall()
+        self.semantic_cache = semantic_cache
+        self.edge_fallback_model = edge_fallback_model
+        self.stats: dict[str, int] = {
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "tokens_saved": 0,
+            "edge_fallbacks": 0,
+            "complexity_routes": 0,
+        }
 
     @property
     def is_paused(self) -> bool:
@@ -131,6 +154,7 @@ class Gateway:
         for lane in self.hub.lanes.values():
             lane.paused = False
             lane._refill()
+            lane.wake()
             lane._changed()
 
     # ---- lanes ------------------------------------------------------------------------------
@@ -177,7 +201,33 @@ class Gateway:
         last: Exception | None = None
         skipped_for_context = 0
         skipped_for_policy = 0
-        chain = self.router.chain_for_request(alias, request.get("model"))
+        complexity_tier = request.get("complexity_tier")
+        if complexity_tier:
+            self.stats["complexity_routes"] += 1
+        effective_class: DataClass = data_class or self.firewall.data_class
+        temp = float(request.get("temperature", 0.3))
+        repo_state_hash = str(request.get("repo_state_hash", "default"))
+        cacheable = (
+            self.semantic_cache is not None
+            and (temp == 0.0 or request.get("cacheable") is True)
+            and not request.get("stream")
+        )
+        if cacheable and self.semantic_cache is not None:
+            hit = self.semantic_cache.lookup(
+                messages=request.get("messages", []),
+                data_class=effective_class,
+                privacy_mode=self.firewall.privacy_mode,
+                repo_state_hash=repo_state_hash,
+                model_alias=alias,
+            )
+            if hit is not None:
+                self.stats["cache_hits"] += 1
+                self.stats["tokens_saved"] += hit.tokens_in + hit.tokens_out
+                self.on_event("llm.cache_hit", {"alias": alias, "similarity": hit.similarity, "tokens_saved": hit.tokens_in + hit.tokens_out})
+                return UpstreamResponse(content=hit.content, tokens_in=hit.tokens_in, tokens_out=hit.tokens_out, raw={"cache_hit": True, "similarity": hit.similarity})
+            self.stats["cache_misses"] += 1
+
+        chain = self.router.chain_for_request(alias, request.get("model"), complexity_tier=complexity_tier)
         attempted: set[str] = set()
         wait_passes = (False, True) if len(chain) > 1 else (True,)
 
@@ -315,8 +365,47 @@ class Gateway:
                             "tokens_out": resp.tokens_out,
                             "latency_ms": int((self.clock.now() - t0) * 1000),
                         })
+                        if cacheable and self.semantic_cache is not None:
+                            self.semantic_cache.store(
+                                messages=request.get("messages", []),
+                                data_class=effective_class,
+                                privacy_mode=self.firewall.privacy_mode,
+                                repo_state_hash=repo_state_hash,
+                                model_alias=alias,
+                                content=resp.content,
+                                tokens_in=resp.tokens_in,
+                                tokens_out=resp.tokens_out,
+                            )
                         self._emit_gate()
                         return resp
+
+        if self.edge_fallback_model is not None and self.edge_fallback_model.id not in attempted and self.edge_fallback_model.provider in self.lane_cfgs:
+            edge = self.edge_fallback_model
+            try:
+                filtered_edge = self.firewall.filter_payload(
+                    provider=edge.provider,
+                    model=edge.id,
+                    key_id=f"env:{edge.provider}",
+                    messages=request.get("messages", []),
+                    run_id=run_id,
+                    source_files=source_files,
+                    data_class=data_class,
+                )
+                edge_lane = self.lane_for(edge)
+                edge_lease = await edge_lane.acquire(priority, est_in + max_out, self.max_wait_s)
+                edge_req = dict(request)
+                edge_req["messages"] = filtered_edge
+                try:
+                    resp = await self.upstream.send(edge, edge_req)
+                    edge_lease.release(resp.tokens_in + resp.tokens_out)
+                    self.stats["edge_fallbacks"] += 1
+                    restored = self.firewall.restore_response(resp.content)
+                    self.on_event("llm.edge_fallback", {"model": edge.id, "alias": alias})
+                    return UpstreamResponse(content=restored, tokens_in=resp.tokens_in, tokens_out=resp.tokens_out, raw=resp.raw)
+                except Exception:
+                    edge_lease.release(0)
+            except Exception:
+                pass
 
         if skipped_for_policy and not tried and isinstance(last, EgressFirewallViolation):
             raise last

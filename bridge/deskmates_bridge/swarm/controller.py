@@ -9,6 +9,9 @@ import re
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from ..gateway.complexity import assess_complexity
+from ..gateway.schema_guard import SynthesisSchema, call_with_schema
+from ..settings import Settings
 from .agents.coder import CoderAgent
 from .agents.tester import TesterAgent
 from .assurance import AssuranceCaseBuilder, AttestationChain, load_or_create_signing_key
@@ -30,25 +33,34 @@ from .supervisor.watchdogs import WatchdogManager, WatchdogIncident
 from .verify.mutation import run_mutation_gate
 from .verify.pipeline import SandboxedTestRunner, VerificationPipeline
 from .verify.score import SelectionScorer
+from .worktree import GitWorktreeManager
 
 
-def classify_swarm_worthiness(goal: str, task_kind: str = "deliberative") -> Dict[str, Any]:
-    """Adaptive Swarm-Worthiness classifier: routes trivial goals to N=1, complex ones to full swarm."""
-    lower = (goal or "").lower()
-    words = lower.split()
-    complex_markers = (
-        "architecture", "security", "refactor", "design", "concurrency",
-        "migration", "auth", "distributed", "database", "protocol", "api", "verify",
+def classify_swarm_worthiness(
+    goal: str,
+    task_kind: str = "deliberative",
+    *,
+    requested_n: int = 10,
+    root_path: Optional[Path | str] = None,
+    target_files: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Adaptive Complexity & Entropy classifier: routes low-complexity goals to N=1, medium to capped swarm, high to full swarm."""
+    assessment = assess_complexity(
+        goal,
+        task_kind=task_kind,
+        requested_n=requested_n,
+        root_path=root_path,
+        target_files=target_files,
     )
-    trivial_markers = ("typo", "rename", "docstring", "comment", "formatting", "whitespace")
-    has_complex = any(m in lower for m in complex_markers)
-    has_trivial = any(m in lower for m in trivial_markers)
-
-    if len(words) <= 10 and has_trivial and not has_complex:
-        return {"worthy": False, "recommended_n": 1, "reason": "trivial_single_agent_sufficient"}
-    if task_kind == "deliberative" and len(words) <= 5 and not has_complex:
-        return {"worthy": False, "recommended_n": 1, "reason": "trivial_short_prompt"}
-    return {"worthy": True, "recommended_n": None, "reason": "multi_perspective_beneficial"}
+    return {
+        "worthy": assessment.worthy,
+        "recommended_n": assessment.recommended_n if assessment.worthy is False or assessment.tier == "medium" else None,
+        "recommended_alias": assessment.recommended_alias,
+        "tier": assessment.tier,
+        "score": assessment.score,
+        "reason": assessment.reason,
+        "factors": assessment.factors,
+    }
 
 
 class SwarmController:
@@ -69,6 +81,8 @@ class SwarmController:
         data_class: DataClass = "P",
         adaptive_sizing: bool = False,
         verifier: Optional[VerificationPipeline] = None,
+        workspace_mode: str = "staging",
+        auto_apply: bool = False,
     ) -> None:
         self.run_id = run_id
         self.requested_n = n
@@ -78,6 +92,8 @@ class SwarmController:
         self.privacy_mode = privacy_mode
         self.data_class: DataClass = data_class
         self.root_path = Path(root_path).resolve()
+        self.workspace_mode = workspace_mode
+        self.auto_apply = auto_apply
         self.config = config or load_swarm_config()
         self.capacity_map = capacity_map or CapacityMap()
         self.interactive = interactive
@@ -153,7 +169,11 @@ class SwarmController:
             policy=self.config.swarm.supervisor.policy,
         )
         self.planner = TaskPlanner(self.root_path)
-        self.verifier = verifier or VerificationPipeline(test_runner=SandboxedTestRunner(use_docker=False))
+        if verifier is not None:
+            self.verifier = verifier
+        else:
+            use_docker = Settings.from_env().docker_sandbox
+            self.verifier = VerificationPipeline(test_runner=SandboxedTestRunner(use_docker=use_docker))
         self.scorer = SelectionScorer()
 
         # State & cooperative pause/cancel primitives (WP-08 / C1, C11)
@@ -328,9 +348,14 @@ class SwarmController:
     # ---- Execution of Structured Deliberation Protocol ----
     async def run_deliberation(self, goal: str, constraints: Optional[List[str]] = None) -> Dict[str, Any]:
         """Runs the 6 structured rounds: Frame -> Pre-Mortem -> Diverge -> Cluster -> Critique -> Vote -> Synthesize."""
-        worth = classify_swarm_worthiness(goal, self.task_kind)
-        if self.adaptive_sizing and not worth["worthy"] and worth["recommended_n"] == 1:
-            self.n = 1
+        worth = classify_swarm_worthiness(
+            goal,
+            self.task_kind,
+            requested_n=self.requested_n,
+            root_path=self.root_path,
+        )
+        if self.adaptive_sizing and worth.get("recommended_n"):
+            self.n = min(self.requested_n, int(worth["recommended_n"]))
 
         if not self.phase_engine:
             self.initialize(topic=goal[:80])
@@ -494,24 +519,23 @@ class SwarmController:
             "max_tokens": 700,
             "temperature": 0.2,
         }
-        res = await self.llm_caller(req, agent_id="M0", role="synthesizer")
-        raw = res.content if hasattr(res, "content") else str((res or {}).get("content", ""))
         resolved: set[str] = set()
-        summary: Optional[str] = raw.strip() or None
+        summary: Optional[str] = None
         target_files: List[str] = []
+        valid_ids = {c["critique_id"] for c in high_crits}
         try:
-            m = re.search(r"\{.*\}", raw, re.DOTALL)
-            if m:
-                parsed = json.loads(m.group(0))
-                if parsed.get("summary"):
-                    summary = str(parsed["summary"])
-                if isinstance(parsed.get("resolved_objection_ids"), list):
-                    valid_ids = {c["critique_id"] for c in high_crits}
-                    resolved = {str(cid) for cid in parsed["resolved_objection_ids"] if str(cid) in valid_ids}
-                if isinstance(parsed.get("target_files"), list):
-                    target_files = [str(tf) for tf in parsed["target_files"] if str(tf).strip()]
+            parsed = await call_with_schema(
+                self.llm_caller,
+                req,
+                SynthesisSchema,
+                max_repairs=1,
+                caller_kwargs={"agent_id": "M0", "role": "synthesizer"},
+            )
+            summary = parsed.summary.strip() or None
+            resolved = {str(cid) for cid in parsed.resolved_objection_ids if str(cid) in valid_ids}
+            target_files = [str(tf) for tf in parsed.target_files if str(tf).strip()]
         except Exception:
-            pass
+            summary = None
         return resolved, summary, target_files
 
     async def run_build_phase(self, goal: str, synthesis: Dict[str, Any]) -> Dict[str, Any]:
@@ -581,7 +605,22 @@ class SwarmController:
 
         cell_patches: Dict[str, Any] = {}
         verified_cells = 0
+
+        # Group cells into waves with disjoint write_sets for safe concurrent execution (B2)
+        waves: List[List[SwarmCell]] = []
         for cell in self.cells:
+            cell_ws = set(cell.write_set)
+            placed = False
+            for wave in waves:
+                wave_ws = {f for c in wave for f in c.write_set}
+                if cell_ws.isdisjoint(wave_ws):
+                    wave.append(cell)
+                    placed = True
+                    break
+            if not placed:
+                waves.append([cell])
+
+        async def _execute_cell(cell: SwarmCell, idx_offset: int) -> Tuple[str, Dict[str, Any], bool]:
             await self._check_gates()
             target_file = cell.write_set[0] if cell.write_set else "solution.py"
             existing_code = ""
@@ -592,23 +631,49 @@ class SwarmController:
             except Exception:
                 existing_code = ""
 
+            cell_coder = CoderAgent(
+                agent_id=f"coder_{idx_offset + 1}",
+                role="coder",
+                tier="code",
+                model=coder.model,
+                family=coder.family,
+                temperature=0.2,
+                bus=self.bus,
+                blackboard=self.blackboard,
+                events=self.events,
+                call_fn=self.llm_caller,
+            )
+            cell_tester = TesterAgent(
+                agent_id=f"tester_{idx_offset + 1}",
+                role="tester",
+                tier="qa",
+                model=tester.model,
+                family=tester.family,
+                temperature=0.2,
+                bus=self.bus,
+                blackboard=self.blackboard,
+                events=self.events,
+                call_fn=self.llm_caller,
+            )
+
             cand_id = f"cand_{cell.cell_id}_1"
-            proposal = await coder.propose_patch(
-                cell_id=cell.cell_id,
-                files=cell.write_set,
-                contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
-                round_no=1,
-                run_id=self.run_id,
-                existing_code=existing_code,
-                goal=goal,
+            proposal, authored_tests = await asyncio.gather(
+                cell_coder.propose_patch(
+                    cell_id=cell.cell_id,
+                    files=cell.write_set,
+                    contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
+                    round_no=1,
+                    run_id=self.run_id,
+                    existing_code=existing_code,
+                    goal=goal,
+                ),
+                cell_tester.author_tests(
+                    cell_id=cell.cell_id,
+                    contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
+                    round_no=1,
+                    run_id=self.run_id,
+                ),
             )
-            authored_tests = await tester.author_tests(
-                cell_id=cell.cell_id,
-                contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
-                round_no=1,
-                run_id=self.run_id,
-            )
-            # Combine executable tests from contract if present, else tester-authored pytest code
             exec_tests = [t for t in (cell.acceptance_tests or []) if "def test_" in t or "assert " in t]
             tests_for_verify = exec_tests or authored_tests
 
@@ -616,8 +681,8 @@ class SwarmController:
             patch_diff = str(proposal.get("patch_diff", ""))
             touched_files = list(proposal.get("files") or cell.write_set)
 
-            # Real L0..L2 Verification (fail closed on missing tests or failed execution)
-            v_res = self.verifier.verify_candidate(
+            v_res = await asyncio.to_thread(
+                self.verifier.verify_candidate,
                 cand_id=cand_id,
                 patch_code=patch_code,
                 patch_diff=patch_diff,
@@ -629,7 +694,8 @@ class SwarmController:
             mutation_res = None
             if v_res.passes_l2 and target_file.endswith(".py") and tests_for_verify:
                 named_tests = [(f"test_{i}", t) for i, t in enumerate(tests_for_verify)]
-                mutation_res = run_mutation_gate(
+                mutation_res = await asyncio.to_thread(
+                    run_mutation_gate,
                     patch_code,
                     named_tests,
                     runner=self.verifier.test_runner,
@@ -647,7 +713,6 @@ class SwarmController:
             )
             cand_status = "verified" if v_res.passes_l2 else "rejected"
             if v_res.passes_l2:
-                verified_cells += 1
                 self.events.emit("validation.passed", {"cell_id": cell.cell_id, "cand_id": cand_id})
             else:
                 self.events.emit(
@@ -658,7 +723,7 @@ class SwarmController:
             self.repo.record_candidate(
                 cand_id=cand_id,
                 cell_id=cell.cell_id,
-                agent_id=coder.agent_id,
+                agent_id=cell_coder.agent_id,
                 round_no=1,
                 patch=patch_diff,
                 reason=str(proposal.get("reason", f"Implements {cell.title}")),
@@ -670,10 +735,11 @@ class SwarmController:
                 score=score_res.total_score,
                 status=cand_status,
             )
-            cell_patches[cell.cell_id] = {
+            return cell.cell_id, {
                 "cand_id": cand_id,
                 "patch": patch_diff,
                 "code": patch_code,
+                "files": touched_files,
                 "reason": str(proposal.get("reason", "")),
                 "verified": v_res.passes_l2,
                 "l0": v_res.l0_passed,
@@ -683,11 +749,42 @@ class SwarmController:
                 "mutation_score": mutation_res.mutation_score if mutation_res else None,
                 "quarantined_tests": mutation_res.quarantined_tests if mutation_res else [],
                 "score": score_res.total_score,
-            }
+            }, v_res.passes_l2
+
+        cell_counter = 0
+        for wave in waves:
+            await self._check_gates()
+            wave_results = await asyncio.gather(
+                *[_execute_cell(cell, cell_counter + i) for i, cell in enumerate(wave)]
+            )
+            cell_counter += len(wave)
+            for cid, patch_info, passed in wave_results:
+                cell_patches[cid] = patch_info
+                if passed:
+                    verified_cells += 1
 
         self.set_state("INTEGRATING")
+        applied_files: List[str] = []
+        if (self.workspace_mode == "live_repo" or self.auto_apply) and verified_cells > 0:
+            wt_mgr = GitWorktreeManager(self.root_path, self.run_id)
+            if wt_mgr.is_git_repo:
+                ckpt = wt_mgr.setup_run_branch()
+                self.events.emit("run.checkpoint", {"branch": ckpt["branch"], "start_commit": ckpt["start_commit"]})
+            verified_map: Dict[str, str] = {}
+            for p_info in cell_patches.values():
+                if not p_info.get("verified"):
+                    continue
+                files_list = p_info.get("files") or []
+                code_src = str(p_info.get("code") or "")
+                if files_list and code_src:
+                    verified_map[str(files_list[0])] = code_src
+            if verified_map:
+                applied_files = wt_mgr.write_verified_files(verified_map, self.root_path)
+                for rel in applied_files:
+                    self.events.emit("file.edit", {"agent_id": "M0", "path": rel, "line_ranges": [[1, len(verified_map[rel].splitlines())]]})
+
         integration_state = "merged" if (self.cells and verified_cells == len(self.cells)) else "partial_or_rejected"
-        self.events.emit("swarm.integration", {"state": integration_state, "verified_cells": verified_cells, "total_cells": len(self.cells)})
+        self.events.emit("swarm.integration", {"state": integration_state, "verified_cells": verified_cells, "total_cells": len(self.cells), "applied_files": applied_files})
 
         self.set_state("FINAL_VERIFY")
         self.set_state("REPORTING")

@@ -6,6 +6,7 @@ import re
 from typing import Any, Dict, List
 from .base import BaseAgent
 from ..bus import SwarmMessage
+from ...gateway.schema_guard import CoderPatchSchema, call_with_schema
 
 
 class CoderAgent(BaseAgent):
@@ -42,27 +43,25 @@ class CoderAgent(BaseAgent):
             ],
             "max_tokens": 1800,
         }
-        res = await self.execute_call(prompt)
-        raw = str(res.get("content", ""))
-        code_text = raw.strip()
-        if code_text.startswith("```"):
-            code_text = re.sub(r"^```[a-zA-Z0-9_-]*\s*\n?", "", code_text)
-            code_text = re.sub(r"\n?```\s*$", "", code_text).strip()
+        code_text = ""
         reason = f"Implements contract for {cell_id}"
         try:
-            clean_raw = raw.strip()
-            if clean_raw.startswith("```"):
-                clean_raw = re.sub(r"^```[a-zA-Z0-9_-]*\s*\n?", "", clean_raw)
-                clean_raw = re.sub(r"\n?```\s*$", "", clean_raw).strip()
-            m = re.search(r"\{.*\}", clean_raw, re.DOTALL)
-            if m:
-                parsed = json.loads(m.group(0))
-                if parsed.get("code"):
-                    code_text = str(parsed["code"])
-                if parsed.get("reason"):
-                    reason = str(parsed["reason"])
+            parsed = await call_with_schema(
+                self.execute_call,
+                prompt,
+                CoderPatchSchema,
+                max_repairs=1,
+            )
+            code_text = parsed.code
+            if parsed.reason:
+                reason = parsed.reason
         except Exception:
-            pass
+            res = await self.execute_call(prompt)
+            raw = str(res.get("content", ""))
+            code_text = raw.strip()
+            if code_text.startswith("```"):
+                code_text = re.sub(r"^```[a-zA-Z0-9_-]*\s*\n?", "", code_text)
+                code_text = re.sub(r"\n?```\s*$", "", code_text).strip()
 
         diff_lines = list(
             difflib.unified_diff(
@@ -97,7 +96,7 @@ class CoderAgent(BaseAgent):
             payload={"cell_id": cell_id, "files": files, "reason": reason},
             cell_id=cell_id,
             round=round_no,
-            tokens=int(res.get("tokens_out", 0)),
+            tokens=self.tokens_out,
         )
         self.bus.publish(msg)
         return proposal

@@ -30,10 +30,15 @@ function useInstancer(list: THREE.Matrix4[]) {
   return ref;
 }
 
+const _ledColor = new THREE.Color();
+const _yAxis = yAxis;
+void _yAxis;
+
 export function StaticOffice() {
   const floorRef = useRef<THREE.Mesh>(null);
   const ledRef = useRef<THREE.InstancedMesh>(null);
   const panelsGroup = useRef<THREE.Group>(null);
+  const lastLedUpdate = useRef(0);
   const carpetTex = useMemo(() => carpetTexture(), []);
   const bpTex = useMemo(() => blueprintTexture(), []);
   const departments = useStore((s) => s.departments);
@@ -110,16 +115,19 @@ export function StaticOffice() {
       if (mat.map !== want) { mat.map = want; mat.needsUpdate = true; }
     }
     if (ledRef.current && ledRef.current.instanceColor) {
-      const gate = s.gate;
-      const t = performance.now() / 1000;
-      const color = new THREE.Color();
-      for (let i = 0; i < ledCount; i++) {
-        const busy = gate.in_flight > 0;
-        const on = busy ? Math.sin(t * 6 + i * 2.4) > -0.3 : Math.sin(t * 1.5 + i) > 0.7;
-        color.set(on ? (gate.backoff_active ? 0xd64545 : 0x35d07f) : 0x173226);
-        ledRef.current.setColorAt(i, color);
+      const nowMs = performance.now();
+      if (nowMs - lastLedUpdate.current > 100) {
+        lastLedUpdate.current = nowMs;
+        const gate = s.gate;
+        const t = nowMs / 1000;
+        for (let i = 0; i < ledCount; i++) {
+          const busy = gate.in_flight > 0;
+          const on = busy ? Math.sin(t * 6 + i * 2.4) > -0.3 : Math.sin(t * 1.5 + i) > 0.7;
+          _ledColor.set(on ? (gate.backoff_active ? 0xd64545 : 0x35d07f) : 0x173226);
+          ledRef.current.setColorAt(i, _ledColor);
+        }
+        ledRef.current.instanceColor.needsUpdate = true;
       }
-      ledRef.current.instanceColor.needsUpdate = true;
     }
     if (panelsGroup.current) panelsGroup.current.visible = camera.position.y < 42 && s.view !== 'blueprint';
   });

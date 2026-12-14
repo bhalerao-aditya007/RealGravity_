@@ -96,8 +96,16 @@ export function ComputeDrawer() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-ink/10 p-3">
+          <div className="rounded-xl border border-ink/10 p-3 space-y-2">
             <div className="font-mono text-sm">Estimated cost: <b>$0.00</b> <span className="text-[10px] text-ink/50">(local / open-weight)</span></div>
+            {((m as any).finops) && (
+              <div className="text-[11px] font-mono text-ink/70 grid grid-cols-2 gap-1 pt-1 border-t border-ink/10">
+                <span>Cache hits: {(m as any).finops.cache_hits ?? 0}</span>
+                <span>Saved tok: {(m as any).finops.tokens_saved ?? 0}</span>
+                <span>Routed: {(m as any).finops.complexity_routes ?? 0}</span>
+                <span>Edge fb: {(m as any).finops.edge_fallbacks ?? 0}</span>
+              </div>
+            )}
             <label className="flex items-center gap-2 mt-2 text-[11px] font-body text-ink/60">
               <input type="checkbox" checked={settings.showPaidCost} onChange={(e) => useStore.setState({ settings: { ...settings, showPaidCost: e.target.checked } })} />
               show equivalent paid-API cost

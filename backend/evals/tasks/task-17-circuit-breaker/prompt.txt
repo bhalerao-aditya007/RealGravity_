@@ -1,0 +1,1 @@
+Implement CircuitBreakerState in cb_state.py transitioning closed -> open after threshold failures and open -> half_open after cooldown_s.

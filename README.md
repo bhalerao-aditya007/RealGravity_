@@ -246,8 +246,21 @@ The completed project will produce:
    .\scripts\start-all.ps1
    ```
 3. **Access the Application:**
-   - 3D Virtual Floor: `http://localhost:5173`
-   - Bridge Health & API: `http://localhost:8000`
+   - 3D Virtual Floor (supports on-demand `?run_id=<id>` attach): `http://localhost:5173`
+   - Bridge Health, API & Streamable HTTP MCP: `http://localhost:8000` (`/mcp/`)
+4. **Universal IDE MCP Integration (`stdio` or `/mcp/`):** `[CLAIM:CLM-08]` `[CLAIM:CLM-09]` `[CLAIM:CLM-10]`
+   Connect VS Code, Cursor, Windsurf, Antigravity, Cline, or Zed directly to `deskmates_bridge.mcp_server` (exposes 12 IDE tools and `realgravity://3d-view/{run_id}`):
+   ```json
+   {
+     "mcpServers": {
+       "realgravity": {
+         "command": "bridge/.venv/Scripts/python.exe",
+         "args": ["-m", "deskmates_bridge.mcp_server"],
+         "env": { "REALGRAVITY_HEADLESS": "1" }
+       }
+     }
+   }
+   ```
 
 ---
 

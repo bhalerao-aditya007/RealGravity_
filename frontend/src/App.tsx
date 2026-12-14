@@ -50,8 +50,14 @@ export default function App() {
     }
   }, []);
 
-  // landing: loop the ambient run in the background (office or swarm)
+  // Deep-link ?run_id=<id> attaches directly into workspace replay/live view for IDE Simple Browser
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const deepRunId = params.get('run_id');
+    if (deepRunId && typeof (engine as any).attachToRun === 'function') {
+      (engine as any).attachToRun(deepRunId);
+      return;
+    }
     if (phase === 'landing') {
       engine.start(appMode === 'swarm' ? 'Best go-to-market plan for a student-run coffee cart' : GOLDEN_GOAL);
       engine.setSpeed(2);

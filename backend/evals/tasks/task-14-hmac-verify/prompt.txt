@@ -1,0 +1,1 @@
+Fix verify_webhook_sig in webhook_auth.py to verify HMAC-SHA256 using hmac.compare_digest and reject empty/invalid signatures.

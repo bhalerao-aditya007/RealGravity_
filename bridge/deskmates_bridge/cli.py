@@ -283,7 +283,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_gate.add_argument("--md", default="assurance.md")
     p_gate.add_argument("--run-id", default="pr_gate")
     p_gate.add_argument("--db", default=None)
-    p_gate.add_argument("--test-cmd", nargs="*", default=None, help="Optional test command args (e.g. pytest -q)")
+    p_gate.add_argument("--test-cmd", nargs=argparse.REMAINDER, default=None, help="Optional test command args (e.g. pytest -q)")
 
     args = parser.parse_args(argv)
     if args.command == "verify":

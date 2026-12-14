@@ -129,3 +129,25 @@ def test_pr_gate_passes_clean_diff_and_blocks_defective_diff(tmp_path):
     # Authenticity verifies (rc 0 without --strict), strict fails (rc 1)
     assert cli_main(["verify", "--bundle", str(bad_j)]) == 0
     assert cli_main(["verify", "--bundle", str(bad_j), "--strict"]) == 1
+
+
+def test_pr_gate_cli_accepts_test_command_options(tmp_path):
+    diff = tmp_path / "pr.diff"
+    diff.write_text(
+        "--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-def greet(): pass\n+def greet(): return 'hi'\n",
+        encoding="utf-8",
+    )
+    out_json = tmp_path / "assurance.json"
+    out_md = tmp_path / "assurance.md"
+
+    rc = cli_main([
+        "pr-gate",
+        "--diff", str(diff),
+        "--repo-root", str(tmp_path),
+        "--out", str(out_json),
+        "--md", str(out_md),
+        "--test-cmd", "python", "-m", "pytest", "--version", "-q",
+    ])
+
+    assert rc == 0
+    assert out_json.is_file() and out_md.is_file()

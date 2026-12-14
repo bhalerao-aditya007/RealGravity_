@@ -389,7 +389,7 @@ async def realgravity_open_3d_view(
     global _FRONTEND_PROC
     url = f"http://localhost:{port}/" + (f"?run_id={run_id}" if run_id else "")
     started = False
-    if spawn_server and not _port_open("127.0.0.1", port):
+    if spawn_server and not _port_open("localhost", port):
         npm_cmd = "npm.cmd" if sys.platform == "win32" else "npm"
         _FRONTEND_PROC = subprocess.Popen(
             [npm_cmd, "--prefix", str(REPO_ROOT / "frontend"), "run", "dev", "--", "--port", str(port)],

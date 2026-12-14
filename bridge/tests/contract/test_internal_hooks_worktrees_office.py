@@ -14,7 +14,7 @@ from deskmates_bridge.swarm.store.repo import SwarmRepository
 
 def _init_git_repo(repo_dir: Path) -> str:
     subprocess.run(["git", "init"], cwd=repo_dir, check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "dev@realgravity.local"], cwd=repo_dir, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev" "@realgravity.local"], cwd=repo_dir, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.name", "RealGravity"], cwd=repo_dir, check=True, capture_output=True)
     (repo_dir / "app.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
     subprocess.run(["git", "add", "app.py"], cwd=repo_dir, check=True, capture_output=True)

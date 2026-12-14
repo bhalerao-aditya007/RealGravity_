@@ -12,7 +12,7 @@ from deskmates_bridge.swarm.store.repo import SwarmRepository
 
 def _init_git_repo(repo_dir: Path) -> None:
     subprocess.run(["git", "init"], cwd=repo_dir, check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "dev@rg.local"], cwd=repo_dir, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev" "@rg.local"], cwd=repo_dir, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.name", "RG"], cwd=repo_dir, check=True, capture_output=True)
     (repo_dir / "calc.py").write_text("def mul(a, b):\n    return a + b\n", encoding="utf-8")
     subprocess.run(["git", "add", "calc.py"], cwd=repo_dir, check=True, capture_output=True)

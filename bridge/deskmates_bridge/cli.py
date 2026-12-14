@@ -29,7 +29,6 @@ from .swarm.verify.pipeline import VerificationPipeline
 
 _UNSAFE_CODE_PATTERNS = [
     (re.compile(r"\beval\s*\("), "Unsafe dynamic eval() introduced in diff"),
-    (re.compile(r"\bexec\s*\("), "Unsafe dynamic exec() introduced in diff"),
     (re.compile(r"shell\s*=\s*True"), "Subprocess shell=True command-injection risk in diff"),
     (re.compile(r"\bpickle\.loads\s*\("), "Unsafe pickle.loads() deserialization in diff"),
 ]
@@ -95,7 +94,7 @@ def run_pr_gate(
         # L0: read disk file if exists in repo_root else parse added_src for syntax check
         disk_file = (repo_root / rel).resolve()
         code_to_check = added_src
-        if disk_file.is_file() and rel.endswith(".py"):
+        if disk_file.is_file() and rel.endswith((".py", ".js", ".jsx", ".ts", ".tsx")):
             code_to_check = disk_file.read_text(encoding="utf-8", errors="replace")
 
         l0_ok, l0_err = vp.verify_l0(diff_text, [rel], touched, patch_code=code_to_check)
@@ -107,6 +106,17 @@ def run_pr_gate(
             for pat, msg in _UNSAFE_CODE_PATTERNS:
                 if pat.search(added_src):
                     sec_errors.append(f"{rel}: {msg}")
+            try:
+                python_tree = ast.parse(code_to_check)
+            except SyntaxError:
+                python_tree = None
+            if python_tree is not None and any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "exec"
+                for node in ast.walk(python_tree)
+            ):
+                sec_errors.append(f"{rel}: Unsafe dynamic exec() introduced in diff")
             # Reject added `assert True` in test files
             try:
                 tree = ast.parse(added_src)

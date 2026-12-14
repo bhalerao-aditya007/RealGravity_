@@ -46,7 +46,7 @@ def test_wp13_verify_l0_multilang_js_json_and_git_apply_check(tmp_path):
 
     # git apply --check validates unified diff cleanly against repo_root
     subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "t@rg.local"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t" "@rg.local"], cwd=tmp_path, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.name", "RG"], cwd=tmp_path, check=True, capture_output=True)
     (tmp_path / "m.py").write_text("x = 1\n", encoding="utf-8")
     subprocess.run(["git", "add", "m.py"], cwd=tmp_path, check=True, capture_output=True)

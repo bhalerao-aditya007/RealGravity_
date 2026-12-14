@@ -120,6 +120,17 @@ def test_control_plane_endpoints_dag_edit_and_v1_proxy(tmp_path, monkeypatch):
     assert rep.status_code == 200
     assert "[Replan: Use sqlite]" in runner.nodes[0]["description"]
 
+    repo.create_run("run_path", "swarm", 1, "free_with_redaction", str(tmp_path))
+    controller = type("Controller", (), {"root_path": tmp_path})()
+    monkeypatch.setitem(swarm_api.ACTIVE_RUNS, "run_path", controller)
+    path_edit = client.post(
+        "/api/runs/run_path/plan/edit",
+        headers=hdr,
+        json={"edits": {"root_path": str(tmp_path.parent)}},
+    )
+    assert path_edit.status_code == 200
+    assert controller.root_path == tmp_path
+
     # OpenAI-compatible /v1/chat/completions proxy (non-stream & SSE stream)
     v1 = client.post("/v1/chat/completions", headers=hdr, json={"model": "code", "messages": [{"role": "user", "content": "hi"}]})
     assert v1.status_code == 200

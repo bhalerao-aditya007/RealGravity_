@@ -685,10 +685,6 @@ def edit_plan(run_id: str, req: PlanEditRequest):
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         emit_and_broadcast(run_id, "plan.edited", {"run_id": run_id, "version": 2, "changes": list(req.edits.keys())})
         return {"status": "ok", "dag": dag}
-    if run_id in ACTIVE_RUNS:
-        ctrl = ACTIVE_RUNS[run_id]
-        if isinstance(req.edits.get("root_path"), str):
-            ctrl.root_path = Path(req.edits["root_path"]).resolve()
     emit_and_broadcast(run_id, "plan.edited", {"run_id": run_id, "version": 2, "changes": list(req.edits.keys())})
     return {"status": "ok"}
 

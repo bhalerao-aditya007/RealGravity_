@@ -1,0 +1,1 @@
+Implement is_allowed_host(url: str, allowed_hosts: set[str]) -> bool in url_guard.py rejecting userinfo tricks and mismatched hosts.

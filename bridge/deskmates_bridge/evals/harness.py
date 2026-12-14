@@ -22,6 +22,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from ..gateway.cache import SemanticCache
+from ..gateway.complexity import assess_complexity
 from ..swarm.controller import SwarmController
 from ..swarm.planner import assert_path_in_scope
 from ..swarm.scheduler.planner_capacity import CapacityBucket, CapacityMap
@@ -372,6 +374,117 @@ class StagedEvalHarness:
             except Exception as exc:
                 return TaskOutcome(task.task_id, "E", False, self.calls_used - calls_before, tokens_sum, round(time.monotonic() - t0, 3), str(exc))
 
+    async def _run_arm_f(self, task: EvalTask) -> TaskOutcome:
+        """Arm F: Complexity Router (#10) + Semantic Cache (#9) + Adaptive Verification."""
+        t0 = time.monotonic()
+        calls_before = self.calls_used
+        tokens_sum = 0
+        assessment = assess_complexity(
+            task.prompt,
+            task_kind="build",
+            requested_n=self.swarm_n,
+            root_path=task.repo_dir,
+            target_files=task.source_files,
+        )
+        if not hasattr(self, "_eval_cache"):
+            self._eval_cache = SemanticCache(similarity_threshold=0.98)
+
+        if assessment.tier == "low":
+            snap = self._read_repo_snapshot(task)
+            messages = [
+                {"role": "system", "content": 'Respond ONLY as JSON: {"files": {"<path>": "<updated source>"}}'},
+                {"role": "user", "content": f"Task: {task.prompt}\nRepo files:\n{json.dumps(snap)}"},
+            ]
+            hit = self._eval_cache.lookup(
+                messages=messages,
+                data_class="P",
+                privacy_mode="free_with_redaction",
+                repo_state_hash=str(hash(json.dumps(snap, sort_keys=True))),
+                model_alias=assessment.recommended_alias,
+            )
+            if hit is not None:
+                parsed = _extract_json(hit.content) or {}
+                files = parsed.get("files") if isinstance(parsed.get("files"), dict) else {}
+                passed, err = _run_hidden_verification(task, {str(k): str(v) for k, v in files.items()})
+                return TaskOutcome(task.task_id, "F", passed, 0, 0, round(time.monotonic() - t0, 3), err)
+
+            try:
+                raw, tok = await self._call_llm({
+                    "alias": assessment.recommended_alias,
+                    "role": "adaptive_direct",
+                    "task_id": task.task_id,
+                    "complexity_tier": assessment.tier,
+                    "messages": messages,
+                    "max_tokens": 1400,
+                    "temperature": 0.0,
+                })
+                tokens_sum += tok
+                self._eval_cache.store(
+                    messages=messages,
+                    data_class="P",
+                    privacy_mode="free_with_redaction",
+                    repo_state_hash=str(hash(json.dumps(snap, sort_keys=True))),
+                    model_alias=assessment.recommended_alias,
+                    content=raw,
+                    tokens_in=tok // 2,
+                    tokens_out=tok - tok // 2,
+                )
+                parsed = _extract_json(raw) or {}
+                files = parsed.get("files") if isinstance(parsed.get("files"), dict) else {}
+                passed, err = _run_hidden_verification(task, {str(k): str(v) for k, v in files.items()})
+                return TaskOutcome(task.task_id, "F", passed, self.calls_used - calls_before, tokens_sum, round(time.monotonic() - t0, 3), err)
+            except Exception as exc:
+                return TaskOutcome(task.task_id, "F", False, self.calls_used - calls_before, tokens_sum, round(time.monotonic() - t0, 3), str(exc))
+
+        # Medium/high complexity escalates to adaptive SwarmController with recommended_n
+        async def _counted_caller(req: dict, **kwargs):
+            nonlocal tokens_sum
+            if self.calls_used >= self.max_total_calls:
+                raise RuntimeError("Eval call budget exhausted")
+            self.calls_used += 1
+            enriched = dict(req)
+            enriched.setdefault("task_id", task.task_id)
+            enriched.setdefault("complexity_tier", assessment.tier)
+            res = self.llm_caller(enriched)
+            if asyncio.iscoroutine(res):
+                res = await res
+            if isinstance(res, dict):
+                tokens_sum += int(res.get("tokens_in", 0)) + int(res.get("tokens_out", 0))
+                return res
+            tokens_sum += int(getattr(res, "tokens_in", 0)) + int(getattr(res, "tokens_out", 0))
+            return res
+
+        with tempfile.TemporaryDirectory(prefix="rg_arm_f_") as tmp:
+            work = Path(tmp)
+            if task.repo_dir and task.repo_dir.is_dir():
+                shutil.copytree(task.repo_dir, work, dirs_exist_ok=True)
+            else:
+                for rel in task.source_files:
+                    dest = assert_path_in_scope(work, rel)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_text("", encoding="utf-8")
+            ctrl = SwarmController(
+                run_id=f"eval_f_{task.task_id}",
+                n=assessment.recommended_n,
+                task_kind="build",
+                root_path=str(work),
+                repo=SwarmRepository(":memory:"),
+                capacity_map=self.capacity_map,
+                llm_caller=_counted_caller,
+                adaptive_sizing=True,
+            )
+            try:
+                rep = await ctrl.run_deliberation(goal=task.prompt)
+                patched_files: Dict[str, str] = {}
+                for cell in ctrl.cells:
+                    patch_info = (rep.get("cell_patches") or {}).get(cell.cell_id)
+                    if patch_info and patch_info.get("code") and cell.write_set:
+                        patched_files[cell.write_set[0]] = str(patch_info["code"])
+                passed, err = _run_hidden_verification(task, patched_files)
+                return TaskOutcome(task.task_id, "F", passed, self.calls_used - calls_before, tokens_sum, round(time.monotonic() - t0, 3), err)
+            except Exception as exc:
+                return TaskOutcome(task.task_id, "F", False, self.calls_used - calls_before, tokens_sum, round(time.monotonic() - t0, 3), str(exc))
+
     def _load_checkpoint(self) -> Dict[str, Dict[str, dict]]:
         if not self.checkpoint_path or not self.checkpoint_path.is_file():
             return {}
@@ -400,7 +513,7 @@ class StagedEvalHarness:
         }
         budget_exhausted = False
 
-        runners = {"A": self._run_arm_a, "B": self._run_arm_b, "E": self._run_arm_e}
+        runners = {"A": self._run_arm_a, "B": self._run_arm_b, "E": self._run_arm_e, "F": self._run_arm_f}
 
         for arm in arms:
             outcomes: List[TaskOutcome] = []
@@ -515,7 +628,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--stage", type=int, default=1)
     parser.add_argument("--tasks-root", default="backend/evals/tasks")
     parser.add_argument("--checkpoint", default="bridge/data/eval_stage1_live.json")
-    parser.add_argument("--arms", nargs="+", default=["A", "B", "E"], choices=["A", "B", "E"])
+    parser.add_argument("--arms", nargs="+", default=["A", "B", "E", "F"], choices=["A", "B", "E", "F"])
     parser.add_argument("--task-limit", type=int, default=10)
     parser.add_argument("--swarm-n", type=int, default=3)
     parser.add_argument("--max-calls", type=int, default=200)
@@ -546,6 +659,100 @@ def main(argv: Optional[List[str]] = None) -> int:
         },
     }, indent=2))
     return 0
+
+
+def generate_pareto_report(
+    report: EvalReport,
+    out_md: Optional[Path | str] = None,
+    out_svg: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """
+    Compute Pareto-optimal arms across (Cost/Tokens vs Latency vs Pass@1) (#12)
+    and optionally write Markdown summary + SVG Pareto frontier plot.
+    """
+    points: List[Dict[str, Any]] = []
+    for arm_name, arm in sorted(report.arms.items()):
+        avg_lat = round(
+            sum(o.duration_s for o in arm.outcomes) / max(len(arm.outcomes), 1),
+            3,
+        )
+        points.append({
+            "arm": arm_name,
+            "pass_at_1": arm.pass_at_1,
+            "tokens_total": arm.tokens_total,
+            "avg_latency_s": avg_lat,
+            "cpvc": arm.cpvc,
+        })
+
+    # A point is Pareto-optimal if no other point dominates it on (higher pass@1, lower tokens, lower latency)
+    frontier: List[Dict[str, Any]] = []
+    for p in points:
+        dominated = False
+        for q in points:
+            if q["arm"] == p["arm"]:
+                continue
+            no_worse = (
+                q["pass_at_1"] >= p["pass_at_1"]
+                and q["tokens_total"] <= p["tokens_total"]
+                and q["avg_latency_s"] <= p["avg_latency_s"]
+            )
+            strictly_better = (
+                q["pass_at_1"] > p["pass_at_1"]
+                or q["tokens_total"] < p["tokens_total"]
+                or q["avg_latency_s"] < p["avg_latency_s"]
+            )
+            if no_worse and strictly_better:
+                dominated = True
+                break
+        p["pareto_optimal"] = not dominated
+        if p["pareto_optimal"]:
+            frontier.append(p)
+
+    lines = [
+        "# RealGravity Pareto Benchmark Report",
+        "",
+        "| Arm | Pass@1 | Total Tokens | Avg Latency (s) | CPVC | Pareto Optimal |",
+        "| --- | ---: | ---: | ---: | ---: | :---: |",
+    ]
+    for p in points:
+        cpvc_s = f"{p['cpvc']:.2f}" if p["cpvc"] is not None else "N/A"
+        mark = "YES" if p["pareto_optimal"] else "no"
+        lines.append(f"| Arm {p['arm']} | {p['pass_at_1']:.2f} | {p['tokens_total']} | {p['avg_latency_s']:.3f} | {cpvc_s} | {mark} |")
+    md_text = "\n".join(lines) + "\n"
+
+    max_tok = max([p["tokens_total"] for p in points] + [1])
+    svg_circles: List[str] = []
+    colors = {"A": "#2563eb", "B": "#d97706", "E": "#dc2626", "F": "#10b981"}
+    for p in points:
+        cx = 60 + int((p["tokens_total"] / max_tok) * 400)
+        cy = 240 - int(p["pass_at_1"] * 180)
+        col = colors.get(p["arm"], "#64748b")
+        ring = ' stroke="#111827" stroke-width="2.5"' if p["pareto_optimal"] else ""
+        svg_circles.append(
+            f'<circle cx="{cx}" cy="{cy}" r="8" fill="{col}"{ring} />'
+            f'<text x="{cx + 11}" y="{cy + 4}" font-size="11" font-family="monospace" fill="#1e293b">Arm {p["arm"]} ({p["pass_at_1"]:.2f})</text>'
+        )
+    svg_text = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="540" height="280" viewBox="0 0 540 280">\n'
+        '  <rect width="540" height="280" fill="#faf7f2" />\n'
+        '  <line x1="60" y1="240" x2="490" y2="240" stroke="#94a3b8" stroke-width="1.5" />\n'
+        '  <line x1="60" y1="40" x2="60" y2="240" stroke="#94a3b8" stroke-width="1.5" />\n'
+        '  <text x="275" y="268" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#334155">Total Tokens (Lower = Cheaper)</text>\n'
+        '  <text x="20" y="140" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#334155" transform="rotate(-90 20 140)">Pass@1</text>\n'
+        + "\n".join(f"  {c}" for c in svg_circles)
+        + "\n</svg>\n"
+    )
+
+    if out_md:
+        p_md = Path(out_md)
+        p_md.parent.mkdir(parents=True, exist_ok=True)
+        p_md.write_text(md_text, encoding="utf-8")
+    if out_svg:
+        p_svg = Path(out_svg)
+        p_svg.parent.mkdir(parents=True, exist_ok=True)
+        p_svg.write_text(svg_text, encoding="utf-8")
+
+    return {"points": points, "frontier": frontier, "markdown": md_text, "svg": svg_text}
 
 
 if __name__ == "__main__":

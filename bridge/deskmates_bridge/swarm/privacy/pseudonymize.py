@@ -6,9 +6,11 @@ from __future__ import annotations
 import re
 from typing import Dict, Tuple
 
-EMAIL_RE = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})(?![A-Za-z0-9_.-])")
+EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9_.%+-])([A-Za-z0-9._%+-]++@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}+)(?![A-Za-z0-9_.-])"
+)
 HOST_RE = re.compile(
-    r"(?<![A-Za-z0-9_.-])(?:https?://)?([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.(?:corp|internal|local|com|org|net|io|ai|dev))(?![A-Za-z0-9_.-])"
+    r"(?<![A-Za-z0-9_.-])(?:https?://)?((?:[A-Za-z0-9-]+\.)+(?:corp|internal|local|com|org|net|io|ai|dev))(?![A-Za-z0-9_.-])"
 )
 PROVIDER_HOSTS = (
     "groq.com",

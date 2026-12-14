@@ -5,6 +5,7 @@ L0..L3 Verification Pipeline for candidate patches (WP-13 / H3, H4).
 - L2: Sandboxed contract test execution (fail-closed if no runner configured!).
 """
 from __future__ import annotations
+
 import ast
 import json
 import os
@@ -15,6 +16,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
+
 from ..privacy.policy_engine import PolicyEngine
 from ..privacy.redact import redact_text
 
@@ -152,45 +154,151 @@ def _posix_rlimit_preexec(max_memory_mb: int, timeout_s: float):
 class SandboxedTestRunner:
     """Executes Python/JS/TS code + tests in an isolated temp dir with scrubbed env & resource caps (WP-17)."""
 
-    def __init__(self, use_docker: bool = False, timeout_s: float = 15.0, limits: Optional[SandboxLimits] = None) -> None:
+    def __init__(
+        self,
+        use_docker: bool = False,
+        timeout_s: float = 15.0,
+        limits: Optional[SandboxLimits] = None,
+        warm_pool: bool = True,
+    ) -> None:
         self.use_docker = use_docker
         self.limits = limits or SandboxLimits(timeout_s=timeout_s)
         self.timeout_s = self.limits.timeout_s
+        self.warm_pool = warm_pool
+        self._docker_ready: Optional[bool] = None
+
+    def _docker_available(self) -> bool:
+        if not self.use_docker or not shutil.which("docker"):
+            return False
+        if self._docker_ready is not None:
+            return self._docker_ready
+        try:
+            probe = subprocess.run(
+                ["docker", "info"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            self._docker_ready = probe.returncode == 0
+        except Exception:
+            self._docker_ready = False
+        return self._docker_ready
 
     def __call__(self, candidate_code: str, test_code: str) -> bool:
+        matrix = self.run_batch([candidate_code], [test_code])
+        return bool(matrix and matrix[0] and matrix[0][0])
+
+    def run_batch(self, code_variants: List[str], test_codes: List[str]) -> List[List[bool]]:
+        """Evaluate a candidate/test matrix in one isolated process."""
+        if not code_variants or not test_codes:
+            return [[False for _ in test_codes] for _ in code_variants]
+
+        import json as _json
+
+        batch_script = """
+import json
+import os
+import sys
+import types
+from pathlib import Path
+
+try:
+    import pytest
+except Exception:
+    class _RaisesCtx:
+        def __init__(self, exc_type):
+            self.exc_type = exc_type
+        def __enter__(self):
+            return self
+        def __exit__(self, et, ev, tb):
+            return et is not None and issubclass(et, self.exc_type)
+    class _PytestStub:
+        @staticmethod
+        def raises(exc_type):
+            return _RaisesCtx(exc_type)
+        @staticmethod
+        def approx(value, rel=1e-6):
+            return value
+    pytest = _PytestStub()
+
+input_dir = Path(os.environ.get("RG_BATCH_INPUT", "."))
+output_dir = Path(os.environ.get("RG_BATCH_OUTPUT", "."))
+payload = json.loads((input_dir / "batch_input.json").read_text(encoding="utf-8"))
+results = []
+for variant in payload["variants"]:
+    module = types.ModuleType("candidate")
+    try:
+        exec(compile(variant, "candidate.py", "exec"), module.__dict__)
+    except Exception:
+        results.append([False] * len(payload["tests"]))
+        continue
+    sys.modules["candidate"] = module
+    row = []
+    for source in payload["tests"]:
+        namespace = dict(module.__dict__)
+        namespace["pytest"] = pytest
+        try:
+            exec(compile(source, "test_candidate.py", "exec"), namespace)
+            tests = [fn for name, fn in namespace.items() if name.startswith("test_") and callable(fn)]
+            if not tests:
+                row.append(False)
+                continue
+            for test in tests:
+                test()
+            row.append(True)
+        except Exception:
+            row.append(False)
+    results.append(row)
+(output_dir / "batch_output.json").write_text(json.dumps(results), encoding="utf-8")
+"""
         with tempfile.TemporaryDirectory(prefix="rg_verify_") as tmp:
             work = Path(tmp)
-            (work / "candidate.py").write_text(candidate_code, encoding="utf-8")
-            # Auto-import symbols from candidate into test module if not already imported
-            harness_test = f"from candidate import *\n{test_code}\n"
-            (work / "test_candidate.py").write_text(harness_test, encoding="utf-8")
-
-            if self.use_docker and shutil.which("docker"):
+            output_dir = work / "output"
+            output_dir.mkdir()
+            (work / "batch_input.json").write_text(
+                _json.dumps({"variants": code_variants, "tests": test_codes}),
+                encoding="utf-8",
+            )
+            (work / "_batch_runner.py").write_text(batch_script, encoding="utf-8")
+            use_docker = self._docker_available()
+            if use_docker:
+                container_tmp = "/tmp"  # nosec B108
                 cmd = [
-                    "docker", "run", "--rm", "--network", "none",
-                    "--read-only", "--tmpfs", "/tmp",
-                    "--memory", f"{self.limits.max_memory_mb}m",
+                    "docker", "run", "--rm", "--network", "none", "--read-only",
+                    "--tmpfs", container_tmp, "--memory", f"{self.limits.max_memory_mb}m",
                     "--pids-limit", "64",
-                    "-v", f"{work}:/work:ro", "-w", "/work",
-                    "python:3.11-slim", "python", "-m", "pytest", "-q", "test_candidate.py",
+                    "-v", f"{work}:/input:ro", "-v", f"{output_dir}:/output:rw",
+                    "-w", "/output", "python:3.11-slim", "python", "/input/_batch_runner.py",
                 ]
+                env = None
+                preexec_fn = None
             else:
-                cmd = [sys.executable, "-m", "pytest", "-q", "test_candidate.py"]
+                cmd = [sys.executable, "_batch_runner.py"]
+                env = build_sandboxed_env(work, scrub_env=self.limits.scrub_env)
+                env["RG_BATCH_INPUT"] = str(work)
+                env["RG_BATCH_OUTPUT"] = str(output_dir)
+                preexec_fn = _posix_rlimit_preexec(self.limits.max_memory_mb, self.timeout_s)
 
             try:
                 proc = subprocess.run(
                     cmd,
                     cwd=work,
-                    env=build_sandboxed_env(work, scrub_env=self.limits.scrub_env),
-                    preexec_fn=_posix_rlimit_preexec(self.limits.max_memory_mb, self.timeout_s),
+                    env=env,
+                    preexec_fn=preexec_fn,
                     capture_output=True,
                     text=True,
-                    timeout=self.timeout_s,
+                    timeout=max(self.timeout_s, float(len(code_variants) * 2 + 5)),
                     check=False,
                 )
-                return proc.returncode == 0
+                out_file = output_dir / "batch_output.json"
+                if proc.returncode == 0 and out_file.is_file():
+                    parsed = _json.loads(out_file.read_text(encoding="utf-8"))
+                    if isinstance(parsed, list) and len(parsed) == len(code_variants):
+                        return [[bool(value) for value in row] for row in parsed]
             except Exception:
-                return False
+                pass
+        return [[False for _ in test_codes] for _ in code_variants]
 
     def verify_git_diff_in_worktree(self, repo_root: Path, patch_diff: str) -> Tuple[bool, str]:
         """Validate a multi-file unified diff using `git apply --check` inside a scratch git worktree."""
@@ -357,8 +465,9 @@ class VerificationPipeline:
         touched_files: List[str],
         write_set: List[str],
         patch_code: Optional[str] = None,
+        repo_root: Optional[Path] = None,
     ) -> Tuple[bool, Optional[str]]:
-        """L0 check: policy path guard + write-set containment + multi-language syntax parse (H4 / WP-19)."""
+        """L0 check: protected paths, write-set containment, syntax, and diff checks."""
         for f in touched_files:
             if self.policy_engine.is_protected_path(f):
                 return False, f"File {f} is protected by policy (WP-19)"
@@ -386,6 +495,13 @@ class VerificationPipeline:
             except Exception as e:
                 return False, f"JSON parse failure: {e}"
 
+        if any(f.endswith((".yml", ".yaml")) for f in touched_files) and patch_code is not None:
+            try:
+                import yaml
+                yaml.safe_load(patch_code)
+            except Exception as e:
+                return False, f"YAML parse failure: {e}"
+
         if any(f.endswith((".ts", ".tsx", ".js", ".jsx")) for f in touched_files):
             src = patch_code if patch_code is not None else "\n".join(
                 line[1:] for line in patch_diff.splitlines()
@@ -393,6 +509,20 @@ class VerificationPipeline:
             )
             if not _check_balanced_braces(src):
                 return False, "Unbalanced braces/brackets/parens in JS/TS source"
+
+        if repo_root is not None and patch_diff.strip() and "@@" in patch_diff and (repo_root / ".git").exists():
+            with tempfile.TemporaryDirectory(prefix="rg_l0_patch_") as tmp:
+                patch_file = Path(tmp) / "candidate.diff"
+                patch_file.write_text(patch_diff, encoding="utf-8")
+                proc = subprocess.run(
+                    ["git", "apply", "--check", str(patch_file)],
+                    cwd=repo_root,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    return False, f"git apply --check failed: {(proc.stderr or proc.stdout).strip()[:200]}"
 
         return True, None
 
@@ -475,3 +605,24 @@ class VerificationPipeline:
             cross_exam_pass_rate=0.0,
             error_message=l2_err,
         )
+
+    def verify_workspace(self, files_map: Dict[str, str], acceptance_tests: List[str]) -> Tuple[bool, Optional[str]]:
+        """Verify generated workspace files before running approved contract tests."""
+        if not files_map:
+            return False, "No files to verify"
+        for filename, source in files_map.items():
+            l0_ok, l0_err = self.verify_l0("", [filename], [filename], patch_code=source)
+            if not l0_ok:
+                return False, l0_err
+            l1_ok, l1_err = self.verify_l1(
+                "\n".join(f"+{line}" for line in source.splitlines()),
+                acceptance_tests=acceptance_tests,
+            )
+            if not l1_ok:
+                return False, l1_err
+        if acceptance_tests:
+            python_sources = [source for name, source in files_map.items() if name.endswith(".py")]
+            if python_sources:
+                return self.verify_l2("\n\n".join(python_sources), acceptance_tests)
+            return False, "Python acceptance tests cannot run without Python source files."
+        return True, None

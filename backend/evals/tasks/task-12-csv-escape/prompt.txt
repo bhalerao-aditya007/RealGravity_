@@ -1,0 +1,1 @@
+Fix sanitize_csv_cell in csv_safe.py to prevent formula injection by prefixing values starting with =, +, -, or @ with a single quote.

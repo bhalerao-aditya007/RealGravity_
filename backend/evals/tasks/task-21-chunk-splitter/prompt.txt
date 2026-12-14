@@ -1,0 +1,1 @@
+Implement split_chunks(text: str, max_len: int) -> list[str] in chunker.py raising ValueError if max_len <= 0 and preserving full text.

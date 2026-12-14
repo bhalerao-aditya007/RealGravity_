@@ -53,6 +53,15 @@ def test_pseudonymization_roundtrip_and_token_boundaries_c13():
     assert "internal.service.corp" in restored
 
 
+def test_pseudonymization_handles_repetitive_input():
+    pseudo = Pseudonymizer()
+    text = "%" * 100_000 + " " + "-." * 50_000
+
+    filtered, _ = pseudo.pseudonymize(text)
+
+    assert filtered == text
+
+
 def test_canary_leak_protection():
     canary_mgr = CanaryManager()
     secret_token = canary_mgr.generate_canary()

@@ -1,0 +1,1 @@
+Fix redact_env_lines in env_redact.py to mask values for keys containing TOKEN, SECRET, or KEY while keeping non-secret keys intact.

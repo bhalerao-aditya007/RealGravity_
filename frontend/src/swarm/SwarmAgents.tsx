@@ -24,7 +24,7 @@ export function SwarmAgents({ layout: _layout }: { layout: HallLayout }) {
   const [, setTick] = useState(0);
   const tickAcc = useRef(0);
 
-  useFrame((_, dt) => {
+  useFrame(({ camera }, dt) => {
     const s = useStore.getState();
     const speed = s.paused ? 0 : s.speed;
     const step = Math.min(dt, 0.05) * speed;
@@ -33,8 +33,11 @@ export function SwarmAgents({ layout: _layout }: { layout: HallLayout }) {
     camera.getWorldPosition(camPos);
     const lodSq = Math.pow((s.settings.lodDist || 40) + 45, 2);
 
+    const lodDist = s.settings?.lodDist ?? 42;
+    const camX = camera.position.x;
+    const camZ = camera.position.z;
     const seen = new Set<string>();
-    idBySlot.current = [];
+    idBySlot.current.length = 0;
     for (const rt of swarmDirector.runtimes) {
       if (rt.state === 'gone') continue;
       seen.add(rt.id);
@@ -45,13 +48,15 @@ export function SwarmAgents({ layout: _layout }: { layout: HallLayout }) {
         rigs.current.set(rt.id, rig);
         groupRef.current?.add(rig.group);
       }
+      const distSq = (rt.x - camX) * (rt.x - camX) + (rt.z - camZ) * (rt.z - camZ);
+      const isFar = distSq > lodDist * lodDist;
       const inLod = camPos.distanceToSquared(tmpPos.set(rt.x, 1, rt.z)) <= lodSq;
       rig.group.visible = inLod;
       if (inLod) {
         rig.update(rt.x, rt.z, rt.heading, {
           seated: ['seated', 'sitdown', 'standup', 'slot'].includes(rt.state),
-          walkBlend: ['door', 'lane', 'radial', 'walkSlot'].includes(rt.state) ? Math.min(1, rt.speed / 0.8) : 0,
-          phase: rt.phase, speed: rt.speed, activity: rt.activity, carry: rt.carry,
+          walkBlend: isFar ? 0 : (['door', 'lane', 'radial', 'walkSlot'].includes(rt.state) ? Math.min(1, rt.speed / 0.8) : 0),
+          phase: rt.phase, speed: isFar ? 0 : rt.speed, activity: isFar ? 'idle' : rt.activity, carry: rt.carry,
           t: swarmDirector.time,
         }, Math.min(dt, 0.05));
       }

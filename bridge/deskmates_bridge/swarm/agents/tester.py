@@ -5,6 +5,7 @@ import re
 from typing import Any, Dict, List
 from .base import BaseAgent
 from ..bus import SwarmMessage
+from ...gateway.schema_guard import TesterTestsSchema, call_with_schema
 
 
 class TesterAgent(BaseAgent):
@@ -31,23 +32,17 @@ class TesterAgent(BaseAgent):
             ],
             "max_tokens": 900,
         }
-        res = await self.execute_call(prompt)
-        raw = str(res.get("content", ""))
         tests: List[str] = []
         try:
-            clean_raw = raw.strip()
-            if clean_raw.startswith("```"):
-                clean_raw = re.sub(r"^```[a-zA-Z0-9_-]*\s*\n?", "", clean_raw)
-                clean_raw = re.sub(r"\n?```\s*$", "", clean_raw).strip()
-            m = re.search(r"\{.*\}", clean_raw, re.DOTALL)
-            if m:
-                parsed = json.loads(m.group(0))
-                if isinstance(parsed.get("tests"), list):
-                    tests = [str(t) for t in parsed["tests"] if str(t).strip()]
+            parsed = await call_with_schema(
+                self.execute_call,
+                prompt,
+                TesterTestsSchema,
+                max_repairs=1,
+            )
+            tests = [str(t) for t in parsed.tests if str(t).strip()]
         except Exception:
-            pass
-        if not tests and "def test_" in raw:
-            tests = [raw.strip()]
+            tests = []
 
         msg = SwarmMessage(
             id=f"msg_test_{self.agent_id}_{round_no}",
@@ -59,7 +54,7 @@ class TesterAgent(BaseAgent):
             payload={"test_id": f"test_{cell_id}", "tests": tests, "count": len(tests)},
             cell_id=cell_id,
             round=round_no,
-            tokens=int(res.get("tokens_out", 0)),
+            tokens=self.tokens_out,
         )
         self.bus.publish(msg)
         return tests

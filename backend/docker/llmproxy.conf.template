@@ -3,8 +3,27 @@ log_format pag '$time_iso8601 $request_method $uri $status req=$request_length '
 access_log /var/log/nginx/pag.log pag;
 client_max_body_size 50m;
 
-# --- Rate limiting: 30 req/min per session, burst 10 ---
-limit_req_zone $http_x_opencode_session zone=pag_rate:1m rate=30r/m;
+# Connection pooling upstreams (B9: rate shaping is owned by ProviderLane, not static 30r/m)
+upstream opencode_go_upstream {
+  server opencode.ai:443;
+  keepalive 32;
+}
+upstream groq_upstream {
+  server api.groq.com:443;
+  keepalive 32;
+}
+upstream nvidia_upstream {
+  server integrate.api.nvidia.com:443;
+  keepalive 32;
+}
+upstream openrouter_upstream {
+  server openrouter.ai:443;
+  keepalive 32;
+}
+upstream gemini_upstream {
+  server generativelanguage.googleapis.com:443;
+  keepalive 32;
+}
 
 server {
   listen 8080;
@@ -17,8 +36,9 @@ server {
 
   # --- OpenCode Go (free tier) ---
   location /zen/go/v1/ {
-    limit_req zone=pag_rate burst=10 nodelay;
-    proxy_pass https://opencode.ai/zen/go/v1/;
+    proxy_pass https://opencode_go_upstream/zen/go/v1/;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
     proxy_set_header Host opencode.ai;
     proxy_set_header Authorization "Bearer ${GO_API_KEY}";
     proxy_set_header x-api-key "${GO_API_KEY}";
@@ -29,8 +49,9 @@ server {
 
   # --- Groq (free tier, fastest inference) ---
   location /groq/v1/ {
-    limit_req zone=pag_rate burst=10 nodelay;
-    proxy_pass https://api.groq.com/openai/v1/;
+    proxy_pass https://groq_upstream/openai/v1/;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
     proxy_set_header Host api.groq.com;
     proxy_set_header Authorization "Bearer ${GROQ_API_KEY}";
     proxy_ssl_server_name on;
@@ -40,8 +61,9 @@ server {
 
   # --- NVIDIA NIM (free prototyping tier) ---
   location /nvidia/v1/ {
-    limit_req zone=pag_rate burst=10 nodelay;
-    proxy_pass https://integrate.api.nvidia.com/v1/;
+    proxy_pass https://nvidia_upstream/v1/;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
     proxy_set_header Host integrate.api.nvidia.com;
     proxy_set_header Authorization "Bearer ${NVIDIA_API_KEY}";
     proxy_ssl_server_name on;
@@ -51,8 +73,9 @@ server {
 
   # --- OpenRouter (free models with :free suffix) ---
   location /openrouter/v1/ {
-    limit_req zone=pag_rate burst=10 nodelay;
-    proxy_pass https://openrouter.ai/api/v1/;
+    proxy_pass https://openrouter_upstream/api/v1/;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
     proxy_set_header Host openrouter.ai;
     proxy_set_header Authorization "Bearer ${OPENROUTER_API_KEY}";
     proxy_set_header X-Title "RealGravity";
@@ -64,8 +87,9 @@ server {
 
   # --- Google Gemini / AI Studio OpenAI-compatible ---
   location /gemini/v1/ {
-    limit_req zone=pag_rate burst=10 nodelay;
-    proxy_pass https://generativelanguage.googleapis.com/v1beta/openai/;
+    proxy_pass https://gemini_upstream/v1beta/openai/;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
     proxy_set_header Host generativelanguage.googleapis.com;
     proxy_set_header Authorization "Bearer ${GEMINI_API_KEY}";
     proxy_ssl_server_name on;

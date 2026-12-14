@@ -129,3 +129,78 @@ def test_pr_gate_passes_clean_diff_and_blocks_defective_diff(tmp_path):
     # Authenticity verifies (rc 0 without --strict), strict fails (rc 1)
     assert cli_main(["verify", "--bundle", str(bad_j)]) == 0
     assert cli_main(["verify", "--bundle", str(bad_j), "--strict"]) == 1
+
+
+def test_pr_gate_distinguishes_sandbox_exec_text_from_executable_calls(tmp_path):
+    source = 'SANDBOX_SCRIPT = "exec(compile(candidate, \\"candidate.py\\", \\"exec\\"))"\n'
+    (tmp_path / "runner.py").write_text(source, encoding="utf-8")
+    sandbox_diff = (
+        "--- a/runner.py\n+++ b/runner.py\n@@ -0,0 +1 @@\n"
+        f"+{source}"
+    )
+    sandbox_md = tmp_path / "sandbox_assurance.md"
+    assert run_pr_gate(
+        sandbox_diff,
+        tmp_path,
+        tmp_path / "sandbox_assurance.json",
+        sandbox_md,
+    ) == 0
+
+    direct_exec = "exec('candidate code')\n"
+    (tmp_path / "runner.py").write_text(direct_exec, encoding="utf-8")
+    unsafe_diff = (
+        "--- a/runner.py\n+++ b/runner.py\n@@ -0,0 +1 @@\n"
+        f"+{direct_exec}"
+    )
+    unsafe_md = tmp_path / "unsafe_assurance.md"
+    assert run_pr_gate(
+        unsafe_diff,
+        tmp_path,
+        tmp_path / "unsafe_assurance.json",
+        unsafe_md,
+    ) == 1
+    assert "Unsafe dynamic exec()" in unsafe_md.read_text(encoding="utf-8")
+
+
+def test_pr_gate_checks_full_jsx_source_instead_of_added_hunk(tmp_path):
+    source = "export function App() {\n  return (\n    <div>{1}</div>\n  );\n}\n"
+    (tmp_path / "App.tsx").write_text(source, encoding="utf-8")
+    diff = (
+        "--- a/App.tsx\n+++ b/App.tsx\n@@ -1,5 +1,5 @@\n"
+        " export function App() {\n"
+        "-  return null;\n"
+        "+  return (\n"
+        "+    <div>{1}</div>\n"
+        "   );\n"
+        " }\n"
+    )
+    out_md = tmp_path / "jsx_assurance.md"
+    assert run_pr_gate(
+        diff,
+        tmp_path,
+        tmp_path / "jsx_assurance.json",
+        out_md,
+    ) == 0
+    assert "Unbalanced braces/brackets/parens" not in out_md.read_text(encoding="utf-8")
+
+
+def test_pr_gate_cli_accepts_test_command_options(tmp_path):
+    diff = tmp_path / "pr.diff"
+    diff.write_text(
+        "--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-def greet(): pass\n+def greet(): return 'hi'\n",
+        encoding="utf-8",
+    )
+    out_json = tmp_path / "assurance.json"
+    out_md = tmp_path / "assurance.md"
+
+    rc = cli_main([
+        "pr-gate",
+        "--diff", str(diff),
+        "--repo-root", str(tmp_path),
+        "--out", str(out_json),
+        "--md", str(out_md),
+        "--test-cmd", "python", "-m", "pytest", "--version", "-q",
+    ])
+
+    assert rc == 0
+    assert out_json.is_file() and out_md.is_file()

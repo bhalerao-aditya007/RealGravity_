@@ -40,4 +40,5 @@ Thumbs.db
 
 # Generated agent outputs & local archives
 output/
+.tmp/
 PROJECT_DETAILED_DESCRIPTION.zip

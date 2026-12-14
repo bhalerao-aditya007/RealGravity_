@@ -68,6 +68,7 @@ class Settings:
     )
     gateway_disable_hosted: bool = False
     ollama_base_url: str = "http://127.0.0.1:11434/v1"
+    docker_sandbox: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -95,6 +96,7 @@ class Settings:
             cors_origins=cors_origins,
             gateway_disable_hosted=os.environ.get("GATEWAY_DISABLE_HOSTED", "0") == "1",
             ollama_base_url=os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1"),
+            docker_sandbox=os.environ.get("REALGRAVITY_DOCKER_SANDBOX", "0") == "1",
         )
 
 

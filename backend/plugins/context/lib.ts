@@ -10,7 +10,7 @@ export interface NormMsg {
   isError?: boolean
 }
 
-export const estTokens = (chars: number) => Math.ceil(chars / 3.5)
+export const estTokens = (chars: number) => Math.ceil(chars / 2.8)
 export const sha8 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 8)
 
 export function truncateHeadTail(text: string, head = 12000, tail = 6000): string {

@@ -72,7 +72,9 @@ class MockEngine implements RunEngine {
     const ev = parseEvent(e);
     if (!ev) { console.warn('dropped invalid event', e); return; }
     this.replayTape.push(ev);
-    useStore.setState({ runEvents: [...useStore.getState().runEvents, ev] });
+    const prev = useStore.getState().runEvents;
+    const next = prev.length >= 600 ? [...prev.slice(-599), ev] : [...prev, ev];
+    useStore.setState({ runEvents: next });
     applyEvent(ev, false);
   }
   seek(idx: number) {
@@ -217,10 +219,44 @@ class LiveEngine implements RunEngine {
         const ev = parseEvent(e);
         if (!ev) { console.warn('dropped invalid event', e); return; }
         this.replayTape.push(ev);
-        useStore.setState({ runEvents: [...useStore.getState().runEvents, ev] });
+        const prev = useStore.getState().runEvents;
+        const next = prev.length >= 600 ? [...prev.slice(-599), ev] : [...prev, ev];
+        useStore.setState({ runEvents: next });
         applyEvent(ev, false);
       });
       useStore.setState({ offline: false, demoMode: false });
+    } catch {
+      useStore.setState({ offline: true });
+    }
+  }
+  async attachToRun(runId: string) {
+    this.stop();
+    director.reset();
+    useStore.getState().resetRun(`Attached run ${runId}`);
+    this.replayTape = [];
+    this.currentRunId = runId;
+    useStore.setState({ phase: 'workspace', mode: 'replay', currentRunId: runId, offline: false, demoMode: false } as any);
+    try {
+      const backlog = await this.client.getEvents(runId, 0, 1000);
+      let lastSeq = 0;
+      for (const rawEv of backlog.events || []) {
+        const ev = parseEvent(rawEv);
+        if (!ev) continue;
+        this.replayTape.push(ev);
+        applyEvent(ev, false);
+        lastSeq = Math.max(lastSeq, ev.seq);
+      }
+      useStore.setState({ runEvents: this.replayTape.slice(-600) });
+      this.stream = new HttpStream();
+      this.stream.start(runId, lastSeq, (e) => {
+        const ev = parseEvent(e);
+        if (!ev) return;
+        this.replayTape.push(ev);
+        const prev = useStore.getState().runEvents;
+        const next = prev.length >= 600 ? [...prev.slice(-599), ev] : [...prev, ev];
+        useStore.setState({ runEvents: next });
+        applyEvent(ev, false);
+      });
     } catch {
       useStore.setState({ offline: true });
     }

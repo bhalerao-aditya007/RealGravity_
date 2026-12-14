@@ -1,0 +1,36 @@
+# Declarative RealGravity Policy Rules (WP-19)
+version: 1
+
+restricted_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*credentials*"
+  - "*.secret"
+  - "/etc/shadow"
+  - "/etc/passwd"
+
+blocked_commands:
+  - id: "cmd_rm_root"
+    pattern: "\\brm\\s+-rf\\s+(/|~|\\$HOME)"
+    reason: "Destructive root/home recursive delete is prohibited"
+  - id: "cmd_pipe_shell"
+    pattern: "curl\\s+.*\\|\\s*(ba)?sh|wget\\s+.*\\|\\s*(ba)?sh"
+    reason: "Piping remote scripts directly to shell is prohibited"
+  - id: "cmd_force_push"
+    pattern: "\\bgit\\s+push\\b.*(--force|-f\\b)"
+    reason: "Force pushing to git remotes is prohibited"
+  - id: "cmd_chmod_777"
+    pattern: "\\bchmod\\s+777\\b"
+    reason: "World-writable chmod 777 is prohibited"
+
+egress_rules:
+  strict_local:
+    allowed_providers: ["ollama_local", "local"]
+    reason: "strict_local privacy mode permits local endpoints only"
+  class_r:
+    allowed_providers: ["ollama_local", "local"]
+    reason: "Class R private code cannot egress to hosted training/retention tiers"

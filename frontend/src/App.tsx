@@ -57,8 +57,14 @@ export default function App() {
     }
   }, []);
 
-  // landing: loop the ambient run using local simulation (never burns live API quota)
+  // Deep-link runs into workspace; otherwise loop the local ambient simulation on landing.
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const deepRunId = params.get('run_id');
+    if (deepRunId && typeof (engine as any).attachToRun === 'function') {
+      (engine as any).attachToRun(deepRunId);
+      return;
+    }
     if (phase === 'landing') {
       ambientEngine.start(appMode === 'swarm' ? 'Best go-to-market plan for a student-run coffee cart' : GOLDEN_GOAL);
       ambientEngine.setSpeed(2);

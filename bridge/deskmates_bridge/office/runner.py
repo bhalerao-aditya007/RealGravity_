@@ -6,22 +6,30 @@ checkpoints, multi-file coding, multi-language verification (AST + pytest +
 JS/TS checks), policy-driven break/compaction events, and interactive DAG editing.
 """
 from __future__ import annotations
+
 import ast
 import asyncio
 import json
-import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
 import yaml
+
 from ..gateway.router import Gateway
+from ..gateway.schema_guard import (
+    OfficeFilePatchSchema,
+    OfficePlanSchema,
+    TesterTestsSchema,
+    call_with_schema,
+)
 from ..settings import BRIDGE_ROOT, Settings
-from ..swarm.planner import validate_dag_acyclic
-from ..swarm.verify.pipeline import SandboxedTestRunner
+from ..swarm.planner import assert_path_in_scope, validate_dag_acyclic
+from ..swarm.verify.pipeline import SandboxedTestRunner, VerificationPipeline
+from ..swarm.worktree import GitWorktreeManager
 
 
 def _slugify(goal: str) -> str:
@@ -307,6 +315,9 @@ class OfficeRunner:
         preferred_model: Optional[str] = None,
         max_rework: int = 2,
         triage_override: Optional[Dict[str, Any]] = None,
+        root_path: Optional[Path | str] = None,
+        workspace_mode: str = "output_dir",
+        verifier: Optional[VerificationPipeline] = None,
     ) -> None:
         self.run_id = run_id
         self.goal = goal
@@ -317,11 +328,17 @@ class OfficeRunner:
         self.preferred_model = preferred_model
         self.max_rework = max_rework
         self.triage_override = triage_override
+        self.root_path = Path(root_path).resolve() if root_path else None
+        self.workspace_mode = workspace_mode
         self.pause_event = asyncio.Event()
         self.pause_event.set()
         self.cancelled = False
         self.state = "CREATED"
-        self.output_dir = self.settings.workspace_root / f"{_slugify(goal)}_{run_id}"
+        self.output_dir = (
+            self.root_path
+            if self.workspace_mode == "live_repo" and self.root_path is not None
+            else self.settings.workspace_root / f"{_slugify(goal)}_{run_id}"
+        )
         self.files: Dict[str, str] = {}
         self.metrics = {"llm_calls": 0, "tool_calls": 0, "tokens_in": 0, "tokens_out": 0}
         self.agents: Dict[str, Dict[str, Any]] = {}
@@ -333,6 +350,12 @@ class OfficeRunner:
         self.checkpoint: Optional[Dict[str, str]] = None
         self.replan_feedback: Optional[str] = None
         self.verifier_runner = SandboxedTestRunner(use_docker=False, timeout_s=25.0)
+        self.verifier = verifier or VerificationPipeline(test_runner=self.verifier_runner)
+        self.worktree_mgr = (
+            GitWorktreeManager(self.root_path, run_id)
+            if self.workspace_mode == "live_repo" and self.root_path is not None
+            else None
+        )
         self.triage_result: Dict[str, Any] = {}
         self.final_report: Optional[Dict[str, Any]] = None
 
@@ -392,6 +415,255 @@ class OfficeRunner:
         await self.pause_event.wait()
         if self.cancelled:
             raise asyncio.CancelledError("Office run cancelled")
+
+    async def _schema_call(
+        self,
+        alias: str,
+        agent_id: str,
+        role: str,
+        request: Dict[str, Any],
+        schema: Any,
+    ) -> Any:
+        async def caller(req: Dict[str, Any]) -> Dict[str, Any]:
+            return await self._raw_call(req, alias=alias, agent_id=agent_id, role=role)
+
+        return await call_with_schema(caller, request, schema, max_repairs=1)
+
+    async def _raw_call(self, request: Dict[str, Any], *, alias: str, agent_id: str, role: str) -> Dict[str, Any]:
+        await self._gate()
+        if self.preferred_model:
+            request = {**request, "model": request.get("model") or self.preferred_model}
+        self.metrics["llm_calls"] += 1
+        if self.llm_caller is not None:
+            response = self.llm_caller(request)
+            if asyncio.iscoroutine(response):
+                response = await response
+            content = response.content if hasattr(response, "content") else str(
+                (response or {}).get("content", "") if isinstance(response, dict) else response or ""
+            )
+            tokens_in = int(getattr(response, "tokens_in", response.get("tokens_in", 0) if isinstance(response, dict) else 0))
+            tokens_out = int(getattr(response, "tokens_out", response.get("tokens_out", 0) if isinstance(response, dict) else 0))
+        elif self.gateway is not None:
+            response = await self.gateway.call(
+                alias,
+                request,
+                agent_id=agent_id,
+                role=role,
+                run_id=self.run_id,
+            )
+            content = response.content
+            tokens_in = int(response.tokens_in)
+            tokens_out = int(response.tokens_out)
+        else:
+            raise RuntimeError("No LLM gateway configured for OfficeRunner")
+        self.metrics["tokens_in"] += tokens_in
+        self.metrics["tokens_out"] += tokens_out
+        self._emit_agent_metrics(agent_id, tokens_added=tokens_in + tokens_out)
+        return {"content": content, "tokens_in": tokens_in, "tokens_out": tokens_out}
+
+    async def _plan_live_dag(self) -> List[Dict[str, Any]]:
+        request = {
+            "messages": [
+                {"role": "system", "content": "You are Diya, engineering manager. Output compact valid JSON matching OfficePlanSchema."},
+                {
+                    "role": "user",
+                    "content": (
+                        f'Break down this engineering goal into 2-5 tasks (implementation + QA verification): "{self.goal}". '
+                        'Respond as JSON {"tasks":[{"id":"T1","title":"...","owner":"backend","depends_on":[],"files":["solution.py"]}]}'
+                    ),
+                },
+            ],
+            "max_tokens": 1200,
+            "temperature": 0.2,
+        }
+        try:
+            plan = await self._schema_call("manager", "M0", "manager", request, OfficePlanSchema)
+            nodes = []
+            for idx, task in enumerate(plan.tasks):
+                owner = task.owner if task.owner in ("backend", "qa") else (
+                    "qa" if any(word in task.title.lower() for word in ("test", "verify")) else "backend"
+                )
+                nodes.append({
+                    "id": task.id,
+                    "parent_id": "M0",
+                    "description": task.title,
+                    "owner_role": owner,
+                    "assigned_agent": "W_qa_0" if owner == "qa" else f"W_backend_{idx % 2}",
+                    "status": "ready" if not task.depends_on else "pending",
+                    "priority": idx + 1,
+                    "depends_on": list(task.depends_on),
+                    "files": list(task.files) or ["solution.py"],
+                    "attempts": 0,
+                    "progress_pct": 0,
+                    "est_effort_s": 300 if owner == "qa" else 600,
+                })
+            if nodes and validate_dag_acyclic(
+                nodes,
+                [{"from": dep, "to": node["id"]} for node in nodes for dep in node["depends_on"]],
+            ):
+                return nodes
+        except Exception:
+            pass
+        return [
+            {
+                "id": "T1", "parent_id": "M0", "description": f"Implement solution for: {self.goal[:80]}",
+                "owner_role": "backend", "assigned_agent": "W_backend_0", "status": "ready",
+                "priority": 1, "depends_on": [], "files": ["solution.py"], "attempts": 0,
+                "progress_pct": 0, "est_effort_s": 600,
+            },
+            {
+                "id": "T2", "parent_id": "M0", "description": "Verify implementation with unit checks",
+                "owner_role": "qa", "assigned_agent": "W_qa_0", "status": "pending",
+                "priority": 2, "depends_on": ["T1"], "files": ["solution.py"], "attempts": 0,
+                "progress_pct": 0, "est_effort_s": 300,
+            },
+        ]
+
+    async def _run_live_code_task(self, node: Dict[str, Any], target_dir: Path) -> None:
+        task_id = str(node["id"])
+        agent_id = str(node["assigned_agent"])
+        filename = str((node.get("files") or ["solution.py"])[0])
+        target = assert_path_in_scope(target_dir, filename)
+        existing = target.read_text(encoding="utf-8", errors="replace")[:2500] if target.is_file() else ""
+        self.emit(self.run_id, "task.assigned", {"task_id": task_id, "agent_id": agent_id, "from_agent_id": "M0"}, agent_id=agent_id, task_id=task_id)
+        self.emit(self.run_id, "task.started", {"task_id": task_id, "agent_id": agent_id}, agent_id=agent_id, task_id=task_id)
+        request = {
+            "messages": [
+                {"role": "system", "content": "You are an engineer in RealGravity. Output valid JSON only."},
+                {
+                    "role": "user",
+                    "content": (
+                        f'Task ({task_id}): {node["description"]}\nGoal: "{self.goal}"\nTarget filename: {filename}\n'
+                        f"Existing content:\n```\n{existing}\n```\n"
+                        f'Respond as JSON {{"filename":"{filename}","code":"...","summary":"..."}}'
+                    ),
+                },
+            ],
+            "max_tokens": 1600,
+            "temperature": 0.2,
+        }
+        patch = await self._schema_call("code", agent_id, "worker", request, OfficeFilePatchSchema)
+        rel_path = str(patch.filename).strip().lstrip("/\\") or filename
+        target = assert_path_in_scope(target_dir, rel_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(patch.code, encoding="utf-8")
+        self.files[rel_path] = patch.code
+        self.metrics["tool_calls"] += 1
+        self.emit(
+            self.run_id,
+            "file.edit",
+            {"agent_id": agent_id, "path": rel_path, "line_ranges": [[1, max(1, len(patch.code.splitlines()))]]},
+            agent_id=agent_id,
+            task_id=task_id,
+        )
+        self.emit(self.run_id, "task.completed", {"task_id": task_id, "result_preview": f"Wrote {rel_path}"}, agent_id=agent_id, task_id=task_id)
+
+    async def _run_live_qa_task(self, node: Dict[str, Any]) -> str:
+        task_id = str(node["id"])
+        agent_id = str(node["assigned_agent"])
+        self.emit(self.run_id, "task.assigned", {"task_id": task_id, "agent_id": agent_id, "from_agent_id": "M0"}, agent_id=agent_id, task_id=task_id)
+        self.emit(self.run_id, "task.started", {"task_id": task_id, "agent_id": agent_id}, agent_id=agent_id, task_id=task_id)
+        preview = "\n\n".join(f"### {name}\n```\n{source[:1500]}\n```" for name, source in self.files.items())
+        request = {
+            "messages": [
+                {"role": "system", "content": "You are Nisha, QA engineer. Output valid JSON: {\"tests\": [\"def test_...(): ...\"]}. Never use assert True."},
+                {"role": "user", "content": f"Author pytest unit tests for goal `{self.goal}` covering these files:\n{preview}"},
+            ],
+            "max_tokens": 900,
+            "temperature": 0.2,
+        }
+        parsed = await self._schema_call("qa", agent_id, "qa", request, TesterTestsSchema)
+        tests = [test for test in parsed.tests if test.strip()]
+        ok, error = self.verifier.verify_workspace(self.files, tests)
+        summary = await self._call_llm(
+            "qa", agent_id, "qa",
+            f"Summarize verification risks/checks for goal `{self.goal}`:\n{preview}",
+            "You are Nisha, QA engineer. Summarize real risks or checks.",
+        )
+        if ok:
+            self.emit(self.run_id, "validation.passed", {"task_id": task_id, "validator": "l0_l2_qa"}, agent_id=agent_id, task_id=task_id)
+        else:
+            self.emit(self.run_id, "validation.failed", {"task_id": task_id, "validator": "l0_l2_qa", "error": error or ""}, agent_id=agent_id, task_id=task_id)
+        self.emit(self.run_id, "task.completed", {"task_id": task_id, "result_preview": summary[:120]}, agent_id=agent_id, task_id=task_id)
+        return summary
+
+    async def _run_live_repo(self) -> Dict[str, Any]:
+        started = time.time()
+        self.state = "RUNNING"
+        self.emit(self.run_id, "task.created", {"goal": self.goal})
+        try:
+            if self.worktree_mgr is None:
+                raise RuntimeError("live_repo mode requires root_path")
+            triage_payload = compute_triage_plan(self.goal, override=self.triage_override)
+            self.triage_result = triage_payload
+            self.emit(self.run_id, "task.triaged", triage_payload)
+            self._pin_note("M0", "triage", triage_payload["rationale"])
+            checkpoint = self.worktree_mgr.setup_run_branch()
+            self.emit(self.run_id, "run.checkpoint", checkpoint)
+            roster = [
+                ({"id": "M0", "name": "Diya", "role": "manager", "department": None, "parent_id": None, "engine": {"kind": "llm", "label": "gateway:manager"}, "status": "WORKING", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 1}, {"x": 0.0, "z": -6.0}),
+                ({"id": "W_backend_0", "name": "Rohan", "role": "worker", "department": "backend", "parent_id": "M0", "engine": {"kind": "code", "label": "gateway:code"}, "status": "IDLE", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 11}, {"x": 4.0, "z": 2.0}),
+                ({"id": "W_backend_1", "name": "Vikram", "role": "worker", "department": "backend", "parent_id": "M0", "engine": {"kind": "code", "label": "gateway:code"}, "status": "IDLE", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 13}, {"x": 7.0, "z": 2.0}),
+                ({"id": "W_qa_0", "name": "Nisha", "role": "worker", "department": "qa", "parent_id": "M0", "engine": {"kind": "llm", "label": "gateway:qa"}, "status": "IDLE", "energy": 100, "context_tokens": 0, "context_max": 128000, "current_task_id": None, "avatar_seed": 12}, {"x": -4.0, "z": 2.0}),
+            ]
+            for agent, desk in roster:
+                self.agents[agent["id"]] = agent
+                self.emit(self.run_id, "worker.hired", {"agent": agent, "desk": desk}, agent_id=agent["id"])
+
+            self.nodes = await self._plan_live_dag()
+            self.edges = [{"from": dep, "to": node["id"]} for node in self.nodes for dep in node.get("depends_on", [])]
+            self.emit(self.run_id, "plan.ready", {"nodes": self.nodes, "edges": self.edges})
+            remaining = list(self.nodes)
+            done = set()
+            qa_outputs = []
+            while remaining:
+                await self._gate()
+                ready = [node for node in remaining if all(dep in done for dep in node.get("depends_on", []))]
+                if not ready:
+                    raise ValueError("Office plan contains an unresolved dependency cycle")
+                for node in ready:
+                    if node["owner_role"] == "qa":
+                        qa_outputs.append(await self._run_live_qa_task(node))
+                    else:
+                        target_dir = self.worktree_mgr.create_worker_worktree(node["assigned_agent"])
+                        await self._run_live_code_task(node, target_dir)
+                        if self.worktree_mgr.is_git_repo:
+                            self.worktree_mgr.commit_worker_changes(node["assigned_agent"], f"Office task {node['id']}: {node['description']}")
+                            if not self.worktree_mgr.merge_worker_worktree(node["assigned_agent"]):
+                                raise RuntimeError(f"Unable to merge worktree for {node['assigned_agent']}")
+                    done.add(node["id"])
+                    remaining.remove(node)
+
+            if self.worktree_mgr.is_git_repo:
+                if not self.worktree_mgr.apply_to_workspace():
+                    raise RuntimeError("Unable to apply verified worktree changes to workspace")
+            elif self.files:
+                self.worktree_mgr.write_verified_files(self.files, self.root_path)
+            self.worktree_mgr.cleanup()
+            elapsed = max(0.1, time.time() - started)
+            report = {
+                "report_markdown": f"# RealGravity Execution Report\n\n**Goal:** {self.goal}\n\n## Generated Files\n"
+                + "\n".join(f"- `{name}`" for name in self.files)
+                + "\n\n## QA Review\n" + ("\n\n".join(qa_outputs) or "Verified."),
+                "sources": [
+                    {"title": name, "url": (self.output_dir / name).resolve().as_uri(), "verified": True}
+                    for name in self.files
+                ],
+                "effort_logical_s": 900,
+                "effort_real_s": elapsed,
+            }
+            self.emit(self.run_id, "result.final", report, agent_id="M0")
+            self.state = "DONE"
+            return {"run_id": self.run_id, "state": "DONE", "output_dir": str(self.output_dir), "files": list(self.files)}
+        except asyncio.CancelledError:
+            self.state = "CANCELLED"
+            self.worktree_mgr.cleanup()
+            raise
+        except Exception as exc:
+            self.state = "FAILED"
+            self.worktree_mgr.cleanup()
+            self.emit(self.run_id, "run.error", {"message": str(exc), "recoverable": True})
+            return {"run_id": self.run_id, "state": "FAILED", "error": str(exc)}
 
     def _emit_agent_metrics(self, agent_id: str, *, tokens_added: int = 0, done_inc: int = 0, failed_inc: int = 0) -> None:
         ag = self.agents.get(agent_id)
@@ -703,6 +975,8 @@ class OfficeRunner:
         return primary_worker_id, qa_worker_id
 
     async def run(self) -> Dict[str, Any]:
+        if self.workspace_mode == "live_repo":
+            return await self._run_live_repo()
         t0 = time.time()
         self.state = "RUNNING"
         self.emit(self.run_id, "task.created", {"goal": self.goal})

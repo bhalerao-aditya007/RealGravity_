@@ -304,7 +304,10 @@ def run_hidden_tests_on_patch(
             frac = round(n_pass / total, 4) if total > 0 else (1.0 if proc.returncode == 0 else 0.0)
             if proc.returncode == 0:
                 return True, None, frac, n_pass, max(total, n_pass), raw
-            return False, raw[-400:], frac, n_pass, total, raw
+            # Prefer stdout FAILED/short summary lines over trailing stderr deprecation warnings.
+            err_lines = [ln for ln in proc.stdout.splitlines() if ln.startswith(("FAILED", "ERROR", "E   ")) or "failed" in ln.lower()]
+            summary_err = "\n".join(err_lines[:10]) if err_lines else (proc.stdout.strip() or raw)
+            return False, summary_err[:400], frac, n_pass, total, raw
         except subprocess.TimeoutExpired:
             return False, f"TIMEOUT after {task.timeout_s}s", 0.0, 0, 0, f"TIMEOUT after {task.timeout_s}s"
         except Exception as exc:
@@ -713,6 +716,9 @@ async def _run_swarm_arm(
         for leaked in work.rglob("*hidden_test*"):
             leaked.unlink(missing_ok=True)
 
+        async def _async_caller(req: dict, **kwargs: Any) -> Dict[str, Any]:
+            return await caller(req, **kwargs)
+
         targets = list(task.source_files) if task.source_files else [p for p, _ in localize_files(work, task.prompt, top_k=4)]
         ctrl = SwarmController(
             run_id=run_id,
@@ -723,7 +729,7 @@ async def _run_swarm_arm(
             repo=repo,
             capacity_map=cmap,
             on_event=_persist_event,
-            llm_caller=caller,
+            llm_caller=_async_caller,
             enable_premortem=enable_premortem,
             enable_critique=enable_critique,
             enable_verify=enable_verify,
@@ -731,19 +737,26 @@ async def _run_swarm_arm(
             target_files=targets,
             homog_family=homog_family,
         )
-        rep = await ctrl.run_deliberation(goal=task.prompt)
-        patched: Dict[str, str] = {}
-        for cell in ctrl.cells:
-            pinfo = (rep.get("cell_patches") or {}).get(cell.cell_id)
-            if pinfo and pinfo.get("code") and cell.write_set:
-                patched[cell.write_set[0]] = str(pinfo["code"])
-        meta = {
-            "winning_cluster": rep.get("winning_cluster"),
-            "verified_cells": rep.get("verified_cells"),
-            "total_cells": rep.get("total_cells"),
-            "premortem_risks": len((ctrl.phase_engine.selected_premortem_failures if ctrl.phase_engine else []) or []),
-            "critiques_count": len((ctrl.phase_engine.critiques if ctrl.phase_engine else []) or []),
-            "assurance_defeaters": len(rep.get("assurance_defeaters") or []),
-            "seats": len(ctrl.seats),
-        }
-        return patched, rep.get("assurance_verdict"), rep.get("assurance_passed"), meta
+        try:
+            rep = await ctrl.run_deliberation(goal=task.prompt)
+            patched: Dict[str, str] = {}
+            for cell in ctrl.cells:
+                pinfo = (rep.get("cell_patches") or {}).get(cell.cell_id)
+                if pinfo and pinfo.get("code") and cell.write_set:
+                    patched[cell.write_set[0]] = str(pinfo["code"])
+            meta = {
+                "winning_cluster": rep.get("winning_cluster"),
+                "verified_cells": rep.get("verified_cells"),
+                "total_cells": rep.get("total_cells"),
+                "premortem_risks": len((ctrl.phase_engine.selected_premortem_failures if ctrl.phase_engine else []) or []),
+                "critiques_count": len((ctrl.phase_engine.critiques if ctrl.phase_engine else []) or []),
+                "assurance_defeaters": len(rep.get("assurance_defeaters") or []),
+                "seats": len(ctrl.seats),
+            }
+            return patched, rep.get("assurance_verdict"), rep.get("assurance_passed"), meta
+        finally:
+            try:
+                repo.conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                repo.conn.close()
+            except Exception:
+                pass

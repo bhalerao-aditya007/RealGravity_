@@ -136,7 +136,7 @@ def compute_tree_sha256(root: Path, exclude_names: Tuple[str, ...] = ("FILES.sha
         if not p.is_file():
             continue
         rel = p.relative_to(root).as_posix()
-        if p.name in exclude_names:
+        if p.name in exclude_names or p.name.endswith((".db-wal", ".db-shm")):
             continue
         if any(part == "__pycache__" for part in p.parts):
             continue

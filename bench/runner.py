@@ -174,6 +174,7 @@ async def run_suite(args: argparse.Namespace) -> int:
             "--host", "127.0.0.1",
             "--port", str(port),
             "--run-dir", str(run_dir),
+            "--enable-rpm-limiter",
         ]
         if args.replay_dir:
             cmd += ["--replay-dir", str(args.replay_dir)]
@@ -312,6 +313,9 @@ async def run_suite(args: argparse.Namespace) -> int:
         if canary_leaks:
             print(f"[LEAKAGE FAIL] Hidden canary leaks detected: {canary_leaks}", flush=True)
             return 3
+        # Generate report BEFORE signing so report/* is covered by FILES.sha256 + Ed25519 SIGNATURE.json.
+        from bench.analysis.analyze import generate_report
+        generate_report(run_dir)
         sig = write_files_manifest_and_signature(run_dir, key_dir=REPO_ROOT / "bench" / ".keys")
         print(f"[bench] complete run_id={run_id} chain_ok={chain_ok} ({chain_n} calls) signed={sig['file_count']} files", flush=True)
         return 0

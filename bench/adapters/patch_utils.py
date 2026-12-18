@@ -7,28 +7,36 @@ from typing import Dict
 
 
 def files_to_unified_diff(original_files: Dict[str, str], updated_files: Dict[str, str]) -> str:
-    """Produce a deterministic git-style unified diff across all changed files."""
+    """Produce a deterministic git-style unified diff across updated/created files only."""
     chunks = []
-    all_paths = sorted(set(original_files.keys()) | set(updated_files.keys()))
-    for rel in all_paths:
+    # Only emit diffs for files explicitly returned in updated_files (never delete untouched files).
+    for rel in sorted(updated_files.keys()):
         old = original_files.get(rel, "")
-        new = updated_files.get(rel, "")
+        new = updated_files[rel]
         if old == new:
             continue
+        old_lines = old.splitlines(keepends=True) if old else []
+        new_lines = new.splitlines(keepends=True) if new else []
         diff = list(
             difflib.unified_diff(
-                old.splitlines(keepends=True),
-                new.splitlines(keepends=True),
-                fromfile=f"a/{rel}",
+                old_lines,
+                new_lines,
+                fromfile="/dev/null" if rel not in original_files else f"a/{rel}",
                 tofile=f"b/{rel}",
             )
         )
-        if diff:
-            header = f"diff --git a/{rel} b/{rel}\n"
-            text = "".join(diff)
-            if not text.endswith("\n"):
-                text += "\n"
-            chunks.append(header + text)
+        if not diff:
+            continue
+        fixed: list[str] = []
+        for ln in diff:
+            if ln.endswith("\n"):
+                fixed.append(ln)
+            else:
+                fixed.append(ln + "\n\\ No newline at end of file\n")
+        header = f"diff --git a/{rel} b/{rel}\n"
+        if rel not in original_files:
+            header += "new file mode 100644\n"
+        chunks.append(header + "".join(fixed))
     return "".join(chunks)
 
 

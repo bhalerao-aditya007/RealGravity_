@@ -87,7 +87,7 @@ class OpenAICompatUpstream(Upstream):
     def _get_client(self, trust_env: bool) -> httpx.AsyncClient:
         client = self._clients.get(trust_env)
         if client is None or getattr(client, "is_closed", False):
-            read_timeout = max(float(self.timeout_s), 60.0)
+            read_timeout = max(float(self.timeout_s), 90.0)
             timeout = httpx.Timeout(connect=10.0, read=read_timeout, write=30.0, pool=10.0)
             limits = httpx.Limits(
                 max_keepalive_connections=32,
@@ -219,7 +219,7 @@ class OpenAICompatUpstream(Upstream):
             async with client.stream("POST", f"{base_url}/chat/completions", headers=headers, json=payload) as resp:
                 if resp.status_code >= 400:
                     body = await resp.aread()
-                    raise UpstreamError("server", status=resp.status_code, msg=body.decode("utf-8", errors="replace")[:200])
+                    self._raise_for_status(resp.status_code, body.decode("utf-8", errors="replace"), resp.headers)
                 async for line in resp.aiter_lines():
                     if line.startswith("data:"):
                         yield line + "\n\n"
@@ -236,11 +236,13 @@ class OpenAICompatUpstream(Upstream):
         reasoning_chunks: list[str] = []
         tokens_in = 0
         tokens_out = 0
+        rate_limits: Dict[str, Any] = {}
         try:
             async with client.stream("POST", f"{base_url}/chat/completions", headers=headers, json=payload) as resp:
                 if resp.status_code >= 400:
                     raw_err = await resp.aread()
                     self._raise_for_status(resp.status_code, raw_err.decode("utf-8", errors="replace"), resp.headers)
+                rate_limits = extract_rate_limit_headers(resp.headers)
                 async for raw_line in resp.aiter_lines():
                     line = raw_line.strip()
                     if not line or line.startswith(":") or not line.startswith("data:"):
@@ -283,9 +285,17 @@ class OpenAICompatUpstream(Upstream):
                 content = reasoning
             else:
                 raise UpstreamError("server", status=200, msg="Empty response content from streamed upstream model")
+        if tokens_in == 0:
+            tokens_in = max(1, sum(len(str(m.get("content", ""))) for m in payload.get("messages", [])) // 4)
         if tokens_out == 0 and content:
             tokens_out = max(1, len(content) // 4)
-        return UpstreamResponse(content=content, tokens_in=tokens_in, tokens_out=tokens_out, raw={"streamed": True})
+        return UpstreamResponse(
+            content=content,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            raw={"streamed": True},
+            rate_limits=rate_limits,
+        )
 
 
 def build_default_gateway(

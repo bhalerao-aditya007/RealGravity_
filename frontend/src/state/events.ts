@@ -224,6 +224,15 @@ export function applyEvent(e: Envelope, instant = false) {
       if (useStore.getState().appMode === 'swarm') swarmDirector.setThink(e.agent_id!, false);
       else director.setActivityFor(e.agent_id!, 'WORKING');
       break;
+    case 'llm.call_failed': {
+      const aid = p.agent_id || e.agent_id || '';
+      if (aid) {
+        if (useStore.getState().appMode === 'swarm') swarmDirector.setThink(aid, false);
+        else director.setActivityFor(aid, 'WORKING');
+      }
+      pushLog(e, `${name(aid)} LLM call failed (${p.model}): ${p.error ?? p.kind ?? 'error'}`);
+      break;
+    }
     case 'gate.state':
       useStore.setState({ gate: p });
       break;
@@ -288,15 +297,19 @@ export function applyEvent(e: Envelope, instant = false) {
     case 'clock.tick':
       useStore.setState({ simClock: p.sim_time, realElapsed: p.real_elapsed_s });
       break;
-    case 'result.final':
+    case 'result.final': {
+      const md = p.report_markdown ?? p.summary ?? '';
+      const effLog = typeof p.effort_logical_s === 'number' ? p.effort_logical_s : 0;
+      const effReal = typeof p.effort_real_s === 'number' ? p.effort_real_s : 0;
       useStore.setState({
-        report: { report_markdown: p.report_markdown, sources: p.sources, effort_logical_s: p.effort_logical_s, effort_real_s: p.effort_real_s },
-        effortLogical: p.effort_logical_s, reportOpen: true,
+        report: { report_markdown: md, sources: p.sources ?? [], effort_logical_s: effLog, effort_real_s: effReal },
+        effortLogical: effLog, reportOpen: true,
       });
       director.celebrate(e.agent_id ?? 'M0');
       sfx.ping();
-      pushLog(e, `Final report delivered — organizational effort ${fmtEffort(p.effort_logical_s)} vs real ${(p.effort_real_s / 60).toFixed(1)} min`);
+      pushLog(e, `Final report delivered — organizational effort ${fmtEffort(effLog)} vs real ${(effReal / 60).toFixed(1)} min`);
       break;
+    }
     case 'run.error': {
       if (p.recoverable === false) {
         const curTasks = { ...useStore.getState().tasks };

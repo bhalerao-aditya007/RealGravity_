@@ -10,8 +10,7 @@ interface PreMortemCardProps {
 }
 
 export default function PreMortemCard({ reasons, totalAgents, onSelect, onDismiss }: PreMortemCardProps) {
-  const store = useStore() as any;
-  const premortem = store.premortem || { phase: 'idle' };
+  const premortem = useStore((s) => s.premortem) || { phase: 'idle' };
   const phase = premortem.phase;
   
   const [selectedIds, setSelectedIds] = useState<number[]>([]);

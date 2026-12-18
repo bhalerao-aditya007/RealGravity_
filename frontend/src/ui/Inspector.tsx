@@ -45,7 +45,7 @@ export function Inspector() {
     <motion.div drag dragMomentum={false}
       initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
-      className="absolute top-4 right-4 w-80 rounded-2xl border border-ink/10 bg-paper/97 backdrop-blur shadow-xl z-30 cursor-grab">
+      className="absolute top-16 right-4 w-80 rounded-2xl border border-ink/10 bg-paper/97 backdrop-blur shadow-xl z-30 cursor-grab">
       <div className="flex items-center gap-2 p-3 border-b border-ink/10 cursor-grab">
         <div className="w-9 h-9 rounded-xl flex items-center justify-center text-white font-heading font-bold"
           style={{ background: swAgent ? (swAgent.role === 'manager' ? 'var(--accent)' : roleCss(swAgent.department)) : (a?.department ? deptStyle(a.department) : 'var(--accent)') }}>
@@ -72,6 +72,26 @@ export function Inspector() {
               <div className="flex justify-between text-ink/60"><span>Speed</span><span>{swRt.speed.toFixed(2)} m/s</span></div>
             </div>
           )}
+          <Meter
+            label="Energy"
+            value={Math.round(swAgent.energy ?? 100)}
+            max={100}
+            sub={`${Math.round(swAgent.energy ?? 100)}% · ${(swAgent.energy ?? 100) > 75 ? 'Fresh' : (swAgent.energy ?? 100) > 50 ? 'Steady' : (swAgent.energy ?? 100) > 30 ? 'Tired' : 'Needs coffee'}`}
+            color="var(--accent)"
+          />
+          <Meter
+            label="Context"
+            value={swAgent.context_tokens ?? 0}
+            max={swAgent.context_max || 32768}
+            sub={(() => {
+              const tok = swAgent.context_tokens ?? 0;
+              const max = swAgent.context_max || 32768;
+              const pct = (tok / max) * 100;
+              const pctStr = pct > 0 && pct < 1 ? pct.toFixed(1) : pct.toFixed(0);
+              return `${tok.toLocaleString()} / ${max.toLocaleString()} tok (${pctStr}%)`;
+            })()}
+            color="var(--dept-data)"
+          />
           {swAgent.role !== 'manager' && (
             <div className="rounded-xl border border-ink/10 p-3 bg-white/60">
               <div className="text-[10px] font-mono uppercase text-ink/40 mb-1">Perspective</div>
@@ -180,9 +200,14 @@ export function Inspector() {
                 </div>
               )}
 
-              <Meter label="Energy" value={energy} max={100} sub={tired} color="var(--accent)" />
+              <Meter label="Energy" value={energy} max={100} sub={`${energy}% · ${tired}`} color="var(--accent)" />
               <Meter label="Context" value={a.context_tokens} max={a.context_max || 32768}
-                sub={`${((a.context_tokens / (a.context_max || 32768)) * 100).toFixed(0)}% used`} color="var(--dept-data)" />
+                sub={(() => {
+                  const max = a.context_max || 32768;
+                  const pct = (a.context_tokens / max) * 100;
+                  const pctStr = pct > 0 && pct < 1 ? pct.toFixed(1) : pct.toFixed(0);
+                  return `${a.context_tokens.toLocaleString()} / ${max.toLocaleString()} tok (${pctStr}%)`;
+                })()} color="var(--dept-data)" />
 
               {a.role !== 'worker' && (
                 <div>

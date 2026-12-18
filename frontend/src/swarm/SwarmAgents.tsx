@@ -95,7 +95,7 @@ export function SwarmAgents({ layout: _layout }: { layout: HallLayout }) {
   const onPick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
     const id = idBySlot.current[(e as any).instanceId];
-    if (id) useStore.setState({ selected: id, inspectorOpen: true } as any);
+    if (id) useStore.setState({ selected: id, inspectorOpen: true, drawerOpen: false } as any);
   };
   const onHover = (e: any) => {
     const id = idBySlot.current[e.instanceId];

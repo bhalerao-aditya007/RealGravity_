@@ -705,14 +705,53 @@ class OfficeRunner:
             self.emit(self.run_id, "run.error", {"message": str(exc), "recoverable": True})
             return {"run_id": self.run_id, "state": "FAILED", "error": str(exc)}
 
-    def _emit_agent_metrics(self, agent_id: str, *, tokens_added: int = 0, done_inc: int = 0, failed_inc: int = 0) -> None:
+    def _resolve_context_max(self, alias: str = "code", model_id: Optional[str] = None) -> int:
+        if self.gateway is not None and hasattr(self.gateway, "router"):
+            target = model_id or self.preferred_model
+            if target and target in self.gateway.router.models:
+                return int(self.gateway.router.models[target].context or 32768)
+            chain = self.gateway.router.chain_for_request(alias, self.preferred_model)
+            for m in chain:
+                if m.provider not in self.gateway.dead_providers:
+                    return int(m.context or 32768)
+            if chain:
+                return int(chain[0].context or 32768)
+        return 32768
+
+    def _emit_agent_metrics(
+        self,
+        agent_id: str,
+        *,
+        tokens_added: int = 0,
+        tokens_set: Optional[int] = None,
+        context_max: Optional[int] = None,
+        done_inc: int = 0,
+        failed_inc: int = 0,
+        pending: Optional[int] = None,
+        effort_tick: int = 0,
+    ) -> None:
         ag = self.agents.get(agent_id)
         if not ag:
             return
-        ag["context_tokens"] = int(ag.get("context_tokens", 0)) + tokens_added
-        cmax = int(ag.get("context_max", 128000)) or 128000
+        if context_max and context_max > 0:
+            ag["context_max"] = int(context_max)
+        if tokens_set is not None:
+            ag["context_tokens"] = max(0, int(tokens_set))
+        else:
+            ag["context_tokens"] = max(0, int(ag.get("context_tokens", 0)) + tokens_added)
+        if done_inc:
+            ag["done"] = int(ag.get("done", 0)) + done_inc
+        if failed_inc:
+            ag["failed"] = int(ag.get("failed", 0)) + failed_inc
+        if pending is not None:
+            ag["pending"] = max(0, int(pending))
+        if effort_tick:
+            ag["effort_ticks"] = int(ag.get("effort_ticks", 0)) + effort_tick
+
+        cmax = int(ag.get("context_max", 32768)) or 32768
         frac = min(1.0, ag["context_tokens"] / cmax)
-        ag["energy"] = max(10, int(round((1.0 - frac * 0.8) * 100)))
+        drain = min(0.88, frac * 0.70 + int(ag.get("effort_ticks", 0)) * 0.04)
+        ag["energy"] = max(10, int(round((1.0 - drain) * 100)))
         self.emit(
             self.run_id,
             "agent.metrics",
@@ -721,13 +760,13 @@ class OfficeRunner:
                 "energy": ag["energy"],
                 "context_tokens": ag["context_tokens"],
                 "context_max": cmax,
-                "pending": 0,
-                "done": done_inc,
-                "failed": failed_inc,
+                "pending": int(ag.get("pending", 0)),
+                "done": int(ag.get("done", 0)),
+                "failed": int(ag.get("failed", 0)),
             },
             agent_id=agent_id,
         )
-        stage = 2 if frac >= 0.6 else (1 if frac >= 0.35 else 0)
+        stage = 2 if frac >= 0.55 else (1 if frac >= 0.25 else 0)
         if stage > 0:
             self.emit(
                 self.run_id,
@@ -744,6 +783,7 @@ class OfficeRunner:
                     agent_id=agent_id,
                 )
                 ag["context_tokens"] = int(ag["context_tokens"] * 0.45)
+                ag["effort_ticks"] = max(0, int(ag.get("effort_ticks", 0)) - 2)
                 self.emit(self.run_id, "agent.break_end", {"agent_id": agent_id}, agent_id=agent_id)
 
     def _emit_clock(self, started_at: float) -> None:
@@ -823,20 +863,54 @@ class OfficeRunner:
             tout = int(getattr(res, "tokens_out", 200))
             self.metrics["tokens_in"] += tin
             self.metrics["tokens_out"] += tout
-            self._emit_agent_metrics(agent_id, tokens_added=tin + tout)
+            self._emit_agent_metrics(agent_id, tokens_added=tin + tout, pending=0, effort_tick=1)
             return content
         if self.gateway is not None:
-            resp = await self.gateway.call(
-                alias,
-                req,
-                priority=1 if role == "manager" else 3,
-                agent_id=agent_id,
-                role=role,
-                run_id=self.run_id,
+            # Show live context & energy immediately while awaiting upstream model generation
+            ag = self.agents.get(agent_id)
+            base_tokens = int(ag.get("context_tokens", 0)) if ag else 0
+            est_in = max(16, (len(system) + len(prompt)) // 4)
+            active_cmax = self._resolve_context_max(alias, self.preferred_model)
+            self._emit_agent_metrics(
+                agent_id,
+                tokens_set=base_tokens + est_in,
+                context_max=active_cmax,
+                pending=1,
+                effort_tick=1,
             )
-            self.metrics["tokens_in"] += resp.tokens_in
-            self.metrics["tokens_out"] += resp.tokens_out
-            self._emit_agent_metrics(agent_id, tokens_added=resp.tokens_in + resp.tokens_out)
+            # Use standard non-streaming HTTP completion with 90s read timeout for reliable usage & content
+            try:
+                resp = await self.gateway.call(
+                    alias,
+                    req,
+                    priority=1 if role == "manager" else 3,
+                    agent_id=agent_id,
+                    role=role,
+                    run_id=self.run_id,
+                )
+            except Exception:
+                self._emit_agent_metrics(
+                    agent_id,
+                    tokens_set=base_tokens + est_in,
+                    context_max=active_cmax,
+                    pending=0,
+                    failed_inc=1,
+                    effort_tick=1,
+                )
+                raise
+            used_model = (resp.raw or {}).get("model") if isinstance(resp.raw, dict) else None
+            used_cmax = self._resolve_context_max(alias, used_model) if used_model else active_cmax
+            tin = int(resp.tokens_in or est_in)
+            tout = int(resp.tokens_out or max(1, len(resp.content) // 4))
+            self.metrics["tokens_in"] += tin
+            self.metrics["tokens_out"] += tout
+            self._emit_agent_metrics(
+                agent_id,
+                tokens_set=base_tokens + tin + tout,
+                context_max=used_cmax,
+                pending=0,
+                effort_tick=1,
+            )
             return resp.content
         raise RuntimeError("No LLM gateway configured for OfficeRunner")
 
@@ -954,6 +1028,7 @@ class OfficeRunner:
 
     def _hire_org_from_triage(self, triage_payload: Dict[str, Any]) -> Tuple[str, str]:
         """Hire Manager Diya + dynamic Department Leads + Workers across allocated bays."""
+        default_cmax = self._resolve_context_max("code", self.preferred_model)
         mgr = {
             "id": "M0",
             "name": "Diya",
@@ -964,7 +1039,7 @@ class OfficeRunner:
             "status": "WORKING",
             "energy": 100,
             "context_tokens": 0,
-            "context_max": 128000,
+            "context_max": self._resolve_context_max("manager", self.preferred_model),
             "current_task_id": None,
             "avatar_seed": 1,
         }
@@ -991,7 +1066,7 @@ class OfficeRunner:
                 "status": "IDLE",
                 "energy": 100,
                 "context_tokens": 0,
-                "context_max": 128000,
+                "context_max": default_cmax,
                 "current_task_id": None,
                 "avatar_seed": 20 + d_idx,
             }
@@ -1010,7 +1085,7 @@ class OfficeRunner:
                 "status": "IDLE",
                 "energy": 100,
                 "context_tokens": 0,
-                "context_max": 128000,
+                "context_max": default_cmax,
                 "current_task_id": None,
                 "avatar_seed": 30 + d_idx,
             }
@@ -1035,7 +1110,7 @@ class OfficeRunner:
                 "status": "IDLE",
                 "energy": 100,
                 "context_tokens": 0,
-                "context_max": 128000,
+                "context_max": default_cmax,
                 "current_task_id": None,
                 "avatar_seed": 12,
             }
@@ -1054,7 +1129,7 @@ class OfficeRunner:
                 "status": "IDLE",
                 "energy": 100,
                 "context_tokens": 0,
-                "context_max": 128000,
+                "context_max": self._resolve_context_max("manager", self.preferred_model),
                 "current_task_id": None,
                 "avatar_seed": 42,
             }
@@ -1261,7 +1336,7 @@ class OfficeRunner:
                         "worker",
                         coder_prompt,
                         coder_system,
-                        max_tokens=4200 if attempt == 0 else 4000,
+                        max_tokens=2600 if attempt == 0 else 2800,
                         temperature=0.15,
                     )
                     parsed_files, parse_errors = _parse_generated_files(code_out)
@@ -1340,7 +1415,7 @@ class OfficeRunner:
                         "Output ONLY `=== FILE: tests/test_app.py ===` ... `=== END FILE ===`.\n\n"
                         f"Application files:\n{self._format_files_for_review(6000)}",
                         "You are Nisha, QA automation engineer. Output complete, concise pytest tests using `=== FILE: tests/test_app.py ===` and `=== END FILE ===`.",
-                        max_tokens=4400,
+                        max_tokens=2200,
                         temperature=0.15,
                     )
                     test_files, test_parse_err = _parse_generated_files(test_out)

@@ -1,5 +1,4 @@
 import { useState, useMemo, useEffect } from 'react';
-import { motion } from 'framer-motion';
 import { useStore } from '@/state/store';
 import { Icon, I } from './Icons';
 import { fmtEffort } from '@/state/events';
@@ -84,6 +83,11 @@ export function ReportView() {
 
   if (!open || !report) return null;
 
+  const isFailed =
+    report.report_markdown.includes('(FAIL)') ||
+    report.report_markdown.includes('`FAIL`') ||
+    Object.values(tasks).some((t) => t.status === 'failed');
+
   const handleDownloadZip = async () => {
     setZipping(true);
     try {
@@ -151,11 +155,9 @@ export function ReportView() {
   };
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-      className="absolute inset-0 z-40 bg-ink/50 backdrop-blur-sm flex items-center justify-center p-6"
+    <div className="fixed inset-0 z-40 bg-ink/50 backdrop-blur-sm flex items-center justify-center p-6"
       onClick={(e) => e.target === e.currentTarget && useStore.setState({ reportOpen: false })}>
-      <motion.div initial={{ y: 24, opacity: 0 }} animate={{ y: 0, opacity: 1 }}
-        className="w-[880px] max-h-[88vh] rounded-2xl bg-paper shadow-2xl border border-ink/10 overflow-hidden flex flex-col">
+      <div className="w-[880px] max-w-full max-h-[88vh] rounded-2xl bg-paper shadow-2xl border border-ink/10 overflow-hidden flex flex-col">
 
         {/* Modal Header */}
         <div className="flex items-center gap-3 px-6 py-4 border-b border-ink/10 blueprint-grid">
@@ -163,7 +165,9 @@ export function ReportView() {
           <div className="flex-1">
             <h2 className="font-heading font-bold text-lg flex items-center gap-2">
               Deliverables & Final Report
-              <span className="text-xs bg-emerald-500/15 text-emerald-700 px-2 py-0.5 rounded font-mono font-medium">COMPLETE</span>
+              <span className={`text-xs px-2 py-0.5 rounded font-mono font-medium ${isFailed ? 'bg-rose-500/15 text-rose-700' : 'bg-emerald-500/15 text-emerald-700'}`}>
+                {isFailed ? 'FAILED' : 'COMPLETE'}
+              </span>
             </h2>
             <p className="text-xs font-mono text-ink/50">
               Organizational effort {fmtEffort(report.effort_logical_s)} vs real time {(report.effort_real_s / 60).toFixed(1)} min
@@ -209,38 +213,38 @@ export function ReportView() {
         </div>
 
         {/* Local Disk Location Banner */}
-        <div className="px-6 py-2.5 bg-amber-500/10 border-b border-amber-500/20 flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2 text-ink/80 font-mono">
-            <span className="font-semibold text-amber-700">Output Folder:</span>
-            <span className="bg-paper px-2 py-0.5 rounded border border-ink/10">{localOutputDir}</span>
+        <div className="px-6 py-2.5 bg-amber-500/10 border-b border-amber-500/20 flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-ink/80 font-mono min-w-0 flex-1">
+            <span className="font-semibold text-amber-700 whitespace-nowrap shrink-0">Output Folder:</span>
+            <span className="bg-paper px-2 py-0.5 rounded border border-ink/10 truncate max-w-[340px]" title={localOutputDir}>{localOutputDir}</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             {checkpoint?.branch && (
-              <div className="flex items-center gap-1.5">
-                <span className="font-mono text-[10px] text-ink/60">{checkpoint.branch}</span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="font-mono text-[10px] text-ink/60 whitespace-nowrap">{checkpoint.branch}</span>
                 {branchStatus === 'idle' ? (
                   <>
                     <button
                       onClick={() => { engine.runControl('merge_branch', checkpoint.branch); setBranchStatus('merged'); }}
-                      className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[11px] font-heading hover:opacity-90"
+                      className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[11px] font-heading hover:opacity-90 whitespace-nowrap"
                     >
                       Merge Branch
                     </button>
                     <button
                       onClick={() => { engine.runControl('discard_branch', checkpoint.branch); setBranchStatus('discarded'); }}
-                      className="px-2 py-0.5 rounded bg-rose-600 text-white text-[11px] font-heading hover:opacity-90"
+                      className="px-2 py-0.5 rounded bg-rose-600 text-white text-[11px] font-heading hover:opacity-90 whitespace-nowrap"
                     >
                       Discard
                     </button>
                   </>
                 ) : (
-                  <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-ink/10">{branchStatus}</span>
+                  <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-ink/10 whitespace-nowrap">{branchStatus}</span>
                 )}
               </div>
             )}
             <button
               onClick={handleCopyPath}
-              className="text-[11px] font-heading font-medium text-amber-800 hover:text-amber-950 underline decoration-dotted"
+              className="text-[11px] font-heading font-medium text-amber-800 hover:text-amber-950 underline decoration-dotted whitespace-nowrap shrink-0"
             >
               {copied ? 'Path Copied!' : 'Copy Local Path'}
             </button>
@@ -368,8 +372,8 @@ export function ReportView() {
             </div>
           )}
         </div>
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }
 

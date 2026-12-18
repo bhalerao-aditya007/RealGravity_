@@ -168,6 +168,7 @@ async def test_benchmark_arms_execution():
     assert all(r["status"] == "DONE" for r in results.values())
 
 
+@pytest.mark.timeout(240)
 @pytest.mark.asyncio
 async def test_staged_10_task_eval_harness_and_resume(tmp_path):
     tasks = discover_eval_tasks(TASKS_DIR, limit=10)

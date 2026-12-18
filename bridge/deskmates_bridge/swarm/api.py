@@ -28,7 +28,7 @@ from pydantic import BaseModel
 from ..gateway.upstream import build_default_gateway
 from ..observability import GLOBAL_TRACER, get_finops_summary
 from ..office.runner import OfficeRunner
-from ..settings import BRIDGE_ROOT, Settings, get_provider_api_key
+from ..settings import BRIDGE_ROOT, Settings, get_provider_api_key, refresh_provider_env
 from ..telemetry import TelemetryCollector
 from .controller import SwarmController
 from .privacy.policy_engine import PolicyEngine
@@ -119,7 +119,7 @@ def _on_gateway_event(event_type: str, payload: Dict[str, Any]) -> None:
         cid = str(payload.get("call_id", ""))
         if cid:
             _ACTIVE_CALL_META[cid] = dict(payload)
-        target_rid = _LATEST_RUN_ID
+        target_rid = str(payload.get("run_id") or _LATEST_RUN_ID or "")
         if target_rid and GLOBAL_REPO.get_run(target_rid):
             try:
                 emit_and_broadcast(target_rid, "llm.call_started", dict(payload), agent_id=payload.get("agent_id") or None)
@@ -130,21 +130,42 @@ def _on_gateway_event(event_type: str, payload: Dict[str, Any]) -> None:
         cid = str(payload.get("call_id", ""))
         meta = _ACTIVE_CALL_META.pop(cid, {})
         agent_id = str(meta.get("agent_id") or "")
+        target_rid = str(payload.get("run_id") or meta.get("run_id") or _LATEST_RUN_ID or "")
         GLOBAL_TELEMETRY.record_llm_span(
-            run_id=_LATEST_RUN_ID or "gateway",
+            run_id=target_rid or "gateway",
             model=str(meta.get("model") or "unknown"),
             tokens_in=int(payload.get("tokens_in", 0)),
             tokens_out=int(payload.get("tokens_out", 0)),
             duration_ms=float(payload.get("latency_ms", 0)),
             attributes={"agent_id": agent_id, "role": meta.get("role", "")},
         )
-        target_rid = _LATEST_RUN_ID
         if target_rid and GLOBAL_REPO.get_run(target_rid):
             try:
                 emit_and_broadcast(
                     target_rid,
                     "llm.call_finished",
                     {**payload, "agent_id": agent_id, "model": str(meta.get("model") or "unknown"), "role": str(meta.get("role") or "")},
+                    agent_id=agent_id or None,
+                )
+            except Exception:
+                pass
+        return
+    elif event_type == "llm.call_failed":
+        cid = str(payload.get("call_id", ""))
+        meta = _ACTIVE_CALL_META.pop(cid, {})
+        agent_id = str(payload.get("agent_id") or meta.get("agent_id") or "")
+        target_rid = str(payload.get("run_id") or meta.get("run_id") or _LATEST_RUN_ID or "")
+        if target_rid and GLOBAL_REPO.get_run(target_rid):
+            try:
+                emit_and_broadcast(
+                    target_rid,
+                    "llm.call_failed",
+                    {
+                        **payload,
+                        "agent_id": agent_id,
+                        "model": str(payload.get("model") or meta.get("model") or "unknown"),
+                        "role": str(payload.get("role") or meta.get("role") or ""),
+                    },
                     agent_id=agent_id or None,
                 )
             except Exception:
@@ -436,6 +457,12 @@ def get_gateway_status():
 @api_router.post("/api/runs", dependencies=[Depends(require_auth)])
 async def create_task(req: SwarmRunRequest):
     global _LATEST_RUN_ID
+    if req.options and req.options.get("replace_active"):
+        for prev_rid, t in list(ACTIVE_TASKS.items()):
+            if not t.done():
+                await cancel_task(prev_rid)
+    for prov in refresh_provider_env():
+        GLOBAL_GATEWAY.clear_dead_provider(prov)
     run_id = f"run_{int(time.time() * 1000)}_{os.getpid() % 1000}"
     _LATEST_RUN_ID = run_id
     swarm_opts = req.swarm or (req.options.get("swarm", {}) if req.options else {})
@@ -486,16 +513,72 @@ async def create_task(req: SwarmRunRequest):
         ACTIVE_TASKS[run_id] = asyncio.create_task(office_runner.run())
         return {"task_id": run_id, "run_id": run_id, "mode": effective_mode, "status": "RUNNING"}
 
+    swarm_agent_state: Dict[str, Dict[str, int]] = {}
+
     async def _gw_caller(call_req: dict, **kwargs):
         alias = call_req.get("alias") or call_req.get("model") or "manager"
-        return await GLOBAL_GATEWAY.call(
-            alias,
-            call_req,
-            run_id=run_id,
-            agent_id=kwargs.get("agent_id"),
-            role=kwargs.get("role", "worker"),
-            data_class="R" if data_class == "R" else "P",
-        )
+        aid = str(kwargs.get("agent_id") or call_req.get("agent_id") or "")
+        role = str(kwargs.get("role") or call_req.get("role") or "worker")
+        eff_req = dict(call_req)
+        if req.model and (aid == "M0" or role == "synthesizer") and not eff_req.get("model"):
+            eff_req["model"] = req.model
+
+        model_key = str(eff_req.get("model") or alias)
+        spec = GLOBAL_GATEWAY.router.models.get(model_key)
+        cmax = int(spec.context) if spec else 32768
+        msgs = eff_req.get("messages") or []
+        est_in = max(16, sum(len(str(m.get("content", ""))) for m in msgs) // 4)
+        st = swarm_agent_state.setdefault(aid, {"ctx": 0, "cmax": cmax, "done": 0, "failed": 0, "ticks": 0}) if aid else None
+        if st is not None:
+            st["cmax"] = cmax
+            st["ticks"] += 1
+            live_ctx = st["ctx"] + est_in
+            frac = min(1.0, live_ctx / max(1, cmax))
+            energy = max(10, int(round((1.0 - min(0.88, frac * 0.70 + st["ticks"] * 0.05)) * 100)))
+            emit_and_broadcast(
+                run_id,
+                "agent.metrics",
+                {"agent_id": aid, "energy": energy, "context_tokens": live_ctx, "context_max": cmax, "pending": 1, "done": st["done"], "failed": st["failed"]},
+                agent_id=aid,
+            )
+
+        try:
+            resp = await GLOBAL_GATEWAY.call(
+                alias,
+                eff_req,
+                run_id=run_id,
+                agent_id=aid or None,
+                role=role,
+                data_class="R" if data_class == "R" else "P",
+            )
+        except Exception:
+            if st is not None:
+                st["failed"] += 1
+                st["ctx"] += est_in
+                frac = min(1.0, st["ctx"] / max(1, cmax))
+                energy = max(10, int(round((1.0 - min(0.88, frac * 0.70 + st["ticks"] * 0.05)) * 100)))
+                emit_and_broadcast(
+                    run_id,
+                    "agent.metrics",
+                    {"agent_id": aid, "energy": energy, "context_tokens": st["ctx"], "context_max": cmax, "pending": 0, "done": st["done"], "failed": st["failed"]},
+                    agent_id=aid,
+                )
+            raise
+
+        if st is not None:
+            tin = int(resp.tokens_in or est_in)
+            tout = int(resp.tokens_out or max(1, len(resp.content) // 4))
+            st["ctx"] += tin + tout
+            st["done"] += 1
+            frac = min(1.0, st["ctx"] / max(1, cmax))
+            energy = max(10, int(round((1.0 - min(0.88, frac * 0.70 + st["ticks"] * 0.05)) * 100)))
+            emit_and_broadcast(
+                run_id,
+                "agent.metrics",
+                {"agent_id": aid, "energy": energy, "context_tokens": st["ctx"], "context_max": cmax, "pending": 0, "done": st["done"], "failed": st["failed"]},
+                agent_id=aid,
+            )
+        return resp
 
     controller = SwarmController(
         run_id=run_id,
@@ -536,7 +619,12 @@ async def create_task(req: SwarmRunRequest):
 @api_router.post("/api/tasks/{run_id}/cancel", dependencies=[Depends(require_auth)])
 async def cancel_task(run_id: str):
     if run_id in ACTIVE_RUNS:
-        ACTIVE_RUNS[run_id].steer("cancel")
+        ctrl = ACTIVE_RUNS[run_id]
+        ctrl.steer("cancel")
+        if ctrl.phase_engine and getattr(ctrl.phase_engine, "premortem_selection_event", None):
+            ctrl.phase_engine.premortem_selection_event.set()
+        if getattr(ctrl, "plan_approval_event", None):
+            ctrl.plan_approval_event.set()
     if run_id in ACTIVE_OFFICE_RUNS:
         ACTIVE_OFFICE_RUNS[run_id].cancel()
     t = ACTIVE_TASKS.get(run_id)

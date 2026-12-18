@@ -10,7 +10,33 @@ import { PRODUCT_NAME } from '@/config/env';
 const SPEEDS = [1, 10, 60];
 
 export function Toolbar() {
-  const s = useStore();
+  const appMode = useStore((x) => x.appMode);
+  const swarmSize = useStore((x) => x.swarmSize);
+  const accent = useStore((x) => x.accent);
+  const view = useStore((x) => x.view);
+  const flows = useStore((x) => x.flows);
+  const night = useStore((x) => x.night);
+  const speed = useStore((x) => x.speed);
+  const paused = useStore((x) => x.paused);
+  const triage = useStore((x) => x.triage);
+  const profile = useStore((x) => x.profile);
+  const sandboxMode = useStore((x) => x.sandboxMode);
+  const simClock = useStore((x) => x.simClock);
+  const realElapsed = useStore((x) => x.realElapsed);
+  const modelId = useStore((x) => x.modelId);
+  const models = useStore((x) => x.models);
+  const mode = useStore((x) => x.mode);
+  const report = useStore((x) => x.report);
+  const dev = useStore((x) => x.dev);
+  const demoMode = useStore((x) => x.demoMode);
+  const pauseState = useStore((x: any) => x.pauseState);
+  const runId = useStore((x: any) => x.runId);
+  const tasks = useStore((x) => x.tasks);
+  const s = {
+    appMode, swarmSize, accent, view, flows, night, speed, paused, triage, profile,
+    sandboxMode, simClock, realElapsed, modelId, models, mode, report, dev, demoMode,
+    pauseState, runId, tasks,
+  };
   const applyAccent = (hex: string) => {
     useStore.setState({ accent: hex });
     document.documentElement.style.setProperty('--accent', hex);

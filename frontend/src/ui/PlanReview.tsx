@@ -10,8 +10,7 @@ interface PlanReviewProps {
 }
 
 export default function PlanReview({ runId, onApprove, onReplan, onCancel }: PlanReviewProps) {
-  const store = useStore() as any;
-  const planReview = store.planReview || {
+  const planReview = useStore((s) => s.planReview) || {
     active: false, dag: null, planMd: '', teamSummary: '', estimate: { agents: 0, minutes: 0, cost: 0, departments: 0 }
   };
   const est = planReview.estimate || { agents: 0, minutes: 0, cost: 0, departments: 0 };

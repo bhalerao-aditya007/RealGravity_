@@ -42,7 +42,7 @@ export function LabelsLayer() {
           <Html key={r.id} position={[r.x, 1.95, r.z]} center distanceFactor={14} zIndexRange={[2, 0]}>
             <div
               className={`select-none cursor-pointer transition-opacity ${d > 145 ? 'opacity-0' : 'opacity-100'}`}
-              onClick={(e) => { e.stopPropagation(); useStore.setState({ selected: r.id, inspectorOpen: true }); }}
+              onClick={(e) => { e.stopPropagation(); useStore.setState({ selected: r.id, inspectorOpen: true, drawerOpen: false }); }}
             >
               <div className={`flex items-center gap-1 rounded-full px-2 py-0.5 shadow-sm border ${selected === r.id ? 'ring-2' : ''}`}
                 style={{ background: 'rgba(250,247,242,0.92)', borderColor: '#e8dfd0' }}>
@@ -53,6 +53,17 @@ export function LabelsLayer() {
                   </span>
                 )}
               </div>
+              {!collapsed && st && st.context_tokens > 0 && (
+                <div className="mx-2 mt-0.5 h-[2px] rounded-full bg-ink/15 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${Math.min(100, Math.max(4, Math.round((st.context_tokens / (st.context_max || 32768)) * 100)))}%`,
+                      background: 'var(--accent)',
+                    }}
+                  />
+                </div>
+              )}
             </div>
           </Html>
         );

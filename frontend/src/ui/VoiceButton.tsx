@@ -12,13 +12,15 @@ export default function VoiceButton({ onTranscript, className = '', size = 'md' 
   const [interim, setInterim] = useState('');
   
   const voiceInputRef = useRef<VoiceInput | null>(null);
+  const onTranscriptRef = useRef(onTranscript);
+  onTranscriptRef.current = onTranscript;
 
   useEffect(() => {
     voiceInputRef.current = new VoiceInput({
       onTranscript: (text, isFinal) => {
         if (isFinal) {
           setInterim('');
-          onTranscript(text);
+          onTranscriptRef.current(text);
         } else {
           setInterim(text);
         }
@@ -37,7 +39,7 @@ export default function VoiceButton({ onTranscript, className = '', size = 'md' 
     return () => {
       voiceInputRef.current?.abort();
     };
-  }, [onTranscript]);
+  }, []);
 
   const toggleListen = () => {
     if (!voiceInputRef.current?.isSupported) return;

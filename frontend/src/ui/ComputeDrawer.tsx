@@ -50,7 +50,7 @@ export function ComputeDrawer() {
     <AnimatePresence>
       {open && (
         <motion.div initial={{ x: 340 }} animate={{ x: 0 }} exit={{ x: 340 }} transition={{ type: 'spring', damping: 26, stiffness: 240 }}
-          className="absolute top-0 right-0 bottom-0 w-80 bg-paper/97 backdrop-blur border-l border-ink/10 z-20 p-4 space-y-5 overflow-y-auto">
+          className="absolute top-0 right-0 bottom-0 w-80 bg-paper/97 backdrop-blur border-l border-ink/10 z-30 p-4 space-y-5 overflow-y-auto">
           <div className="flex items-center justify-between">
             <h3 className="font-heading font-semibold flex items-center gap-2"><Icon d={I.chart} size={15} /> Compute & Cost</h3>
             <button onClick={() => useStore.setState({ drawerOpen: false })} className="text-ink/40 hover:text-ink"><Icon d={I.x} size={15} /></button>
@@ -163,7 +163,10 @@ export function ComputeDrawer() {
           </div>
 
           <div className="rounded-xl border border-ink/10 p-3 space-y-2">
-            <div className="font-mono text-sm">Estimated cost: <b>$0.00</b> <span className="text-[10px] text-ink/50">(local / open-weight)</span></div>
+            <div className="font-mono text-sm">
+              Estimated billed: <b>${telemetry && telemetry.total_cost_usd > 0 ? telemetry.total_cost_usd.toFixed(4) : '0.00'}</b>{' '}
+              <span className="text-[10px] text-ink/50">(free-tier / open-weight)</span>
+            </div>
             {((m as any).finops) && (
               <div className="text-[11px] font-mono text-ink/70 grid grid-cols-2 gap-1 pt-1 border-t border-ink/10">
                 <span>Cache hits: {(m as any).finops.cache_hits ?? 0}</span>

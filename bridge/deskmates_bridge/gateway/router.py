@@ -173,6 +173,16 @@ class Gateway:
     def _breaker(self, model: ModelSpec) -> CircuitBreaker:
         return self.breakers.setdefault(model.id, CircuitBreaker(self.clock))
 
+    def clear_dead_provider(self, provider: str) -> None:
+        self.dead_providers.discard(provider)
+        for mid, m in self.router.models.items():
+            if m.provider == provider:
+                self.breakers.pop(mid, None)
+
+    def reset_dead_providers(self) -> None:
+        for prov in list(self.dead_providers):
+            self.clear_dead_provider(prov)
+
     def _emit_gate(self, force: bool = False) -> None:
         now = self.clock.now()
         st = self.hub.gate_state()
@@ -322,7 +332,7 @@ class Gateway:
                         self.on_event("agent.cooldown_end", {"run_id": run_id, "agent_id": agent_id})
                         on_cooldown = False
                     call_id = f"c{next(self._ids)}"
-                    self.on_event("llm.call_started", {"call_id": call_id, "agent_id": agent_id or "", "model": model.id, "role": role})
+                    self.on_event("llm.call_started", {"call_id": call_id, "run_id": run_id, "agent_id": agent_id or "", "model": model.id, "role": role})
                     self._emit_gate()
                     t0 = self.clock.now()
                     try:
@@ -335,6 +345,17 @@ class Gateway:
                     except UpstreamError as e:
                         lease.release(0)
                         last = e
+                        self.on_event("llm.call_failed", {
+                            "call_id": call_id,
+                            "run_id": run_id,
+                            "agent_id": agent_id or "",
+                            "model": model.id,
+                            "role": role,
+                            "kind": e.kind,
+                            "status": e.status,
+                            "error": str(e)[:180],
+                            "latency_ms": int((self.clock.now() - t0) * 1000),
+                        })
                         self._emit_gate()
                         if e.kind == "rate":
                             br.cancel_probe()
@@ -411,6 +432,7 @@ class Gateway:
                         self.estimator.learn(model.id, chars, resp.tokens_in)
                         self.on_event("llm.call_finished", {
                             "call_id": call_id,
+                            "run_id": run_id,
                             "tokens_in": resp.tokens_in,
                             "tokens_out": resp.tokens_out,
                             "latency_ms": int((self.clock.now() - t0) * 1000),
@@ -482,7 +504,7 @@ class Gateway:
                     safe_req = dict(request)
                     safe_req["messages"] = filtered_msgs
                     call_id = f"c{next(self._ids)}"
-                    self.on_event("llm.call_started", {"call_id": call_id, "agent_id": agent_id or "", "model": model.id, "role": role})
+                    self.on_event("llm.call_started", {"call_id": call_id, "run_id": run_id, "agent_id": agent_id or "", "model": model.id, "role": role})
                     self._emit_gate()
                     t0 = self.clock.now()
                     try:

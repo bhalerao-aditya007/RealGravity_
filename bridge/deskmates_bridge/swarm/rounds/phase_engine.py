@@ -27,7 +27,13 @@ def _extract_json_obj(raw: str) -> Optional[Dict[str, Any]]:
                 return obj
     except Exception:
         pass
-    return None
+    # Salvage partial string fields when model output truncates mid-JSON
+    salvaged: Dict[str, Any] = {}
+    for key in ("title", "approach", "objection", "severity", "counterexample", "evidence", "fix", "summary", "rationale"):
+        km = re.search(rf'"{key}"\s*:\s*"((?:[^"\\]|\\.)*)(?:"|$)', raw, re.DOTALL)
+        if km and km.group(1).strip():
+            salvaged[key] = km.group(1).replace('\\"', '"').replace("\\n", " ").strip()
+    return salvaged or None
 
 
 class PhaseEngine:

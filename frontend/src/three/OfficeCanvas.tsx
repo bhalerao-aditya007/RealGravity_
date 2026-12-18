@@ -174,10 +174,10 @@ export function OfficeCanvas({ ambient = false }: { ambient?: boolean }) {
   const dpr = useStore((s) => (s.settings.shadows === 'high' ? [1, 2] : [1, 1.5]));
   return (
     <Canvas
-      shadows
-      dpr={dpr as [number, number]}
+      shadows={!ambient}
+      dpr={ambient ? 1 : (dpr as [number, number])}
       camera={{ position: PRESETS.iso.pos, fov: 42, near: 0.5, far: 400 }}
-      gl={{ antialias: true, powerPreference: 'high-performance' }}
+      gl={{ antialias: !ambient, powerPreference: 'high-performance' }}
       onCreated={({ gl }) => {
         gl.toneMapping = post ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
         gl.toneMappingExposure = 1.05;

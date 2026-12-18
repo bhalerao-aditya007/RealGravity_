@@ -140,6 +140,12 @@ export class HttpClient implements ApiClient {
       body: JSON.stringify({ feedback }),
     });
   }
+  selectPremortem(runId: string, selections: string[]) {
+    return this.req(`/api/runs/${encodeURIComponent(runId)}/premortem/select`, {
+      method: 'POST',
+      body: JSON.stringify({ selections }),
+    });
+  }
   runControl(runId: string, action: 'merge_branch' | 'discard_branch', branch: string) {
     return this.req(`/api/runs/${encodeURIComponent(runId)}/control`, {
       method: 'POST',

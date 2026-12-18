@@ -11,7 +11,7 @@ import { SettingsModal } from './SettingsModal';
 import { Minimap } from './Minimap';
 import { TriageBanner } from './TriageBanner';
 import { PermissionPanel } from './PermissionPanel';
-import { engine } from '@/state/engine';
+import { HttpClient } from '@/api/client';
 import { director } from '@/sim/director';
 import { cameraCtl } from '@/three/cameraCtl';
 import { Icon, I } from './Icons';
@@ -26,6 +26,7 @@ export function Workspace() {
   const dev = useStore((s) => s.dev);
   const appMode = useStore((s) => s.appMode);
   const swarmSize = useStore((s) => s.swarmSize);
+  const drawerOpen = useStore((s) => s.drawerOpen);
   const runId = useStore((s) => (s as any).currentRunId ?? s.runEvents[0]?.run_id ?? 'local');
   const premortem = useStore((s) => s.premortem);
   const planReview = useStore((s) => s.planReview);
@@ -77,12 +78,14 @@ export function Workspace() {
           {appMode !== 'swarm' && <Minimap />}
           {appMode !== 'swarm' && <TriageBanner />}
           <PermissionPanel />
-          <button
-            onClick={() => useStore.setState({ drawerOpen: !useStore.getState().drawerOpen }) }
-            className="absolute top-4 right-4 z-20 rounded-xl px-3 py-2 text-xs font-heading text-white shadow-md flex items-center gap-1.5"
-            style={{ background: 'var(--accent)' }}>
-            <Icon d={appMode === 'swarm' ? I.users : I.chart} size={13} /> {appMode === 'swarm' ? 'Swarm Panel' : 'Compute & Cost'}
-          </button>
+          {!drawerOpen && (
+            <button
+              onClick={() => useStore.setState({ drawerOpen: true, inspectorOpen: false })}
+              className="absolute top-4 right-4 z-20 rounded-xl px-3 py-2 text-xs font-heading text-white shadow-md flex items-center gap-1.5"
+              style={{ background: 'var(--accent)' }}>
+              <Icon d={appMode === 'swarm' ? I.users : I.chart} size={13} /> {appMode === 'swarm' ? 'Swarm Panel' : 'Compute & Cost'}
+            </button>
+          )}
           <Inspector />
           {appMode === 'swarm' ? <SwarmPanel /> : <ComputeDrawer />}
           <ReportView />
@@ -95,13 +98,22 @@ export function Workspace() {
                   reasons={premortem.reasons}
                   totalAgents={swarmSize}
                   onSelect={(ids) => {
+                    const labels = premortem.reasons
+                      .filter((r: any) => ids.includes(r.id))
+                      .map((r: any) => String(r.reason ?? r.id));
                     useStore.getState().setPremortemSelected(ids);
                     useStore.getState().setPremortemPhase('done');
                     useStore.setState({ premortem: { ...useStore.getState().premortem, active: false } });
+                    if (runId && runId !== 'local') {
+                      new HttpClient().selectPremortem(runId, labels).catch(() => {});
+                    }
                   }}
                   onDismiss={() => {
                     useStore.getState().setPremortemPhase('done');
                     useStore.setState({ premortem: { ...useStore.getState().premortem, active: false } });
+                    if (runId && runId !== 'local') {
+                      new HttpClient().selectPremortem(runId, []).catch(() => {});
+                    }
                   }}
                 />
               </div>

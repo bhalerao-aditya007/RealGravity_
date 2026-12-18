@@ -121,7 +121,42 @@ class LiveEngine implements RunEngine {
   private replayPaused = false;
   private replaySpeed = 1;
   private replayCursor = 0;
+  private pendingLiveEvents: Envelope[] = [];
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
   replayTape: Envelope[] = [];
+
+  private clearFlushTimer() {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    this.pendingLiveEvents = [];
+  }
+
+  private flushLiveQueue() {
+    this.flushTimer = null;
+    if (!this.pendingLiveEvents.length) return;
+    const batch = this.pendingLiveEvents.splice(0, this.pendingLiveEvents.length);
+    for (const ev of batch) {
+      this.replayTape.push(ev);
+    }
+    const prev = useStore.getState().runEvents;
+    const combined = [...prev, ...batch];
+    const next = combined.length > 600 ? combined.slice(combined.length - 600) : combined;
+    useStore.setState({ runEvents: next });
+    for (const ev of batch) {
+      applyEvent(ev, false);
+    }
+  }
+
+  private enqueueLiveEvent(e: Envelope) {
+    const ev = parseEvent(e);
+    if (!ev) { console.warn('dropped invalid event', e); return; }
+    this.pendingLiveEvents.push(ev);
+    if (!this.flushTimer) {
+      this.flushTimer = setTimeout(() => this.flushLiveQueue(), 24);
+    }
+  }
 
   private clearReplayTimer() {
     if (this.replayTimer) {
@@ -209,21 +244,14 @@ class LiveEngine implements RunEngine {
           profile: st.profile,
           mode: st.appMode,
           swarm_size: st.swarmSize,
+          replace_active: true,
           triage_override: st.triageOverride ?? undefined,
         } as any
       );
       this.currentRunId = run_id;
       useStore.setState({ currentRunId: run_id } as any);
       this.stream = new HttpStream();
-      this.stream.start(run_id, 0, (e) => {
-        const ev = parseEvent(e);
-        if (!ev) { console.warn('dropped invalid event', e); return; }
-        this.replayTape.push(ev);
-        const prev = useStore.getState().runEvents;
-        const next = prev.length >= 600 ? [...prev.slice(-599), ev] : [...prev, ev];
-        useStore.setState({ runEvents: next });
-        applyEvent(ev, false);
-      });
+      this.stream.start(run_id, 0, (e) => this.enqueueLiveEvent(e));
       useStore.setState({ offline: false, demoMode: false });
     } catch {
       useStore.setState({ offline: true });
@@ -248,21 +276,14 @@ class LiveEngine implements RunEngine {
       }
       useStore.setState({ runEvents: this.replayTape.slice(-600) });
       this.stream = new HttpStream();
-      this.stream.start(runId, lastSeq, (e) => {
-        const ev = parseEvent(e);
-        if (!ev) return;
-        this.replayTape.push(ev);
-        const prev = useStore.getState().runEvents;
-        const next = prev.length >= 600 ? [...prev.slice(-599), ev] : [...prev, ev];
-        useStore.setState({ runEvents: next });
-        applyEvent(ev, false);
-      });
+      this.stream.start(runId, lastSeq, (e) => this.enqueueLiveEvent(e));
     } catch {
       useStore.setState({ offline: true });
     }
   }
   stop() {
     this.clearReplayTimer();
+    this.clearFlushTimer();
     if (this.currentRunId) {
       this.client.cancelTask(this.currentRunId).catch(() => {});
       this.currentRunId = null;
@@ -305,6 +326,12 @@ class LiveEngine implements RunEngine {
 
 export const ambientEngine: RunEngine = new MockEngine();
 export const engine: RunEngine = USE_MOCK ? new MockEngine() : new LiveEngine();
+
+if (typeof window !== 'undefined' && !USE_MOCK) {
+  window.addEventListener('beforeunload', () => {
+    engine.stop();
+  });
+}
 
 export async function haltEntireSystem() {
   const s = useStore.getState();

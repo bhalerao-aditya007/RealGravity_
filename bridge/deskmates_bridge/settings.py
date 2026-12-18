@@ -18,12 +18,18 @@ BRIDGE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = BRIDGE_ROOT.parent
 
 
-def load_repo_dotenv() -> Dict[str, str]:
-    """Load key=value pairs from repo root .env and bridge/.env into os.environ if unset."""
+_DOTENV_MTIMES: Dict[Path, float] = {}
+
+
+def load_repo_dotenv(*, override_changed: bool = False) -> Dict[str, str]:
+    """Load key=value pairs from repo root .env and bridge/.env into os.environ."""
     loaded: Dict[str, str] = {}
     for env_path in (REPO_ROOT / ".env", BRIDGE_ROOT / ".env"):
         if not env_path.is_file():
             continue
+        mtime = env_path.stat().st_mtime
+        file_changed = _DOTENV_MTIMES.get(env_path) != mtime
+        _DOTENV_MTIMES[env_path] = mtime
         for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
             line = raw.strip()
             if not line or line.startswith("#") or "=" not in line:
@@ -33,12 +39,34 @@ def load_repo_dotenv() -> Dict[str, str]:
             v = v.strip().strip('"').strip("'")
             if k and v:
                 loaded[k] = v
-                if not os.environ.get(k):
+                if (override_changed and file_changed) or not os.environ.get(k):
                     os.environ[k] = v
     # Map GEMINI_API_KEY -> GOOGLE_AI_STUDIO_API_KEY if the latter is unset
-    if os.environ.get("GEMINI_API_KEY") and not os.environ.get("GOOGLE_AI_STUDIO_API_KEY"):
+    if os.environ.get("GEMINI_API_KEY") and (override_changed or not os.environ.get("GOOGLE_AI_STUDIO_API_KEY")):
         os.environ["GOOGLE_AI_STUDIO_API_KEY"] = os.environ["GEMINI_API_KEY"]
     return loaded
+
+
+def refresh_provider_env() -> List[str]:
+    """Reload updated keys from .env when modified on disk and return changed provider names."""
+    env_to_provider = {
+        "GROQ_API_KEY": "groq",
+        "OPENROUTER_API_KEY": "openrouter",
+        "NVIDIA_API_KEY": "nvidia",
+        "GO_API_KEY": "go",
+        "GOOGLE_AI_STUDIO_API_KEY": "google_ai_studio",
+        "GEMINI_API_KEY": "gemini",
+        "MISTRAL_API_KEY": "mistral",
+        "CEREBRAS_API_KEY": "cerebras",
+        "DEEPSEEK_API_KEY": "deepseek",
+    }
+    before = {k: os.environ.get(k, "") for k in env_to_provider}
+    load_repo_dotenv(override_changed=True)
+    changed: List[str] = []
+    for k, prov in env_to_provider.items():
+        if os.environ.get(k, "") != before[k]:
+            changed.append(prov)
+    return changed
 
 
 def ensure_dev_bridge_token() -> str:

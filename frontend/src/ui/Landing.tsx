@@ -48,6 +48,7 @@ export function Landing() {
   const appMode = useStore((s) => s.appMode);
   const swarmSize = useStore((s) => s.swarmSize);
   const [goal, setGoal] = useState('');
+  const [goalError, setGoalError] = useState('');
   const [mode, setMode] = useState<'live' | 'replay'>('live');
   const [pastRuns, setPastRuns] = useState<Array<{ run_id: string; mode: string; state: string; task_kind?: string }>>([]);
   const selectedReplayRunId = useStore((s) => s.selectedReplayRunId);
@@ -97,8 +98,13 @@ export function Landing() {
   const preview = useMemo(() => (appMode === 'office' && goal.trim().length > 12 ? triage(goal) : null), [goal, appMode]);
 
   const open = () => {
-    const defaultGoal = appMode === 'swarm' ? SWARM_CHIPS[0] : CHIPS[0];
-    const g = goal.trim() || defaultGoal;
+    const g = goal.trim();
+    if (mode !== 'replay' && !g) {
+      setGoalError('Enter a task goal above or click one of the example chips.');
+      document.getElementById('task-input')?.focus();
+      return;
+    }
+    setGoalError('');
     useStore.setState({ phase: 'workspace', mode });
     sfx.setEnabled(useStore.getState().settings.sound);
     engine.start(mode === 'replay' ? GOLDEN_GOAL : g);
@@ -193,19 +199,22 @@ export function Landing() {
 
             <div className="flex gap-2 mb-1">
               <input
-                id="task-input" value={goal}
-                onChange={(e) => setGoal(e.target.value)}
+                id="task-input" name="goal" aria-label="Task goal" value={goal}
+                onChange={(e) => { setGoal(e.target.value); if (goalError) setGoalError(''); }}
                 onKeyDown={(e) => e.key === 'Enter' && open()}
                 placeholder={appMode === 'swarm' ? 'Topic for the swarm to deliberate…' : 'Describe a task for the manager…'}
                 className="flex-1 rounded-xl border border-ink/15 bg-white/90 px-4 py-3 font-body text-sm outline-none focus:border-ink/40 shadow-sm"
               />
-              <VoiceButton onTranscript={(t: string) => setGoal((prev: string) => prev ? prev + ' ' + t : t)} />
-              <button onClick={open}
+              <VoiceButton onTranscript={(t: string) => { setGoal((prev: string) => prev ? prev + ' ' + t : t); if (goalError) setGoalError(''); }} />
+              <button type="button" onClick={open}
                 className="rounded-xl px-5 py-3 font-heading font-semibold text-sm text-white shadow-md transition-transform hover:scale-[1.02]"
                 style={{ background: 'var(--accent)' }}>
                 {appMode === 'swarm' ? 'Convene swarm' : 'Open the office'}
               </button>
             </div>
+            {goalError && (
+              <p className="text-xs font-body text-rose-600 mb-1.5" role="alert">{goalError}</p>
+            )}
 
             {/* live preview or swarm estimate + triage.override */}
             {preview && (

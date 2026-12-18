@@ -7,7 +7,8 @@ import { useStore } from '@/state/store';
 export const voteFx: { from: { x: number; z: number }; ideaId: string; t: number }[] = [];
 const MAX_CARDS = 24;
 
-function cardTexture(text: string, accent: string, votes?: number) {
+function cardTexture(rawText: unknown, accent: string, votes?: number) {
+  const text = typeof rawText === 'string' ? rawText : String(rawText ?? '');
   const c = document.createElement('canvas'); c.width = 256; c.height = 128;
   const g = c.getContext('2d')!;
   g.fillStyle = '#FAF7F2'; g.fillRect(0, 0, 256, 128);
@@ -70,13 +71,14 @@ export function IdeaBoard({ layout }: { layout: HallLayout }) {
     const out = [];
     const count = premortem.rawReasons.length;
     for (let i = 0; i < count; i++) {
-      const text = premortem.rawReasons[i];
+      const raw = premortem.rawReasons[i];
+      const text = typeof raw === 'string' ? raw : String(raw?.reason ?? raw?.text ?? '');
       const theta = i * 2.4; // golden angle approx
       const r = 0.2 + (i * 0.04);
       const x = Math.cos(theta) * r;
       const z = Math.sin(theta) * r;
       const yOffset = i * 0.01;
-      const rotY = (Math.random() - 0.5) * 0.3;
+      const rotY = ((i % 7) - 3) * 0.05;
       out.push({
         id: `pm_${i}`,
         pos: { x, y: yOffset, z },

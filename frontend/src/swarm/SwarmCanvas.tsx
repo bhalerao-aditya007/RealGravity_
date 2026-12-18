@@ -18,7 +18,7 @@ class CanvasBoundary extends Component<{ children: ReactNode }, { err: string | 
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-paper">
         <div className="font-heading font-bold">The swarm hall failed to render</div>
         <div className="font-mono text-xs text-ink/60 max-w-md text-center">{this.state.err}</div>
-        <button onClick={() => location.reload()} className="rounded-xl px-4 py-2 text-white text-sm" style={{ background: 'var(--accent)' }}>Reload scene</button>
+        <button onClick={() => this.setState({ err: null })} className="rounded-xl px-4 py-2 text-white text-sm" style={{ background: 'var(--accent)' }}>Retry scene</button>
       </div>
     );
     return this.props.children;
@@ -92,15 +92,20 @@ export function SwarmCanvas({ ambient = false }: { ambient?: boolean }) {
   useEffect(() => () => { /* geometries in JSX are disposed by R3F; canvas textures dispose in their owners */ }, []);
   return (
     <CanvasBoundary>
-      <Canvas shadows dpr={[1, 1.75]}
+      <Canvas shadows={!ambient} dpr={ambient ? 1 : [1, 1.5]}
         camera={{ position: layout.cameraFit.pos, fov: 42, near: 0.5, far: 300 }}
-        gl={{ antialias: true, powerPreference: 'default' }}
+        gl={{ antialias: !ambient, powerPreference: 'default' }}
         onCreated={({ gl }) => {
           gl.toneMapping = THREE.ACESFilmicToneMapping;
-          const onLost = (e: Event) => { e.preventDefault(); useStore.setState({ toast: 'Graphics context lost — click Reload scene.' } as any); };
+          const onLost = (e: Event) => {
+            e.preventDefault();
+            if (!ambient && gl.domElement.isConnected) {
+              useStore.setState({ toast: 'Graphics context lost — click Retry scene.' } as any);
+            }
+          };
           gl.domElement.addEventListener('webglcontextlost', onLost);
           const onRestored = () => {
-            useStore.setState({ toast: 'Graphics context restored.' } as any);
+            if (!ambient) useStore.setState({ toast: 'Graphics context restored.' } as any);
           };
           gl.domElement.addEventListener('webglcontextrestored', onRestored);
         }}>

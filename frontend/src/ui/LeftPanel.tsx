@@ -38,7 +38,7 @@ export function LeftPanel() {
                 }`}
               >
                 <Icon d={icon} size={12} />
-                <span className="hidden sm:inline">{label}</span>
+                <span className="hidden sm:inline whitespace-nowrap">{label}</span>
               </button>
             ))}
           </div>
@@ -193,7 +193,7 @@ function AgentRow({ a, depth, selected }: { a: any; depth: number; selected: str
   }, [a, tasks, agents, order]);
 
   const jump = () => {
-    useStore.setState({ selected: a.id, inspectorOpen: true });
+    useStore.setState({ selected: a.id, inspectorOpen: true, drawerOpen: false });
     const rt = director.rt(a.id);
     if (rt) cameraCtl.flyTo([rt.x + 8, 7, rt.z + 8], [rt.x, 1, rt.z]);
   };

@@ -8,10 +8,10 @@ import { swarmDirector } from './directorRef';
 const PHASES = ['frame', 'diverge', 'cluster', 'critique', 'vote', 'synthesize'] as const;
 
 export function SwarmPanel() {
-  const s = useStore();
-  const sw = s.swarm;
+  const sw = useStore((st) => st.swarm);
+  const open = useStore((st) => st.drawerOpen);
+  const gate = useStore((st) => st.gate);
   const [highlightIdea, setHighlightIdea] = useState<string | null>(null);
-  const open = s.drawerOpen;
 
   const ideas = useMemo(() => sw.ideaOrder.map((id) => sw.ideas[id]).filter(Boolean), [sw.ideaOrder, sw.ideas]);
   const leaderboard = useMemo(() => {
@@ -32,7 +32,7 @@ export function SwarmPanel() {
       {open && (
         <motion.div initial={{ x: 340 }} animate={{ x: 0 }} exit={{ x: 340 }}
           transition={{ type: 'spring', damping: 26, stiffness: 240 }}
-          className="absolute top-0 right-0 bottom-0 w-80 bg-paper/97 backdrop-blur border-l border-ink/10 z-20 flex flex-col">
+          className="absolute top-0 right-0 bottom-0 w-80 bg-paper/97 backdrop-blur border-l border-ink/10 z-30 flex flex-col">
           <div className="flex items-center justify-between px-4 py-3 border-b border-ink/10">
             <h3 className="font-heading font-semibold flex items-center gap-2"><Icon d={I.users} size={15} /> Swarm</h3>
             <button onClick={() => useStore.setState({ drawerOpen: false })} className="text-ink/40"><Icon d={I.x} size={15} /></button>
@@ -57,8 +57,8 @@ export function SwarmPanel() {
               <Stat label="Ideas" value={ideas.length} />
               <Stat label="Critiques" value={sw.critiques.length} />
               <Stat label="Votes" value={sw.votes.length} />
-              <Stat label="LLM active" value={s.gate.in_flight} />
-              <Stat label="Queue" value={s.gate.queue_depth} />
+              <Stat label="LLM active" value={gate.in_flight} />
+              <Stat label="Queue" value={gate.queue_depth} />
               <Stat label="Agents" value={Object.keys(sw.agents).length} />
             </div>
 
@@ -86,7 +86,7 @@ export function SwarmPanel() {
                       <button key={sc.idea_id}
                         onClick={() => {
                           setHighlightIdea(sc.idea_id);
-                          if (idea && swarmDirector.rt(idea.agent_id)) useStore.setState({ selected: idea.agent_id, inspectorOpen: true } as any);
+                          if (idea && swarmDirector.rt(idea.agent_id)) useStore.setState({ selected: idea.agent_id, inspectorOpen: true, drawerOpen: false } as any);
                         }}
                         className={`w-full text-left rounded-lg border px-2 py-1.5 ${highlightIdea === sc.idea_id ? 'border-ink/40' : 'border-ink/10'} hover:border-ink/30`}>
                         <div className="flex items-center gap-1.5">
@@ -109,7 +109,7 @@ export function SwarmPanel() {
               <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
                 {transcript.map((t, i) => (
                   <button key={i} onClick={() => {
-                    if (swarmDirector.rt(t.agent)) useStore.setState({ selected: t.agent, inspectorOpen: true } as any);
+                    if (swarmDirector.rt(t.agent)) useStore.setState({ selected: t.agent, inspectorOpen: true, drawerOpen: false } as any);
                   }} className="w-full text-left rounded-lg px-2 py-1.5 hover:bg-ink/5">
                     <div className="flex items-center gap-1.5">
                       <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: roleCss(t.roleId) }} />
@@ -182,7 +182,7 @@ export function SwarmRoster() {
                 const a = sw.agents[id];
                 const rt = swarmDirector.rt(id);
                 return (
-                  <button key={id} onClick={() => useStore.setState({ selected: id, inspectorOpen: true } as any)}
+                  <button key={id} onClick={() => useStore.setState({ selected: id, inspectorOpen: true, drawerOpen: false } as any)}
                     className="w-full flex items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-ink/5">
                     <span className="w-1.5 h-1.5 rounded-full" style={{ background: rt?.think ? '#7c5cd6' : '#8a8a8f' }} />
                     <span className="text-[11px] font-body truncate">{a.name}</span>

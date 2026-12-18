@@ -116,7 +116,9 @@ export function AssuranceView({ runId }: { runId?: string }) {
       </div>
 
       <div>
-        <h3 className="font-heading font-bold text-sm mb-2">Verified Claims ({parsed.claims.length})</h3>
+        <h3 className="font-heading font-bold text-sm mb-2">
+          Assurance Claims ({parsed.claims.filter((c) => c.verified).length}/{parsed.claims.length} verified)
+        </h3>
         <div className="space-y-2">
           {parsed.claims.map((c) => (
             <div key={c.id} className="rounded-lg border border-ink/10 bg-white/60 p-3 flex items-start justify-between gap-3">

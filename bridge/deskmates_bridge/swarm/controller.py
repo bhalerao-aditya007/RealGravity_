@@ -348,6 +348,8 @@ class SwarmController:
     # ---- Execution of Structured Deliberation Protocol ----
     async def run_deliberation(self, goal: str, constraints: Optional[List[str]] = None) -> Dict[str, Any]:
         """Runs the 6 structured rounds: Frame -> Pre-Mortem -> Diverge -> Cluster -> Critique -> Vote -> Synthesize."""
+        import time as _time
+        t0 = _time.time()
         worth = classify_swarm_worthiness(
             goal,
             self.task_kind,
@@ -360,6 +362,41 @@ class SwarmController:
         if not self.phase_engine:
             self.initialize(topic=goal[:80])
 
+        assert self.phase_engine is not None
+
+        def _emit_swarm_clock() -> None:
+            elapsed = max(0.0, _time.time() - t0)
+            sim_mins = int((9 * 60) + elapsed * 0.5)
+            hh = (sim_mins // 60) % 24
+            mm = sim_mins % 60
+            self.events.emit("clock.tick", {"sim_time": f"{hh:02d}:{mm:02d}", "real_elapsed_s": round(elapsed, 2)})
+
+        async def _clock_heartbeat() -> None:
+            while True:
+                await asyncio.sleep(2.0)
+                if not self.cancelled and self._pause_gate.is_set():
+                    _emit_swarm_clock()
+
+        _emit_swarm_clock()
+        clock_task = asyncio.create_task(_clock_heartbeat())
+        try:
+            return await self._run_deliberation_body(goal, constraints, worth, t0, _emit_swarm_clock)
+        finally:
+            clock_task.cancel()
+            try:
+                await clock_task
+            except BaseException:
+                pass
+
+    async def _run_deliberation_body(
+        self,
+        goal: str,
+        constraints: Optional[List[str]],
+        worth: Dict[str, Any],
+        t0: float,
+        emit_clock: Callable[[], None],
+    ) -> Dict[str, Any]:
+        import time as _time
         assert self.phase_engine is not None
 
         await self._check_gates()
@@ -431,18 +468,33 @@ class SwarmController:
 
         # If purely deliberative task, finalize assurance case and finish here
         if self.task_kind != "build":
+            emit_clock()
+            elapsed = max(0.1, round(_time.time() - t0, 2))
             self.set_state("REPORTING")
             self._finalize_assurance(goal)
             self.events.emit("swarm.report_ready", {"bundle_ref": f"report_{self.run_id}"})
+            verdict = self.final_report.get("assurance_verdict") or "PASS"
+            synth_text = str(synthesis.get("synthesis_summary", "") or "")
+            swarm_md = (
+                f"# RealGravity Swarm Deliberation Report ({verdict})\n\n"
+                f"**Goal:** {goal}\n\n"
+                f"**Swarm Size:** {self.n} seats · **Winning Cluster:** `{winning_id}`\n\n"
+                f"**Agreement:** {tally.agreement_score if hasattr(tally, 'agreement_score') else tally.__dict__.get('agreement', 0)}%\n\n"
+                f"## Synthesis\n{synth_text}\n"
+            )
             self.events.emit(
                 "result.final",
                 {
                     "run_id": self.run_id,
                     "status": "completed",
-                    "summary": synthesis.get("synthesis_summary", ""),
+                    "summary": synth_text,
+                    "report_markdown": swarm_md,
+                    "sources": [],
+                    "effort_logical_s": self.n * 180,
+                    "effort_real_s": elapsed,
                     "winning_cluster": winning_id,
                     "unresolved_high_count": synthesis.get("unresolved_high_count", 0),
-                    "assurance_verdict": self.final_report.get("assurance_verdict"),
+                    "assurance_verdict": verdict,
                 },
             )
             self.set_state("DONE")

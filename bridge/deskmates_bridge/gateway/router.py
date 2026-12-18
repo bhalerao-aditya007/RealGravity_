@@ -432,7 +432,11 @@ class Gateway:
         # Patient cooldown recovery pass: when all providers tripped transient rate limits/busy,
         # let the agent take a coffee break while waiting for the shortest lane window to reset cleanly.
         remaining = self.max_wait_s - (self.clock.now() - started)
-        if remaining > 8.0 and (isinstance(last, GatewayBusy) or (isinstance(last, UpstreamError) and last.kind in ("rate", "timeout", "server"))):
+        if (
+            remaining > 8.0
+            and self.edge_fallback_model is None
+            and (isinstance(last, GatewayBusy) or (isinstance(last, UpstreamError) and last.kind in ("rate", "timeout")))
+        ):
             best_cand = None
             best_eta = float("inf")
             for model in chain:

@@ -79,7 +79,7 @@ def extract_rate_limit_headers(headers: httpx.Headers) -> Dict[str, Any]:
 
 
 class OpenAICompatUpstream(Upstream):
-    def __init__(self, provider_urls: Dict[str, str], timeout_s: float = 50.0) -> None:
+    def __init__(self, provider_urls: Dict[str, str], timeout_s: float = 60.0) -> None:
         self.provider_urls = provider_urls
         self.timeout_s = timeout_s
         self._clients: Dict[bool, httpx.AsyncClient] = {}
@@ -87,7 +87,7 @@ class OpenAICompatUpstream(Upstream):
     def _get_client(self, trust_env: bool) -> httpx.AsyncClient:
         client = self._clients.get(trust_env)
         if client is None or getattr(client, "is_closed", False):
-            read_timeout = max(float(self.timeout_s), 45.0)
+            read_timeout = max(float(self.timeout_s), 60.0)
             timeout = httpx.Timeout(connect=10.0, read=read_timeout, write=30.0, pool=10.0)
             limits = httpx.Limits(
                 max_keepalive_connections=32,

@@ -1,0 +1,17 @@
+task_id: hard-11-big-context-refactor
+suite: hard
+category: refactor
+difficulty: H
+family: big_context_refactor
+files:
+- app/models.py
+- app/store.py
+- app/service.py
+- app/billing.py
+- app/permissions.py
+- app/audit.py
+- app/api.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 60
+require_reference: true
+require_visible_insufficient: false

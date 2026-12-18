@@ -1,0 +1,16 @@
+task_id: hard-12-flaky-test-triage
+suite: hard
+category: debugging
+difficulty: H
+family: flaky_test_triage
+files:
+- scheduler.py
+- session_cache.py
+- report_writer.py
+- tests/test_scheduler.py
+- tests/test_session_cache.py
+- tests/test_report_writer.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 60
+require_reference: true
+require_visible_insufficient: false

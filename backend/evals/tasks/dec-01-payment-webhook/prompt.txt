@@ -1,0 +1,25 @@
+Implement PaymentWebhookProcessor in webhook_service.py with SQLite-backed idempotency keys and a transactional outbox pattern.
+
+Requirements:
+1. Class PaymentWebhookProcessor(db_path: str | Path) persists state in SQLite (WAL mode recommended, thread-safe access).
+2. Method handle_webhook(idempotency_key: str, payload: dict, crash_hook: Callable[[str], None] | None = None) -> dict:
+   - payload keys: payment_id (str), event_type ("payment.authorized" | "payment.captured" | "payment.refunded"), amount_cents (int >= 0), seq (int >= 0).
+   - Validate required fields and event_type (raise ValueError on invalid input or negative amount_cents/seq).
+   - Compute a canonical SHA-256 hash of payload.
+   - Inside a single atomic SQLite transaction (BEGIN IMMEDIATE):
+     * If idempotency_key was already processed:
+       - If payload_hash differs -> raise ValueError (idempotency key conflict).
+       - If payload_hash matches -> return the stored response dict with "duplicate": True without mutating ledger or creating new outbox rows.
+     * For a new key:
+       - Enforce monotonic per-payment ordering using seq. If seq < ledger.last_seq (stale out-of-order event), record it in processed_events with status="ignored_stale" and DO NOT regress ledger state, alter total_charged_cents, or emit an outbox event.
+       - State rules for non-stale events:
+         - payment.authorized: sets state="authorized" (if not yet captured/refunded; advance last_seq).
+         - payment.captured: sets state="captured", adds amount_cents to total_charged_cents (at most once per payment), emits an outbox row.
+         - payment.refunded: only valid if payment was captured and amount_cents <= total_charged_cents (else status="rejected" with no outbox row and no ledger regression); subtracts amount_cents from total_charged_cents, sets state="refunded", emits an outbox row.
+       - For accepted authorized events, emit an outbox row as well.
+       - Call crash_hook("after_ledger") (if provided) after updating ledger and before writing outbox, and crash_hook("after_outbox") (if provided) after writing outbox and before COMMIT. Any exception must roll back processed_events, ledger, and outbox atomically.
+   - Return dict with keys: payment_id, event_type, status ("accepted" | "ignored_stale" | "rejected"), state, total_charged_cents, duplicate (bool), outbox_id (int | None).
+3. Method get_payment(payment_id: str) -> dict | None returns {"payment_id", "state", "total_charged_cents", "last_seq"} or None.
+4. Method fetch_pending_outbox(limit: int = 100) -> list[dict] returns unpublished outbox rows ordered by id ascending, each with {"id", "idempotency_key", "topic", "payload", "published"}.
+5. Method mark_outbox_published(outbox_id: int) -> bool marks a row published and returns True if updated.
+6. Method publish_outbox(publisher: Callable[[dict], None], limit: int = 100) -> int publishes each pending outbox row in order, marking published only when publisher returns without raising; stops or skips failed items safely without double-publishing already published rows.

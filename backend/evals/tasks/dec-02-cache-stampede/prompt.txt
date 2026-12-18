@@ -1,0 +1,20 @@
+Implement StampedeCache in stampede_cache.py combining request coalescing (singleflight), stale-while-revalidate (SWR), and generation-guarded write invalidation.
+
+Requirements:
+1. Class StampedeCache(ttl_s: float = 1.0, swr_s: float = 2.0, clock: Callable[[], float] | None = None).
+   - Default clock is time.monotonic.
+   - An entry is fresh when now < fresh_until (= inserted_at + ttl_s).
+   - An entry is stale (servable via SWR) when fresh_until <= now < stale_until (= inserted_at + ttl_s + swr_s).
+   - An entry is expired when now >= stale_until.
+2. Method get_or_load(key: str, loader: Callable[[], Any], force_refresh: bool = False) -> Any:
+   - Fresh hit (and not force_refresh): return cached value without invoking loader; increment stats["hits"].
+   - Stale hit (and not force_refresh): return stale value immediately without blocking; increment stats["stale_hits"]. Trigger at most ONE background refresh thread per key if no refresh is already running for that key (if already running, do not spawn another thread and increment stats["coalesced"]).
+   - Cold miss, expired entry, or force_refresh=True: singleflight coalescing! Only one caller invokes loader() per key; concurrent callers block on the inflight result and share the value (or re-raise the leader's exception). Increment stats["misses"] for leader, stats["coalesced"] for waiters, stats["loads"] per actual loader invocation. Always clear the inflight slot in finally so failures never wedge the key.
+3. Method set(key: str, value: Any) -> None:
+   - Increment per-key generation counter and store a fresh entry with current timestamp.
+4. Method invalidate(key: str) -> None:
+   - Increment per-key generation counter and remove the entry if present.
+   - Generation guard: if any foreground or background loader started at generation g finishes when current generation != g, it MUST NOT overwrite the cache (increment stats["suppressed_stale_writes"]). Callers waiting on that foreground load may still return the loaded value (or current value), without poisoning the cache.
+5. Method wait_for_revalidation(key: str | None = None, timeout: float = 2.0) -> None:
+   - Wait for background SWR thread(s) to finish (for a specific key or all keys).
+6. Method stats() -> dict returns a snapshot dict with integer keys: "hits", "stale_hits", "misses", "coalesced", "loads", "suppressed_stale_writes".

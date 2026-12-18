@@ -1,0 +1,25 @@
+Debug and fix the stale-read race condition in the 6-file cache + invalidation package under `cachepkg/`.
+
+Package layout:
+- `cachepkg/__init__.py`: public exports (`CacheConfig`, `CacheService`, `CacheStore`, `BackingDB`, `InvalidationBus`, `Metrics`).
+- `cachepkg/config.py`: `CacheConfig` dataclass and TTL helper.
+- `cachepkg/metrics.py`: metrics counters.
+- `cachepkg/bus.py`: pub/sub invalidation bus.
+- `cachepkg/storage.py`: `BackingDB` (authoritative versioned store) and `CacheStore` (in-memory cache).
+- `cachepkg/service.py`: `CacheService` coordinating reads, writes, deletes, and invalidations.
+- `scheduler.py`: deterministic interleaving scheduler harness (do not weaken or delete it).
+
+Symptom:
+- Single-threaded smoke tests (`test_smoke.py`) pass.
+- Under concurrent interleavings of `read(key)`, `write(key, value)`, and `delete(key)` (explored across 500+ deterministic schedules via `scheduler.py`), clients can observe **permanent stale reads** even after a `write(key, new_value)` or `delete(key)` has completed, and the cache can retain an outdated value that disagrees with `BackingDB`.
+
+Requirements:
+1. Find and fix the real stale-read race condition (be mindful of distractors that do not cause stale reads).
+2. Preserve all public classes, method signatures, and constructor parameters (`CacheService(db, cache, bus=None, metrics=None, config=None)`).
+3. Keep `BackingDB`, `CacheStore`, and `InvalidationBus` calling their optional `hook` callbacks on operations (`db.read`/`read_versioned`/`write`/`delete`, `cache.get`/`set`/`delete`, `bus.publish`) and do not bypass `self._db`, `self._cache`, or `self._bus`.
+4. Ensure 0 stale reads across all concurrent interleavings:
+   - Once `write(key, value)` or `delete(key)` returns, subsequent `read(key)` calls must never return an older value or resurrect a deleted key.
+   - Cache entries must not regress to an older version during concurrent misses.
+   - Cache hits must still occur on repeated reads when no invalidation happened (do not disable caching!).
+5. Support `None` values distinctly from missing keys (if `delete(key)` removes a key, `read(key)` returns `None`).
+6. Avoid deadlocks under both real threads and the deterministic scheduler.

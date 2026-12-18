@@ -1,0 +1,11 @@
+task_id: task-24-safe-deep-merge
+suite: easy
+category: security
+difficulty: M
+family: deep_merge
+files:
+- merge_mod.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

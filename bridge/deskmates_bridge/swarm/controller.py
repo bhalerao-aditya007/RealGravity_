@@ -83,11 +83,25 @@ class SwarmController:
         verifier: Optional[VerificationPipeline] = None,
         workspace_mode: str = "staging",
         auto_apply: bool = False,
+        enable_premortem: bool = True,
+        enable_critique: bool = True,
+        enable_verify: bool = True,
+        enable_mutation: bool = True,
+        target_files: Optional[List[str]] = None,
+        max_context_chars: int = 48000,
+        homog_family: Optional[str] = None,
     ) -> None:
         self.run_id = run_id
         self.requested_n = n
         self.n = n
         self.adaptive_sizing = adaptive_sizing
+        self.enable_premortem = enable_premortem
+        self.enable_critique = enable_critique
+        self.enable_verify = enable_verify
+        self.enable_mutation = enable_mutation
+        self.target_files = list(target_files) if target_files else None
+        self.max_context_chars = max_context_chars
+        self.homog_family = homog_family
         self.task_kind = task_kind
         self.privacy_mode = privacy_mode
         self.data_class: DataClass = data_class
@@ -277,6 +291,10 @@ class SwarmController:
         # Allocate seats
         allocator = PersonaSeatAllocator()
         self.seats = allocator.allocate_seats(self.run_id, self.n)
+        if self.homog_family:
+            for s in self.seats:
+                s.family = self.homog_family
+                s.model = self.seats[0].model
         for s in self.seats:
             self.repo.create_seat(
                 s.seat_id, self.run_id, s.seat_no, s.persona_name, s.function_role,
@@ -411,15 +429,16 @@ class SwarmController:
         )
         await self._check_gates()
 
-        # 1.5. Pre-Mortem
-        self.set_state("PREMORTEM")
-        await self.phase_engine.run_premortem(
-            goal,
-            self.llm_caller,
-            self.capacity_map,
-            wait_for_user=self.interactive,
-        )
-        await self._check_gates()
+        # 1.5. Pre-Mortem (can be disabled for R2 ablation E-noPM)
+        if self.enable_premortem:
+            self.set_state("PREMORTEM")
+            await self.phase_engine.run_premortem(
+                goal,
+                self.llm_caller,
+                self.capacity_map,
+                wait_for_user=self.interactive,
+            )
+            await self._check_gates()
 
         # 2. Diverge (real blind independent LLM proposals per seat)
         self.set_state("DIVERGE")
@@ -431,15 +450,24 @@ class SwarmController:
         clusters = self.phase_engine.execute_clustering()
         await self._check_gates()
 
-        # 4. Critique (family-exclusive real LLM critiques)
-        self.set_state("CRITIQUE")
-        await self.phase_engine.execute_critique_llm(self.llm_caller, pause_gate=self._pause_gate)
-        await self._check_gates()
+        # 4. Critique & 5. Vote (can be disabled for R2 ablation E-noCritique)
+        if self.enable_critique:
+            self.set_state("CRITIQUE")
+            await self.phase_engine.execute_critique_llm(self.llm_caller, pause_gate=self._pause_gate)
+            await self._check_gates()
 
-        # 5. Vote (reliability-weighted Condorcet / Borda + two-family veto audit)
-        self.set_state("VOTE")
-        tally = await self.phase_engine.execute_vote_llm(self.llm_caller, pause_gate=self._pause_gate)
-        await self._check_gates()
+            self.set_state("VOTE")
+            tally = await self.phase_engine.execute_vote_llm(self.llm_caller, pause_gate=self._pause_gate)
+            await self._check_gates()
+        else:
+            from types import SimpleNamespace
+            c_first = clusters[0].id if clusters else "cluster_1"
+            tally = SimpleNamespace(
+                winning_cluster_id=c_first,
+                agreement_score=100.0,
+                veto_audit=[],
+                skipped=True,
+            )
 
         # 6. Synthesize (real synthesizer LLM call addressing critiques & surface residual defeaters)
         self.set_state("SYNTHESIZE")
@@ -594,7 +622,12 @@ class SwarmController:
         """Runs Plan Review -> Contracting -> Real Coder/Tester Build -> L0..L2 & Mutation Gate -> Integrating."""
         await self._check_gates()
         self.set_state("PLAN_REVIEW")
-        self.cells = self.planner.plan_cells_from_synthesis(self.run_id, goal, synthesis)
+        self.cells = self.planner.plan_cells_from_synthesis(
+            self.run_id,
+            goal,
+            synthesis,
+            target_files=self.target_files,
+        )
 
         plan_md = f"Planned {len(self.cells)} verified build cells."
         dag = [{"id": c.cell_id, "deps": [], "write_set": c.write_set} for c in self.cells]
@@ -709,8 +742,27 @@ class SwarmController:
             )
 
             cand_id = f"cand_{cell.cell_id}_1"
-            proposal, authored_tests = await asyncio.gather(
-                cell_coder.propose_patch(
+            if self.enable_verify:
+                proposal, authored_tests = await asyncio.gather(
+                    cell_coder.propose_patch(
+                        cell_id=cell.cell_id,
+                        files=cell.write_set,
+                        contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
+                        round_no=1,
+                        run_id=self.run_id,
+                        existing_code=existing_code,
+                        goal=goal,
+                        max_context_chars=self.max_context_chars,
+                    ),
+                    cell_tester.author_tests(
+                        cell_id=cell.cell_id,
+                        contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
+                        round_no=1,
+                        run_id=self.run_id,
+                    ),
+                )
+            else:
+                proposal = await cell_coder.propose_patch(
                     cell_id=cell.cell_id,
                     files=cell.write_set,
                     contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
@@ -718,14 +770,9 @@ class SwarmController:
                     run_id=self.run_id,
                     existing_code=existing_code,
                     goal=goal,
-                ),
-                cell_tester.author_tests(
-                    cell_id=cell.cell_id,
-                    contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
-                    round_no=1,
-                    run_id=self.run_id,
-                ),
-            )
+                    max_context_chars=self.max_context_chars,
+                )
+                authored_tests = []
             exec_tests = [t for t in (cell.acceptance_tests or []) if "def test_" in t or "assert " in t]
             tests_for_verify = exec_tests or authored_tests
 
@@ -733,18 +780,25 @@ class SwarmController:
             patch_diff = str(proposal.get("patch_diff", ""))
             touched_files = list(proposal.get("files") or cell.write_set)
 
-            v_res = await asyncio.to_thread(
-                self.verifier.verify_candidate,
-                cand_id=cand_id,
-                patch_code=patch_code,
-                patch_diff=patch_diff,
-                touched_files=touched_files,
-                write_set=cell.write_set,
-                acceptance_tests=tests_for_verify,
-            )
+            if self.enable_verify:
+                v_res = await asyncio.to_thread(
+                    self.verifier.verify_candidate,
+                    cand_id=cand_id,
+                    patch_code=patch_code,
+                    patch_diff=patch_diff,
+                    touched_files=touched_files,
+                    write_set=cell.write_set,
+                    acceptance_tests=tests_for_verify,
+                )
+            else:
+                from types import SimpleNamespace
+                v_res = SimpleNamespace(
+                    passes_l2=True, l0_passed=True, l1_passed=True, l2_passed=True,
+                    touches_out_of_bounds=False, error_message=None,
+                )
 
             mutation_res = None
-            if v_res.passes_l2 and target_file.endswith(".py") and tests_for_verify:
+            if self.enable_verify and self.enable_mutation and v_res.passes_l2 and target_file.endswith(".py") and tests_for_verify:
                 named_tests = [(f"test_{i}", t) for i, t in enumerate(tests_for_verify)]
                 mutation_res = await asyncio.to_thread(
                     run_mutation_gate,

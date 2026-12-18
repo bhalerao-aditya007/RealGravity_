@@ -1,0 +1,11 @@
+task_id: task-37-circuit-breaker
+suite: easy
+category: algorithm
+difficulty: E
+family: circuit_breaker
+files:
+- cb_state.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

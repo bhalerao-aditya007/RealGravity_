@@ -1,0 +1,3 @@
+[workspace_roles]
+allowed = ["owner", "admin", "billing_admin", "member", "viewer"]
+billing_managers = ["owner", "billing_admin"]

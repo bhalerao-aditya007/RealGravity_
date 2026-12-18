@@ -1,0 +1,43 @@
+rubric_id: D02
+task_id: dec-02-cache-stampede
+suite: decision
+title: Singleflight Cache Stampede Protection & SWR
+files:
+  - stampede_cache.py
+constraints:
+  - id: D02-C1
+    description: Implements singleflight inflight tracking with threading.Event or equivalent wait primitive.
+    required: true
+    weight: 2.5
+    regex_anchors:
+      - "_inflight|inflight"
+      - "threading\\.Event|Event\\("
+  - id: D02-C2
+    description: Always clears inflight slot in a finally block so failed loads never wedge the key.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "finally:"
+      - "event\\.set\\(\\)"
+  - id: D02-C3
+    description: Supports stale-while-revalidate serving stale value while refreshing on background thread.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "stale_until"
+      - "stale_hits"
+      - "threading\\.Thread|Thread\\("
+  - id: D02-C4
+    description: Guards writes with a per-key generation/epoch counter to prevent stale overwrite after invalidation.
+    required: true
+    weight: 2.5
+    regex_anchors:
+      - "generation|_generations|epoch"
+      - "suppressed_stale_writes"
+  - id: D02-C5
+    description: Tracks cache telemetry (hits, stale_hits, misses, coalesced, loads, suppressed_stale_writes).
+    required: true
+    weight: 1.0
+    regex_anchors:
+      - "coalesced"
+      - "loads"

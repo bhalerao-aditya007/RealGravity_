@@ -1,0 +1,47 @@
+rubric_id: D04
+task_id: dec-04-expand-contract-migration
+suite: decision
+title: Zero-Downtime Expand/Contract SQLite Migration
+files:
+  - migration.py
+constraints:
+  - id: D04-C1
+    description: Expands schema additively using ALTER TABLE ADD COLUMN without dropping v1 columns.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "ALTER\\s+TABLE\\s+users\\s+ADD\\s+COLUMN"
+      - "first_name"
+      - "last_name"
+      - "email_normalized"
+  - id: D04-C2
+    description: Installs SQLite triggers to synchronize raw SQL v1 INSERT/UPDATE writes into v2 columns.
+    required: true
+    weight: 2.5
+    regex_anchors:
+      - "CREATE\\s+TRIGGER"
+      - "AFTER\\s+INSERT"
+      - "AFTER\\s+UPDATE"
+  - id: D04-C3
+    description: Implements batched idempotent backfill with conditional update guard.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "batch_size"
+      - "LIMIT\\s+\\?"
+      - "IS\\s+NULL"
+  - id: D04-C4
+    description: Verifies v1/v2 parity and refuses contract() with RuntimeError if parity fails.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "verify_parity"
+      - "RuntimeError"
+  - id: D04-C5
+    description: Atomically rebuilds users table to v2-only schema during contract().
+    required: true
+    weight: 1.5
+    regex_anchors:
+      - "BEGIN\\s+IMMEDIATE"
+      - "RENAME\\s+TO\\s+users"
+      - "DROP\\s+TRIGGER"

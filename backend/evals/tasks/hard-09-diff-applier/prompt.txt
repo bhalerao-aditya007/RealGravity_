@@ -1,0 +1,29 @@
+Implement a unified-diff applier in `diff_apply.py` with the following API:
+
+- `class PatchConflictError(ValueError)`:
+  - Constructor: `PatchConflictError(path: str, hunk_index: int, reason: str)`
+  - Attributes: `path: str`, `hunk_index: int`, `reason: str`
+
+- `def apply_unified_diff(files: dict[str, str], diff_text: str, *, max_fuzz: int = 3, max_offset: int = 50) -> dict[str, str]`:
+  - Pure function: must NOT mutate the input `files` dict. Returns a new `dict[str, str]`.
+  - An empty or whitespace-only `diff_text` returns a shallow copy of `files`.
+  - Supports git and plain unified diff headers:
+    - `diff --git a/<old> b/<new>`
+    - `rename from <old>` / `rename to <new>` (both pure renames with no hunks and renames with hunks)
+    - `new file mode ...` / `deleted file mode ...` / `index ...` / `similarity index ...`
+    - `--- a/<old>` (or `--- /dev/null` for new files)
+    - `+++ b/<new>` (or `+++ /dev/null` for deleted files)
+    - `@@ -old_start[,old_count] +new_start[,new_count] @@[ optional heading]` (including single-line form `@@ -1 +1 @@`)
+  - Supports line endings:
+    - Handles diffs that themselves use LF (`\n`) or CRLF (`\r\n`).
+    - Preserves the target file's existing line ending style (CRLF stays CRLF even when the diff uses LF; LF stays LF).
+  - Supports `\ No newline at end of file` markers for both the old and new sides (adding a trailing newline, removing one, preserving missing trailing newline, and creating a new file without a trailing newline).
+  - Supports fuzz and line-number offsets:
+    - For each hunk, search outward from `old_start` by offset `0, -1, +1, -2, +2, ...` up to `±max_offset`.
+    - First prefer exact context matches (`fuzz = 0`), then try trimming up to `fuzz` leading and/or trailing context lines (`1 <= fuzz <= max_fuzz`). Never trim `-` or `+` lines. Never match a previously already-patched region that overlaps earlier hunks in the same file.
+  - Conflict detection — raise `PatchConflictError(path, hunk_index, reason)` when:
+    - Modifying, deleting, or renaming from a file that does not exist in `files`.
+    - Creating a new file (`--- /dev/null`) that already exists.
+    - Renaming to a target path that already exists (unless it is the same path or being moved/deleted away in the same diff).
+    - A hunk cannot be matched within `max_offset` and `max_fuzz`.
+    - Hunk line counts do not match the `@@` header.

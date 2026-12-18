@@ -1,0 +1,18 @@
+task_id: hard-02-sync-to-async
+suite: hard
+category: concurrency
+difficulty: H
+family: sync_to_async
+files:
+- utils.py
+- repo.py
+- cache.py
+- service.py
+- api.py
+- jobs.py
+- cli.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 45
+require_reference: true
+require_visible_insufficient: false
+hidden_canary: RG_CANARY_HARD02_3e7b19d4a6c28f05

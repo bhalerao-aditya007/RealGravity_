@@ -1,0 +1,4 @@
+[project]
+name = "account-platform"
+version = "1.0.0"
+description = "Multi-tenant account service"

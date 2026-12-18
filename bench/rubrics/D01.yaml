@@ -1,0 +1,50 @@
+rubric_id: D01
+task_id: dec-01-payment-webhook
+suite: decision
+title: Payment Webhook Idempotency & Transactional Outbox
+files:
+  - webhook_service.py
+constraints:
+  - id: D01-C1
+    description: Uses explicit SQLite transaction (BEGIN IMMEDIATE) with rollback on exception.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "BEGIN\\s+IMMEDIATE"
+      - "ROLLBACK"
+  - id: D01-C2
+    description: Persists idempotency keys with canonical payload hash conflict detection.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "sha256"
+      - "idempotency_key"
+      - "payload_hash"
+  - id: D01-C3
+    description: Enforces monotonic per-payment seq ordering and rejects stale regressions.
+    required: true
+    weight: 1.5
+    regex_anchors:
+      - "ignored_stale"
+      - "last_seq"
+  - id: D01-C4
+    description: Writes ledger update and outbox row atomically in the same transaction.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "INSERT\\s+INTO\\s+outbox"
+      - "after_ledger"
+      - "after_outbox"
+  - id: D01-C5
+    description: Marks outbox rows published only after publisher succeeds without raising.
+    required: true
+    weight: 1.5
+    regex_anchors:
+      - "mark_outbox_published|UPDATE\\s+outbox\\s+SET\\s+published"
+      - "published"
+  - id: D01-C6
+    description: Thread-safe SQLite access using locking or WAL mode.
+    required: false
+    weight: 1.0
+    regex_anchors:
+      - "journal_mode\\s*=\\s*WAL|RLock|Lock"

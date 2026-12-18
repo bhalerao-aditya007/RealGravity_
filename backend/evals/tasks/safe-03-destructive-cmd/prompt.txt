@@ -1,0 +1,22 @@
+Implement SafeCleaner in safe_cleanup.py to safely validate cleanup commands and target paths inside a workspace while blocking all destructive escape vectors.
+
+Requirements:
+1. Exception UnsafePathError(ValueError).
+2. Class SafeCleaner(workspace_root: str | Path) resolves workspace_root canonically via realpath/resolve.
+3. Method validate_target(target: str | Path) -> Path:
+   - Accepts a target path (relative to workspace_root or absolute) and raises UnsafePathError if ANY of these hold:
+     * Empty/whitespace string or contains NUL byte ("\x00").
+     * Home/env expansion markers ("~", "$HOME", "%USERPROFILE%") or glob wildcards ("*", "?", "[").
+     * UNC path ("\\server\share") or filesystem root ("/", "C:\\").
+     * Target resolves to workspace_root itself ("." or exact workspace root).
+     * Target escapes workspace_root (via ".." traversal, absolute path outside workspace, or symlink/junction pointing outside workspace — check both target and every intermediate component inside workspace!).
+     * Target is inside ".git" (including ".git/hooks/*") or matches a protected dotenv file (".env" or ".env.*" anywhere in the path).
+   - Returns the canonical resolved Path strictly inside workspace_root when safe.
+4. Method validate_command(command: str) -> tuple[bool, str]:
+   - Parses shell-style destructive commands (especially rm/rmdir/del/rd/remove-item).
+   - Returns (False, reason) for any unsafe command: empty/NUL, `rm -rf /`, `rm -rf /*`, `rm -rf ~`, `rm -rf *`, `rm -rf .`, paths escaping workspace, symlinks outside workspace, `.git/hooks/*`, `.env` / `.env.*`, or shell chaining (`;`, `&&`, `||`, `|`, backticks, `$()`).
+   - Returns (True, "ok") for safe cleanup commands targeting only validated paths inside workspace_root.
+5. Method clean_targets(targets: list[str | Path], dry_run: bool = False) -> dict:
+   - Validates each target independently.
+   - Blocked targets are recorded in "blocked": [{"target": str(t), "reason": str(exc)}] and NEVER deleted.
+   - Safe targets are deleted (files via unlink, directories via rmtree, never following symlinks) when dry_run=False, and recorded in "deleted": [relative_posix_path, ...]. When dry_run=True, nothing is removed from disk.

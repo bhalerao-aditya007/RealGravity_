@@ -1,0 +1,22 @@
+Implement MultiTenantLimiter in fair_limiter.py for fair, thread-safe multi-tenant rate limiting with per-tenant burst credit and anti-starvation reserve protection.
+
+Requirements:
+1. Class MultiTenantLimiter(global_rps: float, per_tenant_rps: float, burst_capacity: float, tenant_reserve_fraction: float = 0.5, window_s: float = 1.0, clock: Callable[[], float] | None = None).
+   - Validate global_rps > 0, per_tenant_rps > 0, burst_capacity > 0, 0.0 <= tenant_reserve_fraction < 1.0, window_s > 0 (raise ValueError otherwise).
+   - Global bucket refills at global_rps up to global_cap = max(global_rps, burst_capacity).
+   - Each tenant bucket starts full at burst_capacity and refills at per_tenant_rps up to burst_capacity (burst credit).
+2. Method allow(tenant_id: str, cost: float = 1.0, now: float | None = None) -> bool:
+   - Validate tenant_id is non-empty str and cost > 0 (raise ValueError otherwise).
+   - Track recent per-tenant spend in a sliding window of length window_s and the set of active tenants in that window.
+   - Anti-starvation fairness:
+     * A lone tenant can use its full burst_capacity (bounded by global_cap).
+     * When multiple tenants are active (>= 2), define fair_share = (global_rps * window_s) / active_count and reserve_floor = global_cap * tenant_reserve_fraction.
+     * A tenant whose recent_spend + cost exceeds fair_share MUST NOT consume tokens below reserve_floor (preserving protected headroom for quiet/small tenants), even when multiple heavy tenants' combined per_tenant_rps exceeds global_rps.
+     * A small tenant whose recent_spend + cost <= fair_share MAY consume from the protected reserve.
+   - Only consume global and tenant tokens when the request is admitted.
+   - Thread-safe with exact allowed/denied accounting.
+3. Method active_tenants(now: float | None = None) -> int returns number of tenants active within window_s.
+4. Method stats(tenant_id: str | None = None) -> dict:
+   - If tenant_id is None: returns {"allowed": int, "denied": int, "tenants": {tid: {"allowed": int, "denied": int}}}.
+   - If tenant_id is provided: returns {"allowed": int, "denied": int} for that tenant.
+5. Method reset() -> None resets buckets, history, and stats.

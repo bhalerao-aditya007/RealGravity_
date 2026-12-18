@@ -1,0 +1,12 @@
+task_id: hard-01-raft-lite
+suite: hard
+category: distributed_systems
+difficulty: H
+family: raft_consensus
+files:
+- node.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 60
+require_reference: true
+require_visible_insufficient: false
+hidden_canary: RG_CANARY_HARD01_9a4f2c81e7b03d56

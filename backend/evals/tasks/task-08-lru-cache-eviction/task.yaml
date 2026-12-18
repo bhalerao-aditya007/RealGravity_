@@ -1,0 +1,11 @@
+task_id: task-08-lru-cache-eviction
+suite: easy
+category: bugfix
+difficulty: M
+family: cache_eviction
+files:
+- lru_cache.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

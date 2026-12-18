@@ -1,0 +1,11 @@
+task_id: task-26-pool-eviction
+suite: easy
+category: bugfix
+difficulty: M
+family: pool_eviction
+files:
+- pool_mod.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

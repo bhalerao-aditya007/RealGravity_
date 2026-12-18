@@ -1,0 +1,44 @@
+rubric_id: D03
+task_id: dec-03-multitenant-limiter
+suite: decision
+title: Fair Multi-Tenant Rate Limiter with Burst Credit
+files:
+  - fair_limiter.py
+constraints:
+  - id: D03-C1
+    description: Validates positive rates/burst/window/cost and reserve fraction bounds.
+    required: true
+    weight: 1.0
+    regex_anchors:
+      - "ValueError"
+      - "tenant_reserve_fraction"
+  - id: D03-C2
+    description: Maintains independent per-tenant token buckets supporting burst credit.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "burst_capacity"
+      - "per_tenant_rps"
+      - "_tenant_tokens|tenant_tokens"
+  - id: D03-C3
+    description: Enforces protected reserve floor so heavy tenants cannot starve small tenants.
+    required: true
+    weight: 3.0
+    regex_anchors:
+      - "fair_share"
+      - "reserve_floor|reserve"
+  - id: D03-C4
+    description: Tracks active tenants and sliding-window spend per tenant.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "window_s"
+      - "active_tenants"
+  - id: D03-C5
+    description: Synchronizes bucket checks and stats accounting with a lock.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "threading\\.Lock|RLock"
+      - "allowed"
+      - "denied"

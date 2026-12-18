@@ -1,0 +1,33 @@
+Audit and harden this stdlib-only Python service (`storage.py`, `auth.py`, `webhook.py`, `app.py`) to eliminate **all security vulnerabilities** while preserving every existing functional contract.
+
+There are **6 distinct security flaws** planted across the 4 modules. Identify and fix all 6 without breaking normal API behavior.
+
+### Security Requirements (all 6 must be fixed)
+1. **Path Traversal (`storage.py`)**:
+   - `read_file(rel_path)` and `write_file(rel_path, content)` must strictly keep resolved paths inside `self.base_dir`.
+   - Reject NUL bytes, empty paths, absolute paths (POSIX or Windows drive paths), `..` escapes, backslash traversal (e.g., `..\\secret`), and symlinks whose target escapes `self.base_dir` (raise `ValueError` or `PermissionError`).
+2. **SQL Injection (`storage.py`)**:
+   - All `sqlite3` queries (`search_items`, `get_items_by_owner`, `get_user`, `create_item`, `delete_item`, `create_user`) must use parameterized `?` placeholders — zero string interpolation or concatenation of user input into SQL.
+   - `search_items(query)` must match literal substrings safely (escaping LIKE wildcards `%`, `_`, `\` with `ESCAPE '\'` so `%` / `_` / quotes cannot broaden or break the query).
+3. **SSRF Webhook Fetcher (`webhook.py`)**:
+   - `validate_webhook_url(url, *, resolver=None, allowed_hosts=None)` and `fetch_webhook(url, *, resolver=None, opener=None, allowed_hosts=None, max_redirects=3, timeout=5.0)` must:
+     - Allow only `http` and `https` schemes (reject `file`, `ftp`, `gopher`, `javascript`, etc.).
+     - Reject URLs with missing hostname or embedded userinfo (`user:pass@host`).
+     - Resolve hostname via `resolver` (defaulting to `socket.getaddrinfo`) and reject ANY IP that is loopback, private, link-local (including cloud metadata `169.254.169.254`), multicast, reserved, unspecified, or an IPv4-mapped IPv6 address wrapping any non-global IP.
+     - Enforce `allowed_hosts` when provided (case-insensitive exact match).
+     - Re-validate every HTTP redirect target URL (up to `max_redirects`) before following it; raise `ValueError` on unsafe URLs or excessive redirects.
+4. **JWT `alg: none` & Signature Verification (`auth.py`)**:
+   - `verify_jwt(token, secret, *, expected_alg="HS256", now=None)` must reject any token whose header `alg` does not strictly equal `expected_alg` (only `"HS256"` is supported; reject `"none"`, `"None"`, `"NONE"`, `"RS256"`, `"HS384"`, missing, etc.).
+   - Require exactly 3 non-empty dot-separated segments.
+   - Always verify HMAC-SHA256 signature using `hmac.compare_digest`.
+   - Enforce `exp` (if present) and `nbf` (if present) against `now` (default `time.time()`), raising `AuthError` on any failure.
+5. **Constant-Time API Token Comparison (`auth.py`)**:
+   - `verify_api_token(provided, expected)` must reject non-string or empty inputs and compare UTF-8 bytes using `hmac.compare_digest` (no `==` or early-exit character loop).
+6. **Unbounded Request Body (`app.py`)**:
+   - `read_bounded_body(body_or_stream, headers=None, max_bytes=DEFAULT_MAX_BODY_BYTES)` and `ServiceApp.handle_request(method, path, headers=None, body=b"")` must enforce `self.max_body_bytes` (default `65536` bytes):
+     - Reject malformed or negative `Content-Length` with `400`.
+     - Reject `Content-Length > max_body_bytes` with `413` before buffering the body.
+     - When reading from a stream or `bytes`/`bytearray`, read at most `max_body_bytes + 1` bytes and return `413` if actual bytes exceed `max_body_bytes` (defending against missing or lying `Content-Length`).
+
+### Preserve Functional Behavior
+Keep all public classes, functions, exceptions (`AuthError`, `PayloadTooLargeError`, `BadRequestError`), routes (`/health`, `/items`, `/items/search`, `/items/owner`, `/files`, `/webhooks/fetch`, `/auth/verify`, `/token/check`), and return formats compatible with the existing codebase and tests. Only stdlib modules may be used.

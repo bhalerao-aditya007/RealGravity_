@@ -1,0 +1,11 @@
+task_id: dec-05-offline-sync-crdt
+suite: decision
+category: distributed_systems
+difficulty: H
+family: offline_sync_crdt
+files:
+- notes_crdt.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 30
+require_reference: true
+require_visible_insufficient: false

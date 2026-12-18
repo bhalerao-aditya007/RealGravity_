@@ -1,0 +1,11 @@
+task_id: task-31-ttl-cache
+suite: easy
+category: algorithm
+difficulty: E
+family: ttl_cache
+files:
+- ttl_cache.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

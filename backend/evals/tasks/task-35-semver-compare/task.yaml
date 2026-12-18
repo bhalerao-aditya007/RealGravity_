@@ -1,0 +1,11 @@
+task_id: task-35-semver-compare
+suite: easy
+category: algorithm
+difficulty: E
+family: semver
+files:
+- semver.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

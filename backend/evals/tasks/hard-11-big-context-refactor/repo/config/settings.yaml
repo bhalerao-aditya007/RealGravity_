@@ -1,0 +1,3 @@
+account:
+  default_tier: free
+  require_verified_owner: true

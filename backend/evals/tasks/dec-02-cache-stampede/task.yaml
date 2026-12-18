@@ -1,0 +1,11 @@
+task_id: dec-02-cache-stampede
+suite: decision
+category: concurrency
+difficulty: H
+family: cache_stampede
+files:
+- stampede_cache.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 30
+require_reference: true
+require_visible_insufficient: false

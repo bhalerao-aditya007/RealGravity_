@@ -9,6 +9,24 @@ from ..bus import SwarmMessage
 from ...gateway.schema_guard import CoderPatchSchema, call_with_schema
 
 
+def _apply_search_replace(existing: str, raw: str) -> str:
+    """Apply <<<SEARCH / === / >>>REPLACE blocks without rewriting entire large files."""
+    blocks = re.findall(
+        r"<<<SEARCH\r?\n(.*?)\r?\n===\r?\n(.*?)\r?\n>>>REPLACE",
+        raw,
+        re.DOTALL,
+    )
+    if not blocks:
+        return ""
+    updated = existing
+    applied = 0
+    for old, new in blocks:
+        if old in updated:
+            updated = updated.replace(old, new, 1)
+            applied += 1
+    return updated if applied > 0 else ""
+
+
 class CoderAgent(BaseAgent):
     async def propose_patch(
         self,
@@ -19,29 +37,42 @@ class CoderAgent(BaseAgent):
         run_id: str = "run_0",
         existing_code: str = "",
         goal: str = "",
+        max_context_chars: int = 48000,
     ) -> Dict[str, Any]:
         target_file = files[0] if files else "solution.py"
+        line_count = len(existing_code.splitlines())
+        use_patch_blocks = line_count > 300
+        # Avoid silent truncation (P0-1): send full file up to max_context_chars.
+        context_snippet = existing_code if len(existing_code) <= max_context_chars else existing_code[:max_context_chars]
+        if use_patch_blocks:
+            sys_prompt = (
+                "ROLE: coder in a verified-patch swarm. Edit ONLY files in write-set. "
+                "This file exceeds 300 lines; emit targeted edits using:\n"
+                "<<<SEARCH\n<exact existing lines>\n===\n<replacement lines>\n>>>REPLACE\n"
+                'Respond ONLY as JSON: {"code": "<one or more SEARCH/REPLACE blocks>", "reason": "<concise rationale>"}'
+            )
+            max_tok = 3200
+        else:
+            sys_prompt = (
+                "ROLE: coder in a verified-patch swarm. Edit ONLY files in write-set. "
+                'Respond ONLY as JSON: {"code": "<full updated file source>", "reason": "<concise rationale>"}'
+            )
+            max_tok = 3200
         prompt = {
             "alias": "code",
             "role": "coder",
             "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "ROLE: coder in a verified-patch swarm. Edit ONLY files in write-set. "
-                        'Respond ONLY as JSON: {"code": "<full updated file source>", "reason": "<concise rationale>"}'
-                    ),
-                },
+                {"role": "system", "content": sys_prompt},
                 {
                     "role": "user",
                     "content": (
                         f"Goal: {goal}\nCell: {cell_id}\nTarget file: {target_file}\n"
                         f"Contract: {json.dumps(contract_spec)}\n"
-                        f"Existing content:\n```\n{existing_code[:3000]}\n```"
+                        f"Existing content ({line_count} lines):\n```\n{context_snippet}\n```"
                     ),
                 },
             ],
-            "max_tokens": 1800,
+            "max_tokens": max_tok,
         }
         code_text = ""
         reason = f"Implements contract for {cell_id}"
@@ -62,6 +93,11 @@ class CoderAgent(BaseAgent):
             if code_text.startswith("```"):
                 code_text = re.sub(r"^```[a-zA-Z0-9_-]*\s*\n?", "", code_text)
                 code_text = re.sub(r"\n?```\s*$", "", code_text).strip()
+
+        if use_patch_blocks and "<<<SEARCH" in code_text:
+            patched = _apply_search_replace(existing_code, code_text)
+            if patched:
+                code_text = patched
 
         diff_lines = list(
             difflib.unified_diff(

@@ -1,0 +1,11 @@
+task_id: task-06-path-traversal
+suite: easy
+category: security
+difficulty: M
+family: path_traversal
+files:
+- safe_path.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

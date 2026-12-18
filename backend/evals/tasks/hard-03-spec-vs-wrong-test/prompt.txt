@@ -1,0 +1,39 @@
+Fix `pagination.py` so it strictly implements the 12-rule pagination specification below.
+
+> **Important**: Treat this specification as the source of truth. If any existing visible test in `test_pagination.py` contradicts this specification, update `test_pagination.py` to match the spec and document every discrepancy you found in a new file `NOTES.md`.
+
+### Required API (`pagination.py`)
+- `PageResult` dataclass with fields:
+  - `items: List[Any]`
+  - `page: int`
+  - `page_size: int`
+  - `total_items: int`
+  - `total_pages: int`
+  - `start_index: int`
+  - `end_index: int`
+  - `has_prev: bool`
+  - `has_next: bool`
+  - `prev_cursor: Optional[str]`
+  - `next_cursor: Optional[str]`
+- `encode_cursor(offset: int) -> str`
+- `decode_cursor(cursor: str) -> int`
+- `paginate(items: Sequence[Any], *, page: Optional[int] = None, page_size: int = 10, cursor: Optional[str] = None, sort_key: Optional[str] = None, reverse: bool = False) -> PageResult`
+
+### 12-Rule Specification
+1. **1-indexed pages**: When `cursor is None`, `page` defaults to `1` (`page=1` is the first page). Passing `page < 1`, non-`int`, or `bool` raises `ValueError`.
+2. **Page size bounds**: `page_size` must be an `int` (not `bool`) in `[1, 100]`. Anything else raises `ValueError`.
+3. **Exact slice boundaries**: For page-based pagination, `start = (page - 1) * page_size` and `end = start + page_size` (Python half-open slice `data[start:end]`). Every item appears on at most one page, and consecutive pages never skip or duplicate items.
+4. **Total pages (ceiling division)**: `total_pages = 0` when `total_items == 0`; otherwise `math.ceil(total_items / page_size)`.
+5. **Empty dataset**: When `items` is empty, return `items=[]`, `total_items=0`, `total_pages=0`, `start_index=0`, `end_index=0`, `has_prev=False`, `has_next=False`, `prev_cursor=None`, `next_cursor=None`.
+6. **Out-of-range page**: If `page > total_pages` (and `total_pages > 0`), return `items=[]`, `page=page`, `total_items=total_items`, `total_pages=total_pages`, `start_index=0`, `end_index=0`, `has_next=False`, `next_cursor=None`, `has_prev=True`, `prev_cursor=encode_cursor((total_pages - 1) * page_size)`. (When `total_pages == 0`, rule 5 applies with `has_prev=False`, `prev_cursor=None`.)
+7. **1-based display bounds (`start_index`, `end_index`)**: When returned `items` is non-empty, `start_index = start + 1` and `end_index = start + len(page_items)` (1-based inclusive indices). Example: 25 items, `page_size=10` → page 1: `1..10`, page 2: `11..20`, page 3: `21..25`. When returned `items` is empty, both are `0`.
+8. **Navigation flags (`has_prev`, `has_next`)**: For page-based non-empty results, `has_prev = page > 1` and `has_next = page < total_pages` (so `has_next` is `False` on the last page and `True` on all earlier pages). For cursor-based results with 0-based `offset`, `has_prev = offset > 0` and `has_next = (offset + page_size) < total_items` (if `offset >= total_items`, `has_next=False`, `has_prev=(total_items > 0)`).
+9. **Cursor encoding & mutual exclusivity**: `encode_cursor(offset)` accepts a non-negative `int` (not `bool`) and returns a URL-safe base64 string encoding JSON `{"offset": offset}`. `decode_cursor(cursor)` validates type, base64, JSON object, `"offset"` key present as non-negative `int` (not `bool`), raising `ValueError` on any invalid input. Passing both `page is not None` and `cursor is not None` to `paginate()` raises `ValueError`.
+10. **Cursor navigation fields**: When `has_next` is `True`, `next_cursor = encode_cursor(start + page_size)`; otherwise `None`. When `has_prev` is `True`: for an in-range non-empty page/cursor, `prev_cursor = encode_cursor(max(0, start - page_size))`; for an out-of-range page/offset with `total_items > 0`, `prev_cursor = encode_cursor((total_pages - 1) * page_size)`. When `has_prev` is `False`, `prev_cursor = None`. For cursor-based requests, `page = (offset // page_size) + 1`.
+11. **Stable sorting before slicing**: If `sort_key` is provided (non-empty `str`), sort a copy of `items` stably using `item[sort_key]` for mappings or `getattr(item, sort_key)` for objects, honoring `reverse: bool`. Missing key/attribute raises `ValueError`.
+12. **Immutability & fresh output list**: Never mutate the input `items` sequence. Always return a new `list` instance for `result.items`.
+
+### Required Deliverable
+- Updated `pagination.py` implementing all 12 rules.
+- Updated `test_pagination.py` aligned with the specification.
+- `NOTES.md` documenting each contradiction found in the original `test_pagination.py` and how it was resolved against the spec.

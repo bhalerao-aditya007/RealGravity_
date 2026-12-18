@@ -1,0 +1,10 @@
+task_id: task-01-add-func
+suite: easy
+category: feature
+difficulty: E
+family: arithmetic
+files: []
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

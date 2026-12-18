@@ -1,0 +1,41 @@
+Implement a backtracking SemVer 2.0.0 dependency resolver in `resolver.py` with the following API:
+
+- `class ResolutionError(ValueError)`:
+  - Attributes:
+    - `package: str` — the package on which resolution failed.
+    - `conflicting_constraints: tuple[tuple[str, str], ...]` — tuple of `(requester, spec)` pairs explaining the conflict.
+      - Root requesters are formatted as `"<root>"`.
+      - Package requesters are formatted as `f"{pkg}@{ver}"`.
+      - When two constraints on `package` are mutually incompatible (each alone matches at least one version in `registry[package]`, while their intersection is empty), report a minimal conflicting pair `((req1, spec1), (req2, spec2))`.
+      - When a single constraint alone matches no version in `registry[package]` (or `package` is missing from `registry`), report `((req, spec),)`.
+
+- `def parse_version(version: str) -> tuple[int, int, int, tuple[str | int, ...], str]`:
+  - Parses strict SemVer 2.0.0 strings `MAJOR.MINOR.PATCH[-prerelease][+build]` (no leading zeros on numeric MAJOR/MINOR/PATCH or numeric prerelease identifiers).
+  - Returns `(major, minor, patch, prerelease_tuple, build_str)` where numeric prerelease identifiers are `int` and alphanumeric identifiers are `str`.
+  - Raises `ValueError` on invalid versions.
+
+- `def compare_versions(a: str, b: str) -> int`:
+  - Returns `-1` if `a < b`, `0` if `a == b`, `1` if `a > b` according to SemVer 2.0.0 precedence (build metadata ignored; prerelease < release; dot-separated identifiers compared numerically when both numeric, numeric < non-numeric, ASCII order when both non-numeric, shorter prefix < longer).
+
+- `def matches_constraint(version: str, spec: str) -> bool`:
+  - Evaluates comma- and/or whitespace-separated AND-conjunction of comparators (an empty spec or `*` matches any non-prerelease version).
+  - Supported comparators:
+    - `==X.Y.Z[-pre]`, `=X.Y.Z[-pre]`, or bare `X.Y.Z[-pre]` (exact match ignoring build metadata)
+    - `!=X.Y.Z[-pre]` (not equal ignoring build metadata)
+    - `>=`, `>`, `<=`, `<`
+    - `^X.Y.Z[-pre]` (caret range):
+      - `major > 0`: `>=X.Y.Z[-pre], <(X+1).0.0`
+      - `major == 0, minor > 0`: `>=0.Y.Z[-pre], <0.(Y+1).0`
+      - `major == 0, minor == 0`: `>=0.0.Z[-pre], <0.0.(Z+1)`
+    - `~X.Y.Z[-pre]` (tilde range):
+      - `>=X.Y.Z[-pre], <X.(Y+1).0`
+  - Prerelease rule (npm/SemVer range semantics):
+    - A prerelease version matches a range ONLY if at least one non-`!=` comparator in the spec explicitly contains a prerelease tag on the exact same `(major, minor, patch)` tuple.
+    - All comparators in the conjunction must still evaluate to true.
+
+- `def resolve(registry: dict[str, dict[str, dict[str, str]]], requirements: dict[str, str]) -> dict[str, str]`:
+  - `registry` maps `package -> version -> {dep_package: constraint_spec}`.
+  - Returns `{package: chosen_version}` containing exactly the packages reachable from `requirements` (no unreachable packages).
+  - Uses backtracking to handle diamond dependencies, downgrades, and cyclic dependencies (when a cycle revisits an already-selected package, verify the newly added constraint against the selected version without infinite recursion).
+  - Prefers higher compatible SemVer versions when multiple solutions exist.
+  - Raises `ResolutionError` when unsatisfiable, with a minimal conflicting pair explanation whenever two constraints on `package` conflict.

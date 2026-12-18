@@ -1,0 +1,13 @@
+task_id: task-19-multifile-service
+suite: easy
+category: refactor
+difficulty: M
+family: multifile_service
+files:
+- pkg_service/__init__.py
+- pkg_service/repo.py
+- pkg_service/service.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

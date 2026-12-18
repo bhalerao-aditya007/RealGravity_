@@ -1,0 +1,11 @@
+task_id: task-30-env-interpolate
+suite: easy
+category: feature
+difficulty: E
+family: env_interp
+files:
+- env_interp.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

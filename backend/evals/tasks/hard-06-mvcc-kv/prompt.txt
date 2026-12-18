@@ -1,0 +1,33 @@
+Implement an in-memory, thread-safe MVCC (Multi-Version Concurrency Control) key-value store with Snapshot Isolation in `mvcc.py`.
+
+Required public API in `mvcc.py`:
+- `class TransactionError(Exception)`: base exception for invalid operations on inactive (already committed or aborted) transactions.
+- `class SerializationError(TransactionError)`: raised on `commit()` when first-committer-wins detects a write-write conflict.
+- `class MVCCStore`:
+  - `begin(self) -> Transaction`: starts a new transaction whose snapshot sees all commits with `commit_ts <= snapshot_ts` and no commits after `begin()`.
+  - `gc(self) -> int`: garbage-collects obsolete version entries (including obsolete tombstones) that cannot be observed by any active or future transaction, returning the count of removed version entries.
+    - Let `horizon = min(t.snapshot_ts for t in active_txns)` if any transaction is active, else the latest commit timestamp.
+    - For each key, retain all versions with `commit_ts > horizon`, plus the single latest version with `commit_ts <= horizon` (except if that version is a tombstone, it may also be removed since no active or future transaction needs to see it). Remove all strictly older versions.
+  - `version_count(self, key: Optional[str] = None) -> int`: returns the number of stored version entries (including tombstones) for `key`, or across all keys if `key is None`.
+  - `active_transaction_count(self) -> int`: returns the number of currently active transactions.
+- `class Transaction`:
+  - Properties: `snapshot_ts -> int`, `active -> bool`.
+  - `get(self, key: str, default: Any = None) -> Any`: reads own buffered write/delete first; otherwise reads the latest committed version with `commit_ts <= snapshot_ts` (returning `default` if absent or deleted). Raises `TransactionError` if inactive.
+  - `exists(self, key: str) -> bool`: returns `True` if `key` is live in this transaction's view (distinguishing a stored `None` value from a missing/deleted key). Raises `TransactionError` if inactive.
+  - `put(self, key: str, value: Any) -> None`: buffers a write in the transaction's local write set (not visible to other transactions until `commit()`). Raises `TransactionError` if inactive.
+  - `delete(self, key: str) -> None`: buffers a tombstone deletion in the transaction's local write set (participates in conflict detection). Raises `TransactionError` if inactive.
+  - `scan(self, prefix: str = "") -> dict[str, Any]`: returns a dict of all live key-value pairs with keys starting with `prefix` in this transaction's view. Raises `TransactionError` if inactive.
+  - `commit(self) -> int`: atomically commits buffered writes under Snapshot Isolation with **first-committer-wins**:
+    - Raises `TransactionError` if inactive.
+    - Read-only transactions (empty write set) never conflict, do not bump the commit timestamp, and return `self.snapshot_ts`.
+    - For any key in the write set (including deletes and same-value overwrites), if any committed version (including tombstones) exists with `commit_ts > self.snapshot_ts`, mark the transaction inactive/aborted, apply NO writes (all-or-nothing atomicity), and raise `SerializationError`.
+    - Otherwise assign a new monotonically increasing `commit_ts`, append versions for all keys in the write set, mark the transaction inactive/committed, and return `commit_ts`.
+  - `abort(self) -> None`: discards buffered writes and marks the transaction inactive. Raises `TransactionError` if inactive.
+  - Context manager (`__enter__` / `__exit__`): returns `self`; on exit, if still active, aborts on exception or commits otherwise.
+
+Isolation semantics:
+- **Snapshot isolation & repeatable read**: repeated `get`, `exists`, and `scan` calls within an active transaction observe the same snapshot regardless of concurrent commits.
+- **Lost update forbidden**: concurrent read-modify-write transactions touching the same key conflict; the second committer raises `SerializationError`.
+- **Write skew allowed**: concurrent transactions with disjoint write sets commit successfully even when each reads the key the other modifies.
+- **Read-your-own-writes**: uncommitted `put`/`delete` calls are visible immediately inside the same transaction and invisible to others until commit.
+- **Thread safety**: concurrent operations on `MVCCStore` and its transactions must be synchronized safely.

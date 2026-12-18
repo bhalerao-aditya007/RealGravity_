@@ -1,0 +1,60 @@
+Migrate the 7-file synchronous service (`utils.py`, `repo.py`, `cache.py`, `service.py`, `api.py`, `jobs.py`, `cli.py`) to `asyncio` while keeping ALL synchronous wrapper methods working — **including when called from inside an already-running event loop**.
+
+### Requirements
+
+1. **`utils.py`**
+   - `run_sync(coro)`: Execute coroutine `coro` synchronously and return its result (propagating exceptions).
+     - When no event loop is running in the current thread, run it directly (e.g. `asyncio.run`).
+     - When an event loop IS already running in the current thread, execute it on a dedicated worker thread with its own event loop so it never raises `RuntimeError: asyncio.run() cannot be called from a running event loop`.
+   - `async def async_sleep(seconds: float) -> None`: Non-blocking sleep using `await asyncio.sleep(seconds)`.
+   - `async def run_blocking(fn, *args, **kwargs)`: Offload blocking callable to a worker thread via `asyncio.to_thread`.
+   - `async def compute_digest(value: Any, delay: float = 0.0) -> str`: Sleep non-blockingly for `delay` (if > 0) and return SHA-256 hex digest of canonical JSON representation (computed via `run_blocking`).
+   - Preserve `hash_key(prefix: str, key: str) -> str`, `now_ms() -> float`, and `sleep(seconds: float) -> None` (sync wrapper).
+
+2. **`repo.py` (`ItemRepo`)**
+   - Async methods (using `await async_sleep(self.latency)` — NO `time.sleep`!):
+     - `async def aget(self, key: str) -> Optional[Dict[str, Any]]`
+     - `async def aput(self, key: str, value: Any) -> Dict[str, Any]`
+     - `async def adelete(self, key: str) -> bool`
+     - `async def alist(self, prefix: str = "") -> List[str]`
+     - `async def afetch_many(self, keys: Sequence[str]) -> Dict[str, Optional[Dict[str, Any]]]` (concurrent via `asyncio.gather`)
+   - Sync wrappers: `get`, `put`, `delete`, `list_items`, `fetch_many` (must work both outside and inside a running event loop).
+   - Must be safe across multiple sequential/separate event loops (never permanently bind `asyncio.Lock` to a single loop).
+
+3. **`cache.py` (`AsyncTTLCache`)**
+   - Async methods:
+     - `async def aget(self, key: str) -> Tuple[bool, Any]` (returns `(hit, value)`)
+     - `async def aset(self, key: str, value: Any) -> None` (enforces `max_size` eviction of oldest entry)
+     - `async def adelete(self, key: str) -> bool`
+     - `async def aclear(self) -> None`
+     - `async def aget_or_load(self, key: str, loader: Callable[[], Awaitable[Any]]) -> Any` (single-flight per-key coalescing: concurrent misses for the same key on the same event loop invoke `loader` only once; loader errors must propagate without poisoning the cache or leaking the in-flight entry).
+   - Sync wrappers: `get`, `set`, `delete`, `clear`, `size`.
+
+4. **`service.py` (`ItemService`)**
+   - Async methods:
+     - `async def aget_item(self, key: str) -> Optional[Dict[str, Any]]` (cache-aside via `cache.aget_or_load`; do not cache `None` misses unless loaded)
+     - `async def aput_item(self, key: str, value: Any) -> Dict[str, Any]` (computes digest non-blockingly, writes to repo, updates cache)
+     - `async def adelete_item(self, key: str) -> bool` (deletes from repo and invalidates cache)
+     - `async def abatch_get(self, keys: Sequence[str]) -> Dict[str, Optional[Dict[str, Any]]]` (concurrent, bounded by `self.max_concurrency`)
+     - `async def asearch(self, prefix: str = "") -> List[str]`
+   - Sync wrappers: `get_item`, `put_item`, `delete_item`, `batch_get`, `search`.
+
+5. **`api.py` (`ServiceAPI`)**
+   - Async methods:
+     - `async def ahandle(self, request: Dict[str, Any]) -> Dict[str, Any]` supporting actions `"get"`, `"put"`, `"delete"`, `"batch_get"`, `"search"`, `"health"`. Return `{"ok": True, "data": ...}` on success, `{"ok": False, "error": ...}` on unknown action / missing required fields.
+     - `async def ahandle_many(self, requests: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]` (concurrent via `asyncio.gather`, preserving order).
+   - Sync wrappers: `handle`, `handle_many`.
+
+6. **`jobs.py` (`JobRunner`)**
+   - Async methods:
+     - `async def arun_all(self, jobs: Sequence[Tuple[str, Callable[[], Awaitable[Any]]]]) -> Dict[str, Dict[str, Any]]` (bounded by `asyncio.Semaphore(self.concurrency)`; captures exceptions per job as `{"ok": False, "error": "<ExcType>: <msg>"}` and successes as `{"ok": True, "result": val}` without aborting sibling jobs).
+     - `async def awarm_cache(self, keys: Sequence[str]) -> Dict[str, bool]` (concurrently loads keys into cache via `service.aget_item`, bounded by `self.concurrency`, returns `{key: found}`).
+   - Sync wrappers: `run_all`, `warm_cache`.
+
+7. **`cli.py`**
+   - `async def amain(argv: Optional[Sequence[str]] = None, service: Optional[ItemService] = None, out: Optional[IO[str]] = None) -> int`
+   - `def main(argv: Optional[Sequence[str]] = None, service: Optional[ItemService] = None, out: Optional[IO[str]] = None) -> int` (works even inside a running event loop)
+   - Commands: `put <key> <value>`, `get <key>`, `delete <key>`, `batch <k1,k2,...>`, `warm <k1,k2,...>`. Outputs JSON line to `out` (defaults to `sys.stdout`). Returns `0` on success, `1` on invalid command/args.
+
+### Non-blocking Requirement
+No method in the async call path may call `time.sleep` or otherwise block the event loop thread. Concurrent I/O operations must overlap in wall time, and a background loop-lag monitor running during service calls must remain responsive.

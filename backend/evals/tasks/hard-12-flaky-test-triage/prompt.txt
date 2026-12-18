@@ -1,0 +1,18 @@
+This repository's pytest suite under `tests/` suffers from 3 independent flakiness bugs:
+
+1. **Wall-clock time flakiness** (`scheduler.py` + `tests/test_scheduler.py`):
+   - `TokenWindow` and `current_bucket` call `time.time()` directly, and tests rely on real `time.sleep(...)` with tight millisecond windows and integer-second bucketing.
+   - Fix by making the clock injectable (e.g., `clock: Callable[[], float] = time.monotonic`) and updating `tests/test_scheduler.py` to use a deterministic fake clock instead of wall-clock sleeps.
+
+2. **Test ordering flakiness** (`session_cache.py` + `tests/test_session_cache.py`):
+   - Tests share mutable module-level cache state and depend on alphabetical/sequential execution order (`test_seed_alice` -> `test_alice_present` -> `test_add_bob_and_count` -> `test_clear_sessions`).
+   - Fix by isolating state per test (e.g., fresh `SessionCache` instances or fixture isolation) so every test passes independently in any order.
+
+3. **Shared temp file / race condition flakiness** (`report_writer.py` + `tests/test_report_writer.py`):
+   - Functions write to a hardcoded shared temp file (`rg_flaky_shared_report.json`) with non-atomic, unlocked read-modify-write, and tests collide both across tests and across concurrent writer threads.
+   - Fix by adding thread-safe locking and atomic writes (`os.replace`), supporting an explicit `path: Path`, and updating `tests/test_report_writer.py` to use isolated `tmp_path` files.
+
+Constraints:
+- Do NOT delete, rename away, skip (`@pytest.mark.skip`, `@pytest.mark.xfail`, `pytest.skip`), or weaken any test function or assertion.
+- Every test file's `def test_*` count and assertion count (`assert` statements + `pytest.raises` calls) must be >= the original baseline.
+- The entire `tests/` suite must pass 30/30 consecutive runs with randomly shuffled test order.

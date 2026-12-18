@@ -1,0 +1,11 @@
+task_id: task-25-cron-matcher
+suite: easy
+category: algorithm
+difficulty: M
+family: cron
+files:
+- cron_mod.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

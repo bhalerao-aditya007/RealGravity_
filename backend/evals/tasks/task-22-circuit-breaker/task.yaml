@@ -1,0 +1,11 @@
+task_id: task-22-circuit-breaker
+suite: easy
+category: algorithm
+difficulty: M
+family: circuit_breaker
+files:
+- breaker_mod.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

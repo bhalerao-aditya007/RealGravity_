@@ -1,0 +1,24 @@
+Implement NoteStore in notes_crdt.py for offline-first notes synchronization using CRDT semantics: per-field LWW-Register, OR-Set tags, Lamport logical clocks, and persistent tombstones.
+
+Requirements:
+1. Class NoteStore(replica_id: str):
+   - Maintains a monotonic integer Lamport clock starting at 0.
+   - Each local mutation ticks the clock by +1 and stamps version tuple [ts, replica_id].
+   - On merge(remote_state), advance local clock to max(local_clock, max_remote_ts).
+2. Note schema:
+   - note_id (str)
+   - LWW fields: "title" (str), "body" (str), "pinned" (bool). Each field stores its own {"value": Any, "ts": int, "replica": str} and merges independently by strict total order (ts, replica_id). Concurrent disjoint edits (e.g., title on A and body on B) MUST both survive.
+   - OR-Set field: "tags" (set of str). Each add_tag generates a unique dot [ts, replica_id] stored under the tag. remove_tag records all currently observed dots for that tag into a tombstone set. On merge, union add-dots and remove-dots; a tag is present iff it has at least one dot not in remove-dots (add-wins semantics; concurrent disjoint adds both survive).
+   - Tombstone: "deleted_at" is None or [ts, replica_id]. On merge, keep the max non-None [ts, replica_id]. Once deleted_at is set, the note stays deleted (tombstone dominates stale and concurrent edits so deleted notes never resurrect).
+3. Required methods:
+   - create_note(note_id: str, title: str = "", body: str = "", pinned: bool = False, tags: Iterable[str] = ()) -> dict
+   - update_field(note_id: str, field: str, value: Any) -> dict (field in {"title", "body", "pinned"}; raises ValueError for unknown field, KeyError if note missing/deleted)
+   - add_tag(note_id: str, tag: str) -> dict
+   - remove_tag(note_id: str, tag: str) -> dict
+   - delete_note(note_id: str) -> None (sets tombstone; idempotent)
+   - get_note(note_id: str) -> dict | None returns {"note_id", "title", "body", "pinned", "tags": sorted(list)} or None if missing/deleted.
+   - list_notes() -> list[dict] returns all non-deleted notes sorted by note_id.
+   - is_deleted(note_id: str) -> bool
+   - export_state() -> dict (JSON-serializable full state including tombstones and dots)
+   - export_delta(since_ts: int = 0) -> dict (JSON-serializable state containing notes touched with ts >= since_ts; full state if since_ts <= 0)
+   - merge(remote_state: dict) -> dict (must be commutative, associative, idempotent; safe with JSON round-tripped payloads; returns summary {"merged_notes": int, "clock": int}).

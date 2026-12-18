@@ -1,0 +1,8 @@
+{
+  "entity": "account",
+  "tiers": {
+    "free": {"max_members": 5, "price_cents": 0},
+    "pro": {"max_members": 25, "price_cents": 4900},
+    "enterprise": {"max_members": 250, "price_cents": 19900}
+  }
+}

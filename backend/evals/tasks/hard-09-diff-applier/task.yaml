@@ -1,0 +1,11 @@
+task_id: hard-09-diff-applier
+suite: hard
+category: algorithm
+difficulty: H
+family: diff_applier
+files:
+- diff_apply.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 60
+require_reference: true
+require_visible_insufficient: false

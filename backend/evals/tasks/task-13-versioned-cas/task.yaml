@@ -1,0 +1,11 @@
+task_id: task-13-versioned-cas
+suite: easy
+category: algorithm
+difficulty: M
+family: cas_store
+files:
+- cas_store.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

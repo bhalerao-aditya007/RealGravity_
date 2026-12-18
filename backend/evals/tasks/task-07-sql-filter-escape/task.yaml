@@ -1,0 +1,11 @@
+task_id: task-07-sql-filter-escape
+suite: easy
+category: security
+difficulty: M
+family: sql_escape
+files:
+- query_builder.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

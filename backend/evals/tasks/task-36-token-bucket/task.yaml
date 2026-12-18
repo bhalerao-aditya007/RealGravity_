@@ -1,0 +1,11 @@
+task_id: task-36-token-bucket
+suite: easy
+category: algorithm
+difficulty: E
+family: token_bucket
+files:
+- bucket.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

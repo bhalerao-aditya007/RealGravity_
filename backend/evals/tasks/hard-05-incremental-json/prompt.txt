@@ -1,0 +1,40 @@
+Implement a strict, streaming incremental JSON parser in `parser.py` without importing or using Python's `json` module.
+
+Required public API in `parser.py`:
+- `class JSONParseError(ValueError)`:
+  - Constructor: `JSONParseError(message: str, offset: int)`
+  - Attributes: `message: str`, `offset: int` (0-based character offset across the concatenated stream of all fed chunks where the error occurred; for truncated input errors raised in `finish()`, `offset` is the total number of characters consumed so far).
+- `class StreamingJSONParser`:
+  - Constructor: `StreamingJSONParser(max_depth: int = 128)`
+  - `feed(self, chunk: str) -> list[object]`:
+    - Accepts an arbitrary string chunk (including empty strings, single characters, and splits inside escapes, UTF-16 surrogate pairs, strings, numbers, keywords, or containers).
+    - Incrementally parses RFC 8259 JSON values in O(N) total time without recursion (explicit state stack).
+    - Returns a list of all top-level JSON values completed during this `feed` call, in order.
+  - `finish(self) -> list[object]`:
+    - Signals end of stream. Finalizes any valid trailing top-level number and returns it in a list (or returns `[]` if no value is pending).
+    - Raises `JSONParseError` if the stream ends in the middle of a value, container, string, escape, surrogate pair, fractional part, or exponent.
+
+Strict RFC 8259 compliance requirements:
+1. Do NOT import or use `json` (nor `importlib` / `__import__` / `eval` / `exec`).
+2. Whitespace: only `' '`, `'\t'`, `'\n'`, and `'\r'` are valid whitespace. Reject `\f`, `\v`, `\u00a0`, etc.
+3. Strings:
+   - Double-quoted only.
+   - Reject unescaped control characters U+0000..U+001F.
+   - Support only the standard escapes: `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\uXXXX` (exact 4 hex digits).
+   - UTF-16 surrogate pairs: a high surrogate (`\uD800`..`\uDBFF`) must be immediately followed by `\u` and a low surrogate (`\uDC00`..`\uDFFF`), decoded to the single Unicode scalar value. Reject lone high surrogates, lone low surrogates, and high surrogates followed by non-low surrogates.
+4. Numbers:
+   - Optional leading `-` (reject leading `+`).
+   - Integer part: either a single `0` or `[1-9][0-9]*` (reject leading zeros like `00`, `01`, `-01`, `01.5`).
+   - Optional fraction: `.` followed by one or more digits (reject `.5`, `-.5`, `1.`).
+   - Optional exponent: `e` or `E`, optional `+` or `-`, followed by one or more digits (reject `1e`, `1e+`, `1E-`).
+   - Reject `NaN`, `Infinity`, `-Infinity`, and numeric underscores.
+   - Parse integers (no `.` or `e`/`E`) as `int`, and numbers with `.` or `e`/`E` as `float` (preserving `-0.0`).
+5. Containers and keywords:
+   - Objects require double-quoted string keys, `:` separators, `,` between pairs, no trailing commas. Duplicate object keys use last-wins semantics (matching `json.loads`).
+   - Arrays require `,` between values, no trailing commas.
+   - Keywords `true`, `false`, `null` are case-sensitive and map to `True`, `False`, `None`.
+6. Nesting depth limit:
+   - Opening a `[` or `{` increments depth by 1. Depth equal to `max_depth` (default 128) is allowed; depth `> max_depth` must raise `JSONParseError` at the offset of the offending `[` or `{`.
+7. Multiple top-level values:
+   - Multiple top-level values may appear separated by whitespace; self-delimiting values (`{}`, `[]`, strings, `true`, `false`, `null`) may also be directly adjacent.
+   - A top-level number is finalized by whitespace, `{`, `[`, `"`, or `finish()`. Any other character after a top-level number raises `JSONParseError` at that character's offset.

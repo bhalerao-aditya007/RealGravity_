@@ -1,0 +1,20 @@
+Implement a tamper-evident SHA-256 JSONL hash-chain append and verification module in audit_chain.py capable of detecting any 1-byte modification anywhere in the log.
+
+Requirements:
+1. Constant GENESIS_HASH = "0" * 64.
+2. Function canonical_json(obj: Any) -> str:
+   - json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).
+3. Function append_event(log_path: str | Path, event: dict) -> dict:
+   - Reads existing chain to determine next monotonic 1-based integer `seq` and `prev_hash` (GENESIS_HASH for first record).
+   - Refuses to append if existing log is tampered (raises ValueError).
+   - Strips any caller-supplied prev_hash/entry_hash/seq, sets `seq`, `prev_hash`, computes `entry_hash = sha256(canonical_json(body_without_entry_hash))`, appends `canonical_json(record) + "\n"` encoded as UTF-8.
+   - Returns the written record dict.
+4. Function verify_chain_bytes(data: bytes, expected_count: int | None = None, expected_head: str | None = None) -> dict:
+   - Returns {"ok": bool, "count": int, "head_hash": str, "error": str | None, "broken_line": int | None}.
+   - Strictly decodes UTF-8 (catches UnicodeDecodeError and returns ok=False).
+   - Rejects CRLF/blank interior lines/missing trailing newline on non-empty input or any non-canonical JSON formatting so literally ANY 1-byte flip at ANY byte offset is detected!
+   - Rejects duplicate JSON keys (via object_pairs_hook), non-dict records, missing/wrong `seq` (must be strictly 1, 2, 3, ...), missing/wrong `prev_hash` (constant-time compare via hmac.compare_digest), and missing/wrong `entry_hash` (constant-time compare).
+   - If expected_count is provided and does not match final count -> ok=False.
+   - If expected_head is provided and does not match final head_hash (constant-time compare) -> ok=False.
+5. Function verify_chain(log_path: str | Path, expected_count: int | None = None, expected_head: str | None = None) -> dict:
+   - Returns ok=False if log_path is missing; otherwise reads raw bytes and delegates to verify_chain_bytes().

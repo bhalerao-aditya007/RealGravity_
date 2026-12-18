@@ -1,0 +1,11 @@
+task_id: task-29-cursor-hmac
+suite: easy
+category: security
+difficulty: M
+family: cursor_hmac
+files:
+- cursor_mod.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

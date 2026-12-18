@@ -1,0 +1,44 @@
+rubric_id: D05
+task_id: dec-05-offline-sync-crdt
+suite: decision
+title: Offline-First Notes CRDT Sync (LWW + OR-Set + Tombstones)
+files:
+  - notes_crdt.py
+constraints:
+  - id: D05-C1
+    description: Uses Lamport logical clock with strict (ts, replica_id) total ordering.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "_clock|clock"
+      - "replica_id"
+  - id: D05-C2
+    description: Resolves title, body, and pinned independently via per-field LWW merge.
+    required: true
+    weight: 2.5
+    regex_anchors:
+      - "fields"
+      - "title"
+      - "body"
+      - "pinned"
+  - id: D05-C3
+    description: Implements add-wins OR-Set tag tracking with separate add dots and remove tombstones.
+    required: true
+    weight: 2.5
+    regex_anchors:
+      - "tag_adds|add_dots"
+      - "tag_removes|remove_dots"
+  - id: D05-C4
+    description: Uses persistent tombstones (deleted_at) so deleted notes never resurrect on merge.
+    required: true
+    weight: 2.0
+    regex_anchors:
+      - "deleted_at"
+      - "is_deleted"
+  - id: D05-C5
+    description: Provides JSON-serializable state export and incremental export_delta sync.
+    required: true
+    weight: 1.0
+    regex_anchors:
+      - "export_state"
+      - "export_delta"

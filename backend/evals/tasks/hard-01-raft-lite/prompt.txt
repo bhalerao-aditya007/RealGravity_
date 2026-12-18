@@ -1,0 +1,53 @@
+Implement a correct, deterministic Raft-lite consensus node in `node.py` to run inside the provided 5-node discrete-tick simulated network (`sim.py`).
+
+Do NOT modify `sim.py`. Implement `RaftNode` in `node.py` so that all Raft safety and liveness properties hold under partitions, asymmetric links, packet drops, packet duplication, variable message delays, leader crashes, and restarts across 200+ seeded failure schedules.
+
+### Required API (preserve all existing class names, fields, and method signatures)
+
+In `node.py`:
+- `LogEntry(term: int, command: Any)` (frozen dataclass)
+- `Message(src: str, dst: str, kind: str, term: int, payload: Dict[str, Any])` (dataclass)
+- `RaftNode`:
+  - `__init__(self, node_id: str, peers: List[str], seed: int = 0, election_timeout_range: Tuple[int, int] = (15, 30), heartbeat_interval: int = 3)`
+  - Persistent state (survives `crash_reset()`):
+    - `current_term: int` (initially `0`)
+    - `voted_for: Optional[str]` (initially `None`)
+    - `log: List[LogEntry]` (0-based Python list; Raft log index `i` (1-based) lives at `log[i - 1]`)
+  - Volatile state (reset by `crash_reset()`):
+    - `role: str` (`"follower"`, `"candidate"`, or `"leader"`)
+    - `leader_id: Optional[str]`
+    - `commit_index: int` (1-based highest committed index; `0` means none)
+    - `last_applied: int`
+    - `applied: List[Any]` (commands applied in index order `1..last_applied`)
+    - `votes_received: Set[str]`
+    - `next_index: Dict[str, int]` (1-based)
+    - `match_index: Dict[str, int]` (1-based)
+    - `outbox: List[Message]`
+  - Helper / RPC methods:
+    - `last_log_index(self) -> int`
+    - `last_log_term(self) -> int`
+    - `term_at(self, index: int) -> int` (`0` for `index <= 0` or out of bounds)
+    - `entry_at(self, index: int) -> Optional[LogEntry]`
+    - `is_up_to_date(self, cand_last_index: int, cand_last_term: int) -> bool`
+    - `tick(self, now: int) -> None`
+    - `receive(self, msg: Message, now: int) -> None`
+    - `propose(self, command: Any) -> bool`
+    - `drain_outbox(self) -> List[Message]`
+    - `crash_reset(self) -> None`
+
+### Message Kinds & Payloads
+- `"RequestVote"`: `{"last_log_index": int, "last_log_term": int}`
+- `"RequestVoteResp"`: `{"vote_granted": bool}`
+- `"AppendEntries"`: `{"prev_log_index": int, "prev_log_term": int, "entries": List[LogEntry], "leader_commit": int}`
+- `"AppendEntriesResp"`: `{"success": bool, "match_index": int, "conflict_index": Optional[int], "conflict_term": Optional[int]}`
+
+### Correctness Requirements
+1. **Election Safety**: At most one leader may be elected in any given term.
+2. **Term Monotonicity & Step-Down**: Any RPC (request or response) with `msg.term > current_term` immediately updates `current_term = msg.term`, resets `voted_for = None`, clears `votes_received`, sets `role = "follower"`, and sets `leader_id = None`.
+3. **Vote Restriction**: Grant a vote only if `msg.term >= current_term`, `(voted_for is None or voted_for == msg.src)`, and the candidate's log is at least as up-to-date as the receiver's (higher `last_log_term`, or equal term and `last_log_index >= local last_log_index`). Deduplicate `votes_received` by sender ID.
+4. **Log Matching**: AppendEntries must verify `prev_log_index` / `prev_log_term`. Never truncate matching entries when a stale/reordered `AppendEntries` arrives with a shorter prefix — only truncate from the first conflicting index where terms differ.
+5. **Leader Completeness & Commit Rule (Raft §5.4.2)**: A leader may advance `commit_index` to `N` ONLY if `N > commit_index`, a majority of all nodes (including the leader) have `match_index >= N`, AND `term_at(N) == current_term`. Never commit entries from an earlier term solely by counting replicas.
+6. **Follower Commit Rule**: Update `commit_index = min(leader_commit, prev_log_index + len(entries))` only when greater than current `commit_index` (and capped by `last_log_index()`).
+7. **State Machine Application**: Immediately apply newly committed entries in order into `applied` so `last_applied == commit_index`.
+8. **Liveness & Fast Conflict Backup**: Send heartbeats on becoming leader and every `heartbeat_interval` ticks; send `AppendEntries` promptly on `propose()`; use `conflict_index` / `conflict_term` (or decrement `next_index` carefully, never below `1`) so partitioned/lagging followers converge quickly after healing.
+9. **Determinism**: Use only the per-node `random.Random(seed)` instance for randomized election timeouts. No real wall-clock time, threads, or global randomness.

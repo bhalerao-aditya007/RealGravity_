@@ -1,0 +1,11 @@
+task_id: task-40-json-merge-patch
+suite: easy
+category: algorithm
+difficulty: M
+family: json_merge_patch
+files:
+- merge_patch.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

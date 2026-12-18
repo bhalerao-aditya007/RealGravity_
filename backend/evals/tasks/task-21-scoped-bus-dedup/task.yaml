@@ -1,0 +1,11 @@
+task_id: task-21-scoped-bus-dedup
+suite: easy
+category: bugfix
+difficulty: M
+family: bus_dedup
+files:
+- bus_dedup.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

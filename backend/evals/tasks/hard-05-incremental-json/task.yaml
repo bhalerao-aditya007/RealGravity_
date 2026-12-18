@@ -1,0 +1,11 @@
+task_id: hard-05-incremental-json
+suite: hard
+category: algorithm
+difficulty: H
+family: incremental_json
+files:
+- parser.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 45
+require_reference: true
+require_visible_insufficient: false

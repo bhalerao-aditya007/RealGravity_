@@ -1,0 +1,33 @@
+Implement a zero-downtime expand/contract SQLite schema migration helper in migration.py supporting simultaneous v1 and v2 writers on a `users` table.
+
+Schema evolution:
+- v1 table `users`:
+  * id INTEGER PRIMARY KEY AUTOINCREMENT
+  * full_name TEXT NOT NULL
+  * email TEXT NOT NULL
+  * updated_at INTEGER NOT NULL DEFAULT 0
+- v2 expanded columns added in expand():
+  * first_name TEXT
+  * last_name TEXT
+  * email_normalized TEXT
+- Normalization / split rules:
+  * first_name, last_name = split full_name.strip() on first whitespace run (last_name="" if single word; both "" if blank).
+  * full_name = f"{first_name} {last_name}".strip()
+  * email_normalized = email.strip().lower()
+
+Required functions in migration.py (accepting sqlite3.Connection):
+1. init_v1_schema(conn) -> None: creates the v1 `users` table if not exists.
+2. get_schema_columns(conn) -> list[str]: returns current column names of `users` in schema order.
+3. expand(conn) -> None:
+   - Idempotently adds first_name, last_name, email_normalized columns (if missing).
+   - Installs SQLite triggers so raw SQL v1 INSERTs and UPDATEs of full_name/email automatically populate/sync first_name, last_name, email_normalized (without infinite recursion).
+   - Ensures v2 UPDATEs/INSERTs via helper functions keep full_name and email in sync too.
+4. write_v1(conn, full_name: str, email: str, updated_at: int = 0) -> int: inserts a row using v1 columns only and returns its id.
+5. update_v1(conn, user_id: int, full_name: str | None = None, email: str | None = None, updated_at: int = 0) -> None: updates provided v1 columns only.
+6. write_v2(conn, first_name: str, last_name: str, email_normalized: str, updated_at: int = 0) -> int: inserts a row using v2 semantics while keeping v1 columns synchronized (works during expand phase AND after contract phase!). Returns row id.
+7. update_v2(conn, user_id: int, first_name: str | None = None, last_name: str | None = None, email_normalized: str | None = None, updated_at: int = 0) -> None: updates provided v2 columns while keeping v1 columns synchronized if v1 columns still exist.
+8. backfill(conn, batch_size: int = 100) -> int: idempotently backfills rows where first_name IS NULL, last_name IS NULL, or email_normalized IS NULL in batches of batch_size inside short transactions; returns number of rows updated.
+9. verify_parity(conn) -> dict: checks every row for NULL v2 fields or mismatch between v1 and v2 values. Returns {"total": int, "nulls": int, "mismatches": int, "ok": bool}.
+10. contract(conn) -> None:
+    - Calls verify_parity(conn); raises RuntimeError if not ok.
+    - Atomically rebuilds `users` with ONLY v2 columns (id, first_name, last_name, email_normalized, updated_at) preserving all rows and IDs, removing old sync triggers, and dropping full_name and email columns.

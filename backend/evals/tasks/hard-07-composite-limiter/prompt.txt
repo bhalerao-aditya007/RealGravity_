@@ -1,0 +1,51 @@
+Implement a thread-safe composite rate limiter combining a **token bucket**, an exact **sliding window log**, and **AIMD dynamic scaling** with an injectable clock in `limiter.py`.
+
+Required public API in `limiter.py`:
+- `class CompositeLimiter`:
+  - Constructor:
+    ```python
+    CompositeLimiter(
+        bucket_capacity: float,
+        refill_rate: float,
+        window_limit: int,
+        window_s: float,
+        initial_scale: float = 1.0,
+        min_scale: float = 0.25,
+        max_scale: float = 2.0,
+        aimd_increase: float = 0.1,
+        aimd_decrease: float = 0.5,
+        clock: Callable[[], float] = time.monotonic,
+    )
+    ```
+  - Validate parameters and raise `ValueError` if any are invalid:
+    - `bucket_capacity <= 0`, `refill_rate <= 0`, `window_s <= 0`, or non-finite values
+    - `window_limit <= 0` (or `isinstance(window_limit, bool)`)
+    - `min_scale <= 0`, `min_scale > max_scale`, or `not (min_scale <= initial_scale <= max_scale)`
+    - `aimd_increase <= 0`
+    - `not (0 < aimd_decrease < 1)`
+  - Methods (all thread-safe):
+    - `allow(self, cost: float = 1.0) -> bool`:
+      - Raises `ValueError` if `cost <= 0` or non-finite.
+      - Advances internal time, refills tokens, and prunes expired window events.
+      - Admits atomically iff `tokens >= cost` AND `len(window_events) < effective_limit`.
+      - On admission: subtracts `cost` from `tokens`, appends `now` as 1 event to the sliding window log, returns `True`.
+      - On rejection: leaves `tokens` and `window_events` unchanged (no partial consumption), returns `False`.
+    - `record_success(self) -> float`:
+      - Advances internal time and refills tokens at the **previous** `scale` BEFORE changing `scale`.
+      - Additive increase: `scale = min(max_scale, scale + aimd_increase)`.
+      - Returns the new `scale`.
+    - `record_congestion(self) -> float`:
+      - Advances internal time and refills tokens at the **previous** `scale` BEFORE changing `scale`.
+      - Multiplicative decrease: `scale = max(min_scale, scale * aimd_decrease)`.
+      - Returns the new `scale`.
+    - `snapshot(self) -> dict[str, float | int]`:
+      - Advances internal time, refills tokens, and prunes expired window events.
+      - Returns a dict with keys: `"tokens"`, `"window_count"`, `"effective_limit"`, `"effective_rate"`, `"scale"`.
+
+Exact state transition rules:
+- At initialization (`t0 = float(clock())`): `tokens = float(bucket_capacity)` (starts full), `scale = float(initial_scale)`, `last_time = t0`, empty sliding window.
+- Monotonic clock clamping: on every operation, compute `now = max(last_time, float(clock()))`, `dt = now - last_time`, and set `last_time = now`. Backward clock readings never cause negative refill or double refill and never move window timestamps backwards.
+- Token refill: `effective_rate = refill_rate * scale`; `tokens = min(bucket_capacity, tokens + dt * effective_rate)`.
+- Sliding window pruning: prune all recorded timestamps `ts` where `ts <= now - window_s` (exact half-open window `(now - window_s, now]`).
+- Effective window limit: `effective_limit = max(1, math.floor(window_limit * scale))`.
+- Must be safe under concurrent calls from multiple threads (zero over-admission races).

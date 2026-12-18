@@ -1,0 +1,13 @@
+task_id: task-03-bug-hunt
+suite: easy
+category: bugfix
+difficulty: E
+family: bug_hunt
+files:
+- python_pkg/core.py
+- python_pkg/math_utils.py
+- python_pkg/string_utils.py
+test_command: pytest -q test_hidden_eval.py
+timeout_s: 20
+require_reference: false
+require_visible_insufficient: false

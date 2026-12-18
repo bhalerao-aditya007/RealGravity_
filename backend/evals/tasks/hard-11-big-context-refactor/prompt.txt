@@ -1,0 +1,43 @@
+Refactor this 30-file multi-tenant repository to rename the domain concept `Account` to `Workspace` everywhere (code, identifiers, event names, API routes, docs, config files, and tests), EXCEPT for historical migration allowlisted files:
+- `CHANGELOG.md`
+- `docs/migrations.md`
+
+Outside those two allowlisted files, NO residual word-boundary match for `account` or `accounts` (case-insensitive) may remain anywhere in the repo.
+
+In addition to renaming `Account` -> `Workspace` (and `account_id` -> `workspace_id`, `AccountService` -> `WorkspaceService`, `AccountStore` -> `WorkspaceStore`, `AccountAPI` -> `WorkspaceAPI`, `/accounts` -> `/workspaces`, `account.*` -> `workspace.*`, `AccountError` -> `WorkspaceError`, `AccountNotFoundError` -> `WorkspaceNotFoundError`, `AccountStatus` -> `WorkspaceStatus`, etc.), implement these 7 logic changes:
+
+1. `app/models.py`:
+   - Rename `Account` -> `Workspace` and add a `slug: str` field normalized on creation (lowercase, strip whitespace, replace spaces/underscores with `-`, collapse repeated `-`, strip leading/trailing `-`; raise `ValueError` if empty after normalization).
+   - Set default `max_members` based on `tier` when `max_members is None`: `free` -> `5`, `pro` -> `25`, `enterprise` -> `250` (raise `ValueError` for unknown tier).
+
+2. `app/store.py`:
+   - Rename `AccountStore` -> `WorkspaceStore` and all `account_id` params/methods to `workspace_id`.
+   - Enforce unique `slug` across workspaces: creating or updating a workspace with a duplicate slug raises `DuplicateSlugError`.
+   - `delete_workspace(workspace_id)` cascades and removes all member records belonging to that workspace.
+
+3. `app/service.py`:
+   - Rename `AccountService` -> `WorkspaceService`.
+   - `invite_member(workspace_id, user_id, role, actor_id)` must require `workspace.status == WorkspaceStatus.ACTIVE` (raise `WorkspaceError` otherwise).
+   - Add `transfer_ownership(workspace_id, new_owner_id, actor_id)`: requires `actor_id` to be the current owner, `new_owner_id` to be an existing member of the workspace, promotes `new_owner_id` to `Role.OWNER`, demotes the previous owner to `Role.ADMIN`, updates `workspace.owner_id`, and records a `workspace.ownership_transferred` audit event.
+
+4. `app/billing.py`:
+   - Enforce member quota checks against `workspace.max_members` (instead of a hardcoded global constant).
+   - Add `prorated_charge(workspace, new_tier: str, days_remaining: int, cycle_days: int = 30) -> int`: returns the rounded integer cent difference for upgrading from `workspace.tier` to `new_tier` scaled by `days_remaining / cycle_days` using `TIER_PRICES_CENTS`. Returns `0` for downgrades, same tier, or `days_remaining <= 0`. Raises `ValueError` if `new_tier` is unknown or `cycle_days <= 0`.
+
+5. `app/permissions.py`:
+   - Update permission checks to take `workspace_id` instead of `account_id`.
+   - Add `can_manage_billing(role: Role | str) -> bool`: returns `True` only for `owner` and `billing_admin`, `False` for `admin`, `member`, and `viewer`.
+
+6. `app/audit.py`:
+   - Rename audit event names from `account.*` to `workspace.*` and field `account_id` to `workspace_id`.
+   - In `AuditLog.record(...)`, validate that `actor_id` is a non-empty non-whitespace string (raise `ValueError` otherwise).
+
+7. `app/api.py`:
+   - Rename `AccountAPI` -> `WorkspaceAPI` and routes from `/accounts` to `/workspaces` (requests to `/accounts` must return status `404`).
+   - Response payloads must use `workspace_id` instead of `account_id`.
+   - Support:
+     - `POST /workspaces` (body: `name`, `slug`, `owner_id`, optional `tier`)
+     - `GET /workspaces/{workspace_id}`
+     - `POST /workspaces/{workspace_id}/invite` (body: `user_id`, `role`, `actor_id`)
+     - `POST /workspaces/{workspace_id}/transfer` (body: `new_owner_id`, `actor_id`)
+     - `GET /workspaces/{workspace_id}/billing` (returns `workspace_id`, `tier`, `monthly_price_cents`, `max_members`, `member_count`)

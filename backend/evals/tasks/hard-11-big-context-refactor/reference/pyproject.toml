@@ -1,0 +1,4 @@
+[project]
+name = "workspace-platform"
+version = "2.0.0"
+description = "Multi-tenant workspace service"

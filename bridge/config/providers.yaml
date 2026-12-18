@@ -4,7 +4,7 @@
 global:
   max_concurrency: 4       # in-flight LLM calls across ALL providers (this is gate.state.limit)
   queue_max: 200
-  max_wait_s: 180          # queue wait before the caller gets 429 + Retry-After (GatewayBusy)
+  max_wait_s: 240          # queue wait before the caller gets 429 + Retry-After (GatewayBusy)
   safety: 0.9              # use 90% of any configured rate
 
 groq:

@@ -59,7 +59,7 @@ export function AgentsLayer() {
       }
 
       const dist = camPos.distanceTo(tmpPos.set(rt.x, 1, rt.z));
-      rig.group.visible = dist < s.settings.lodDist + 24;
+      rig.group.visible = dist < Math.max(135, s.settings.lodDist + 95);
       const activity = rt.celebrateT > 0 ? 'celebrate' : rt.activity;
       rig.update(rt.x, rt.z, rt.heading, {
         seated: rt.state === 'seated' || rt.state === 'sitdown' || rt.state === 'standup',

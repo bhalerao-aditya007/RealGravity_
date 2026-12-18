@@ -116,7 +116,7 @@ interface Store {
 let logId = 0;
 export const useStore = create<Store>((set, get) => ({
   phase: 'landing',
-  goal: '', modelId: 'openrouter/google/gemma-4-31b-it:free', models: [], mode: 'live',
+  goal: '', modelId: 'groq/openai/gpt-oss-120b', models: [], mode: 'live',
   view: '3d', night: false, flows: false, dev: false,
   speed: 1, paused: false, accent: DEFAULT_ACCENT,
   simClock: '09:00', realElapsed: 0, effortLogical: 0,

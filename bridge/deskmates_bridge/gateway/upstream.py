@@ -79,7 +79,7 @@ def extract_rate_limit_headers(headers: httpx.Headers) -> Dict[str, Any]:
 
 
 class OpenAICompatUpstream(Upstream):
-    def __init__(self, provider_urls: Dict[str, str], timeout_s: float = 120.0) -> None:
+    def __init__(self, provider_urls: Dict[str, str], timeout_s: float = 50.0) -> None:
         self.provider_urls = provider_urls
         self.timeout_s = timeout_s
         self._clients: Dict[bool, httpx.AsyncClient] = {}
@@ -87,7 +87,7 @@ class OpenAICompatUpstream(Upstream):
     def _get_client(self, trust_env: bool) -> httpx.AsyncClient:
         client = self._clients.get(trust_env)
         if client is None or getattr(client, "is_closed", False):
-            read_timeout = max(float(self.timeout_s), 60.0)
+            read_timeout = max(float(self.timeout_s), 45.0)
             timeout = httpx.Timeout(connect=10.0, read=read_timeout, write=30.0, pool=10.0)
             limits = httpx.Limits(
                 max_keepalive_connections=32,
@@ -174,7 +174,8 @@ class OpenAICompatUpstream(Upstream):
             content = str(raw_content) if raw_content is not None else ""
             if not content.strip():
                 reasoning = str(msg_obj.get("reasoning_content") or msg_obj.get("reasoning") or "")
-                if reasoning.strip().startswith("{"):
+                r_strip = reasoning.strip()
+                if r_strip.startswith("{") or "=== FILE:" in reasoning or re.search(r"\bVERDICT:\s*(?:PASS|FAIL)\b", reasoning, re.IGNORECASE):
                     content = reasoning
                 else:
                     raise UpstreamError("server", status=200, msg="Empty response content from upstream model")
@@ -277,7 +278,8 @@ class OpenAICompatUpstream(Upstream):
         content = "".join(chunks)
         if not content.strip():
             reasoning = "".join(reasoning_chunks)
-            if reasoning.strip().startswith("{"):
+            r_strip = reasoning.strip()
+            if r_strip.startswith("{") or "=== FILE:" in reasoning or re.search(r"\bVERDICT:\s*(?:PASS|FAIL)\b", reasoning, re.IGNORECASE):
                 content = reasoning
             else:
                 raise UpstreamError("server", status=200, msg="Empty response content from streamed upstream model")

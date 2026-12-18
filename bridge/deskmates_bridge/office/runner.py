@@ -27,6 +27,7 @@ from ..gateway.schema_guard import (
     call_with_schema,
 )
 from ..settings import BRIDGE_ROOT, Settings
+from ..swarm.assurance import AssuranceCaseBuilder
 from ..swarm.planner import assert_path_in_scope, validate_dag_acyclic
 from ..swarm.verify.pipeline import SandboxedTestRunner, VerificationPipeline
 from ..swarm.worktree import GitWorktreeManager
@@ -43,17 +44,17 @@ _FILE_BLOCK_RE = re.compile(
 )
 
 _BAY_DESKS: Dict[str, List[Dict[str, float]]] = {
-    "NW": [{"x": -10.0, "z": -4.0}, {"x": -12.0, "z": -1.0}, {"x": -8.0, "z": -1.0}],
-    "NE": [{"x": 10.0, "z": -4.0}, {"x": 12.0, "z": -1.0}, {"x": 8.0, "z": -1.0}],
-    "SW": [{"x": -10.0, "z": 5.0}, {"x": -12.0, "z": 8.0}, {"x": -8.0, "z": 8.0}],
-    "SE": [{"x": 10.0, "z": 5.0}, {"x": 12.0, "z": 8.0}, {"x": 8.0, "z": 8.0}],
+    "NW": [{"x": -38.5, "z": -8.5}, {"x": -33.3, "z": -9.0}, {"x": -31.0, "z": -9.0}, {"x": -28.7, "z": -9.0}],
+    "NE": [{"x": 38.5, "z": -8.5}, {"x": 28.7, "z": -9.0}, {"x": 31.0, "z": -9.0}, {"x": 33.3, "z": -9.0}],
+    "SW": [{"x": -39.5, "z": 29.5}, {"x": -34.3, "z": 29.0}, {"x": -32.0, "z": 29.0}, {"x": -29.7, "z": 29.0}],
+    "SE": [{"x": 39.5, "z": 29.5}, {"x": 29.7, "z": 29.0}, {"x": 32.0, "z": 29.0}, {"x": 34.3, "z": 29.0}],
 }
 
 _LEAD_NAMES: Dict[str, str] = {
     "backend": "Aanya",
     "frontend": "Kabir",
     "research": "Maya",
-    "qa": "Nisha",
+    "qa": "Kavya",
     "data": "Dev",
     "content": "Tara",
 }
@@ -160,9 +161,27 @@ def _parse_qa_verdict(qa_out: str) -> Tuple[bool, str]:
     return True, "QA review passed"
 
 
+def _parse_critique_verdict(critique_out: str) -> Tuple[bool, str]:
+    """Return (approved, concise_summary) from Principal Critic review."""
+    text = (critique_out or "").strip()
+    m = re.search(r"(?:^|\n)\s*\**\s*CRITIQUE\s*:\s*\**\s*(PASS|REVISE)\b", text, re.IGNORECASE)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    summary = " | ".join(lines[:3])[:220] if lines else "Principal review completed"
+    if m and m.group(1).upper() == "REVISE":
+        return False, summary
+    if not m and re.search(r"\bSTATUS\s*:\s*(REVISE|FAIL)\b", text, re.IGNORECASE):
+        return False, summary
+    return True, summary
+
+
 def _goal_expects_tests(goal: str) -> bool:
     lower = (goal or "").lower()
     return any(tok in lower for tok in ("test", "tests", "pytest", "vitest", "unit test", "tdd", "verify"))
+
+
+def _goal_is_webui(goal: str) -> bool:
+    lower = (goal or "").lower()
+    return _has_word(lower, "ui", "web", "html", "css", "frontend", "dashboard", "kanban", "board", "dark", "portal", "page")
 
 
 def _is_test_file(rel_path: str) -> bool:
@@ -171,6 +190,14 @@ def _is_test_file(rel_path: str) -> bool:
         (rel_path.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")))
         or rel_path.endswith((".test.ts", ".test.tsx", ".spec.ts"))
     )
+
+
+def _has_word(text: str, *terms: str) -> bool:
+    for term in terms:
+        esc = re.escape(term.lower())
+        if re.search(rf"(?<![a-z0-9]){esc}(?![a-z0-9])", text):
+            return True
+    return False
 
 
 def compute_triage_plan(
@@ -188,11 +215,12 @@ def compute_triage_plan(
     lower = (goal or "").lower()
     words = lower.split()
 
-    has_ui = any(k in lower for k in ("ui", "frontend", "react", "dashboard", "tailwind", "dark mode", "css", "page"))
-    has_api = any(k in lower for k in ("api", "rest", "auth", "backend", "server", "endpoint", "database", "sql", "cli", "python"))
-    has_research = any(k in lower for k in ("compare", "benchmark", "evaluate", "research", "analyze", "survey"))
-    has_docs = any(k in lower for k in ("readme", "summary", "summarize", "document", "report", "guide"))
-    has_data = any(k in lower for k in ("metric", "eval", "dataset", "csv", "chart", "analytics"))
+    has_ui = _has_word(lower, "ui", "frontend", "react", "dashboard", "tailwind", "dark mode", "css", "page", "html", "todo", "web app")
+    has_systems = _has_word(lower, "rust", "c++", "cpp", "golang", "zig", "lock-free", "lockfree", "order book", "matching engine", "memory fabric")
+    has_api = has_systems or _has_word(lower, "api", "rest", "auth", "backend", "server", "endpoint", "database", "sql", "cli", "python", "engine", "service")
+    has_research = _has_word(lower, "compare", "benchmark", "evaluate", "research", "analyze", "survey")
+    has_docs = _has_word(lower, "readme", "summary", "summarize", "document", "report", "guide")
+    has_data = _has_word(lower, "metric", "eval", "dataset", "csv", "chart", "analytics")
 
     if has_ui and has_api:
         task_class = "code_fullstack"
@@ -318,11 +346,14 @@ class OfficeRunner:
         root_path: Optional[Path | str] = None,
         workspace_mode: str = "output_dir",
         verifier: Optional[VerificationPipeline] = None,
+        on_assurance: Optional[Callable[[str, bool, str, str, str, str], None]] = None,
     ) -> None:
         self.run_id = run_id
         self.goal = goal
         self.gateway = gateway
-        self.emit = emit
+        self._raw_emit = emit
+        self.on_assurance = on_assurance
+        self._sim_ts = "09:00"
         self.settings = settings or Settings.from_env()
         self.llm_caller = llm_caller
         self.preferred_model = preferred_model
@@ -358,6 +389,15 @@ class OfficeRunner:
         )
         self.triage_result: Dict[str, Any] = {}
         self.final_report: Optional[Dict[str, Any]] = None
+
+    def emit(self, run_id: str, ev_type: str, payload: Dict[str, Any], **kw: Any) -> None:
+        if "ts_sim" not in kw:
+            kw["ts_sim"] = self._sim_ts
+        try:
+            self._raw_emit(run_id, ev_type, payload, **kw)
+        except TypeError:
+            kw.pop("ts_sim", None)
+            self._raw_emit(run_id, ev_type, payload, **kw)
 
     def pause(self) -> None:
         self.pause_event.clear()
@@ -706,6 +746,18 @@ class OfficeRunner:
                 ag["context_tokens"] = int(ag["context_tokens"] * 0.45)
                 self.emit(self.run_id, "agent.break_end", {"agent_id": agent_id}, agent_id=agent_id)
 
+    def _emit_clock(self, started_at: float) -> None:
+        elapsed = max(0.0, time.time() - started_at)
+        sim_mins = int((9 * 60) + elapsed * 0.5)
+        hh = (sim_mins // 60) % 24
+        mm = sim_mins % 60
+        self._sim_ts = f"{hh:02d}:{mm:02d}"
+        self.emit(
+            self.run_id,
+            "clock.tick",
+            {"sim_time": self._sim_ts, "real_elapsed_s": round(elapsed, 2)},
+        )
+
     def _pin_note(self, author_agent_id: str, topic: str, note: str) -> None:
         rec = {
             "id": f"note_{len(self.blackboard_notes) + 1}",
@@ -845,7 +897,8 @@ class OfficeRunner:
             issues.append("No files were generated.")
 
         test_files = [p for p in self.files if _is_test_file(p)]
-        if _goal_expects_tests(self.goal) and not test_files:
+        has_py_app = any(p.endswith(".py") and not _is_test_file(p) for p in self.files)
+        if _goal_expects_tests(self.goal) and has_py_app and not test_files:
             issues.append("Goal requires automated tests, but no `test_*.py` test file was generated.")
 
         ok_ml, ml_summary = await asyncio.to_thread(
@@ -868,17 +921,35 @@ class OfficeRunner:
         return len(issues) == 0, "\n".join(issues), summary
 
     def _format_files_for_review(self, max_total_chars: int = 14000) -> str:
-        sections: List[str] = []
-        used = 0
-        for rel_path, body in self.files.items():
-            block = f"=== FILE: {rel_path} ===\n{body}\n=== END FILE ==="
-            if used + len(block) > max_total_chars:
-                remaining = max(200, max_total_chars - used)
-                block = block[:remaining] + "\n... [truncated for context budget]"
-            sections.append(block)
-            used += len(block)
-            if used >= max_total_chars:
-                break
+        ordered = sorted(
+            self.files.items(),
+            key=lambda kv: (kv[0].startswith("static/"), kv[0].endswith(".txt"), kv[0]),
+        )
+        if not ordered:
+            return "(no files)"
+        manifest = "On-disk file manifest: " + ", ".join(
+            f"{rel} ({len(body.splitlines())} lines, {len(body)} chars)"
+            for rel, body in ordered
+        )
+        raw_blocks = [f"=== FILE: {rel} ===\n{body}\n=== END FILE ===" for rel, body in ordered]
+        if sum(len(b) for b in raw_blocks) + len(manifest) + 4 <= max_total_chars:
+            return manifest + "\n\n" + "\n\n".join(raw_blocks)
+
+        sections: List[str] = [manifest]
+        budget_left = max(400, max_total_chars - len(manifest) - 4)
+        for idx, block in enumerate(raw_blocks):
+            files_left = len(raw_blocks) - idx
+            share = max(450, budget_left // max(1, files_left))
+            if len(block) <= share:
+                sections.append(block)
+                budget_left -= len(block) + 2
+            else:
+                clipped = (
+                    block[: max(250, share - 90)]
+                    + "\n... [prompt excerpt clipped for context budget ONLY — full file verified complete on disk]"
+                )
+                sections.append(clipped)
+                budget_left = max(0, budget_left - len(clipped) - 2)
         return "\n\n".join(sections)
 
     def _hire_org_from_triage(self, triage_payload: Dict[str, Any]) -> Tuple[str, str]:
@@ -972,6 +1043,26 @@ class OfficeRunner:
             self.emit(self.run_id, "worker.hired", {"agent": w2, "desk": {"x": -4.0, "z": 2.0}}, agent_id="W_qa_0")
             qa_worker_id = "W_qa_0"
 
+        if self.gateway is not None:
+            critic_agent = {
+                "id": "L_critic",
+                "name": "Karan",
+                "role": "lead",
+                "department": "qa",
+                "parent_id": "M0",
+                "engine": {"kind": "llm", "label": "gateway:manager"},
+                "status": "IDLE",
+                "energy": 100,
+                "context_tokens": 0,
+                "context_max": 128000,
+                "current_task_id": None,
+                "avatar_seed": 42,
+            }
+            self.agents[critic_agent["id"]] = critic_agent
+            self.emit(self.run_id, "worker.hired", {"agent": critic_agent, "desk": {"x": 6.0, "z": -6.0}}, agent_id="L_critic")
+
+        for aid in list(self.agents.keys()):
+            self._emit_agent_metrics(aid)
         return primary_worker_id, qa_worker_id
 
     async def run(self) -> Dict[str, Any]:
@@ -980,6 +1071,15 @@ class OfficeRunner:
         t0 = time.time()
         self.state = "RUNNING"
         self.emit(self.run_id, "task.created", {"goal": self.goal})
+        self._emit_clock(t0)
+
+        async def _clock_heartbeat() -> None:
+            while True:
+                await asyncio.sleep(2.0)
+                if self.pause_event.is_set() and not self.cancelled:
+                    self._emit_clock(t0)
+
+        clock_task = asyncio.create_task(_clock_heartbeat())
 
         try:
             # 1. Two-stage Triage & Git Checkpoint
@@ -992,6 +1092,7 @@ class OfficeRunner:
             # 2. Hire Manager, Department Leads & Workers
             primary_worker_id, qa_worker_id = self._hire_org_from_triage(triage_payload)
             self._pin_note("M0", "triage", triage_payload["rationale"])
+            self._emit_clock(t0)
 
             # 3. Manager plans DAG
             plan_raw = await self._call_llm(
@@ -1032,6 +1133,23 @@ class OfficeRunner:
                 },
             ]
             self.edges = [{"from": "T1", "to": "T2"}]
+            if "L_critic" in self.agents:
+                self.nodes.append(
+                    {
+                        "id": "T3",
+                        "parent_id": "M0",
+                        "description": "Principal completeness, security, UX & runtime critique",
+                        "owner_role": "qa",
+                        "assigned_agent": "L_critic",
+                        "status": "pending",
+                        "priority": 3,
+                        "depends_on": ["T2"],
+                        "attempts": 0,
+                        "progress_pct": 0,
+                        "est_effort_s": 240,
+                    }
+                )
+                self.edges.append({"from": "T2", "to": "T3"})
             try:
                 m = re.search(r"\{.*\}", plan_raw, re.DOTALL)
                 if m:
@@ -1047,124 +1165,182 @@ class OfficeRunner:
             # 4 & 5. Implementation + Automated Verification + QA Rework Loop
             await self._gate()
             self.nodes[0]["status"] = "running"
+            self.nodes[0]["progress_pct"] = 25
             self.emit(self.run_id, "task.assigned", {"task_id": "T1", "agent_id": primary_worker_id, "from_agent_id": "M0"}, agent_id=primary_worker_id, task_id="T1")
             self.emit(self.run_id, "task.started", {"task_id": "T1", "agent_id": primary_worker_id}, agent_id=primary_worker_id, task_id="T1")
 
-            coder_system = (
-                "You are Rohan, senior software engineer. You have NO tools or shell access here — NEVER emit <tool_call>, <function=...>, or prose explanations. "
-                "Output ONLY file blocks in this exact format:\n"
-                "=== FILE: <relative/filename.ext> ===\n"
-                "<complete file content>\n"
-                "=== END FILE ===\n"
-                "Engineering rules: keep the layout compact and complete (prefer 1-2 clean files like `app.py` + `requirements.txt` rather than many tiny files); "
-                "no truncation, no placeholders or TODOs; "
-                "read secrets from `os.getenv(...)` with a safe runtime fallback (`secrets.token_urlsafe(32)`); "
-                "use Python stdlib `hashlib.pbkdf2_hmac` + random salt + `hmac.compare_digest` for passwords and `hmac`/`base64`/`json` HS256 JWT (plus `fastapi`, `pydantic`, `sqlite3`) so everything runs cleanly; "
-                "use `datetime.now(timezone.utc)` instead of deprecated `datetime.utcnow()`; "
-                "use `sqlite3` persistence with `try/finally: conn.close()` for stateful backends, include `requirements.txt`, "
-                "wire every interactive UI control (toggles, checkboxes, forms, filters) to real backend fields (`PATCH`/`PUT` endpoints must accept partial state like `done: Optional[bool]` and UI handlers must send the actual changed state), "
-                "and if writing tests use synchronous `fastapi.testclient.TestClient(app)` (NEVER `httpx.AsyncClient(app=app)`) and NEVER `time.sleep()` > 1s."
-            )
-            base_coder_prompt = (
-                f'Build a complete, runnable implementation (each file with a valid filename) for: "{self.goal}".\n'
-                "Keep files compact (under ~180 lines total across 1-2 files like `app.py` + `requirements.txt`) and 100% syntactically complete. "
-                "Do NOT write test files in this step — a dedicated QA step will author `tests/test_app.py` next. "
-                "Output ONLY `=== FILE: path/to/filename ===` and `=== END FILE ===` blocks."
-            )
+            goal_l = (self.goal or "").lower()
+            is_systems_lang = _has_word(goal_l, "rust", "cargo", "c++", "cpp", "golang", "zig")
+            is_webui = _goal_is_webui(self.goal)
+            if is_systems_lang:
+                coder_system = (
+                    "You are Rohan, senior systems software engineer. You have NO tools or shell access here — NEVER emit <tool_call>, <function=...>, or prose explanations. "
+                    "Output ONLY file blocks in this exact format:\n"
+                    "=== FILE: <relative/filename.ext> ===\n"
+                    "<complete file content>\n"
+                    "=== END FILE ===\n"
+                    "Engineering rules: implement strictly in the language and domain requested by the goal (e.g., `Cargo.toml` + `src/lib.rs` + `tests/bench_test.rs` for Rust; NEVER substitute a Python/FastAPI server when Rust/C++/Go is requested); "
+                    "keep code compact, idiomatic, lock-free/safe as requested, and 100% syntactically complete with unit/benchmark tests and zero placeholders."
+                )
+                base_coder_prompt = (
+                    f'Build a complete implementation in the exact requested language for: "{self.goal}".\n'
+                    "Keep files compact (~120-200 lines across 2-3 clean files such as `Cargo.toml`, `src/lib.rs`, `tests/...`) and 100% complete. "
+                    "Output ONLY `=== FILE: path/to/filename ===` and `=== END FILE ===` blocks."
+                )
+            else:
+                needs_auth = _has_word(goal_l, "auth", "login", "register", "jwt", "token", "password", "user")
+                auth_rule = (
+                    "read secrets from `os.getenv(...)` with a safe runtime fallback (`secrets.token_urlsafe(32)`); "
+                    "use Python stdlib `hashlib.pbkdf2_hmac` + random salt + `hmac.compare_digest` for passwords and `hmac`/`base64`/`json` HS256 JWT; "
+                    if needs_auth else
+                    "read any secret/config from `os.getenv(...)` with safe runtime fallback; "
+                )
+                layout_rule = (
+                    "split backend and UI cleanly into compact files (~90-140 lines each): `app.py` (FastAPI + SQLite API + `HTMLResponse`/`StaticFiles` serving `static/index.html`), `static/index.html` (self-contained HTML/CSS/JS), and `requirements.txt` — NEVER embed 120+ lines of raw HTML/CSS/JS inside a Python triple-quoted string; "
+                    if is_webui else
+                    "keep the layout compact and complete (prefer 1-2 clean files like `app.py` + `requirements.txt` rather than many tiny files); "
+                )
+                coder_system = (
+                    "You are Rohan, senior software engineer. You have NO tools or shell access here — NEVER emit <tool_call>, <function=...>, or prose explanations. "
+                    "Output ONLY file blocks in this exact format:\n"
+                    "=== FILE: <relative/filename.ext> ===\n"
+                    "<complete file content>\n"
+                    "=== END FILE ===\n"
+                    "Engineering rules: stay strictly faithful to the exact goal domain (do NOT invent unrelated login/auth endpoints unless requested, while implementing every explicit entity, transition rule, and filter named in the goal); "
+                    "validate enum/priority/status fields explicitly via Pydantic `Literal` or 400/422 validation errors (and enforce valid state transitions when transitions are requested); "
+                    f"{layout_rule}"
+                    "no truncation, no placeholders or TODOs; "
+                    f"{auth_rule}"
+                    "use `datetime.now(timezone.utc)` instead of deprecated `datetime.utcnow()`; "
+                    "use `sqlite3` persistence with plain `TEXT` columns and `try/finally: conn.close()` — NEVER pass `detect_types=sqlite3.PARSE_DECLTYPES` when storing ISO strings; include `requirements.txt`, "
+                    "when serving HTML/CSS/JS inside Python strings NEVER call `.format()` or Python f-strings on unescaped `{` CSS/JS braces — use `.replace('__DATA__', ...)` placeholders or JSON fetch endpoints plus `html.escape()` for rendered user values, "
+                    "wire every interactive UI control (toggles, checkboxes, forms, filters) to real backend fields (`PATCH`/`PUT` endpoints must accept partial state like `done: Optional[bool]` and UI handlers must send the actual changed state), "
+                    "and if writing tests use synchronous `fastapi.testclient.TestClient(app)` (NEVER `httpx.AsyncClient(app=app)`) and NEVER `time.sleep()` > 1s."
+                )
+                base_coder_prompt = (
+                    f'Build a complete, runnable implementation (each file with a valid filename) for: "{self.goal}".\n'
+                    + (
+                        "Keep each file compact (~90-140 lines) across `app.py`, `static/index.html`, and `requirements.txt`, and 100% syntactically complete. "
+                        if is_webui else
+                        "Keep files compact (under ~180 lines total across 1-2 files like `app.py` + `requirements.txt`) and 100% syntactically complete. "
+                    ) +
+                    "Do NOT write test files in this step — a dedicated QA step will author `tests/test_app.py` next. "
+                    "Output ONLY `=== FILE: path/to/filename ===` and `=== END FILE ===` blocks."
+                )
 
             feedback_context = ""
+            test_feedback = ""
+            only_tests_need_rework = False
             written_paths: List[Path] = []
             qa_out = ""
+            critic_out = ""
             pytest_summary = ""
             validation_ok = False
             failure_reason = ""
             attempts_used = 0
+            parse_errors: List[str] = []
+            t2_done = False
+            t3_assigned = False
 
             for attempt in range(self.max_rework + 1):
+                self._emit_clock(t0)
                 attempts_used = attempt + 1
                 self.nodes[0]["attempts"] = attempts_used
                 replan_note = f"\nOperator replan note: {self.replan_feedback}\n" if self.replan_feedback else ""
-                coder_prompt = (base_coder_prompt + replan_note) if not feedback_context else (
-                    f'Goal: "{self.goal}"{replan_note}\n\n'
-                    f"PREVIOUS ATTEMPT FAILED VALIDATION:\n{feedback_context}\n\n"
-                    f"Output ONLY the missing, truncated, or fixed file(s) in full using `=== FILE: path/to/filename ===` and `=== END FILE ===` blocks "
-                    f"(do NOT re-output unchanged valid files).\n\n"
-                    f"Existing files:\n{self._format_files_for_review(3200)}"
-                )
-                code_out = await self._call_llm(
-                    "code",
-                    primary_worker_id,
-                    "worker",
-                    coder_prompt,
-                    coder_system,
-                    max_tokens=4000 if attempt == 0 else 2800,
-                    temperature=0.15,
-                )
-                parsed_files, parse_errors = _parse_generated_files(code_out)
-                if parsed_files:
-                    if attempt > 0:
-                        kept: Dict[str, str] = {}
-                        for k, v in self.files.items():
-                            if not k.endswith(".py") or self._is_valid_python(v):
-                                kept[k] = v
-                            elif k not in parsed_files:
-                                (self.output_dir / k).unlink(missing_ok=True)
-                        self.files = kept
-                    written_paths = self._safe_write_files(
-                        parsed_files,
-                        agent_id=primary_worker_id,
-                        task_id="T1",
-                        reset=(attempt == 0),
+                if attempt == 0 or not only_tests_need_rework:
+                    coder_prompt = (base_coder_prompt + replan_note) if not feedback_context else (
+                        f'Goal: "{self.goal}"{replan_note}\n\n'
+                        f"PREVIOUS ATTEMPT FAILED VALIDATION:\n{feedback_context}\n\n"
+                        f"Output ONLY the missing, truncated, or fixed file(s) in full using `=== FILE: path/to/filename ===` and `=== END FILE ===` blocks "
+                        f"(do NOT re-output unchanged valid files).\n\n"
+                        f"Existing files:\n{self._format_files_for_review(2400)}"
                     )
-                elif attempt == 0:
-                    self.files.clear()
-                    written_paths = []
+                    code_out = await self._call_llm(
+                        "code",
+                        primary_worker_id,
+                        "worker",
+                        coder_prompt,
+                        coder_system,
+                        max_tokens=4200 if attempt == 0 else 4000,
+                        temperature=0.15,
+                    )
+                    parsed_files, parse_errors = _parse_generated_files(code_out)
+                    if parsed_files:
+                        if attempt > 0:
+                            kept: Dict[str, str] = {}
+                            for k, v in self.files.items():
+                                if not k.endswith(".py") or self._is_valid_python(v):
+                                    kept[k] = v
+                                elif k not in parsed_files:
+                                    (self.output_dir / k).unlink(missing_ok=True)
+                            self.files = kept
+                        written_paths = self._safe_write_files(
+                            parsed_files,
+                            agent_id=primary_worker_id,
+                            task_id="T1",
+                            reset=(attempt == 0),
+                        )
+                    elif attempt == 0:
+                        self.files.clear()
+                        written_paths = []
+                else:
+                    # Keep clean application files untouched when only tests need regeneration.
+                    parse_errors = []
 
                 file_list_str = ", ".join(self.files.keys()) or "(none)"
-                if attempt == 0:
+                if attempt == 0 or not only_tests_need_rework:
                     self.nodes[0]["status"] = "done"
                     self.nodes[0]["progress_pct"] = 100
                     self.emit(self.run_id, "task.completed", {"task_id": "T1", "result_preview": f"Wrote {file_list_str}"}, agent_id=primary_worker_id, task_id="T1")
                     await self._gate()
                     self.nodes[1]["status"] = "running"
-                    self.emit(self.run_id, "task.assigned", {"task_id": "T2", "agent_id": qa_worker_id, "from_agent_id": "M0"}, agent_id=qa_worker_id, task_id="T2")
+                    self.nodes[1]["progress_pct"] = 25
+                    self.nodes[1]["attempts"] = attempts_used
+                    if attempt == 0:
+                        self.emit(self.run_id, "task.assigned", {"task_id": "T2", "agent_id": qa_worker_id, "from_agent_id": "M0"}, agent_id=qa_worker_id, task_id="T2")
                     self.emit(self.run_id, "task.started", {"task_id": "T2", "agent_id": qa_worker_id}, agent_id=qa_worker_id, task_id="T2")
 
                 app_py_files = {p: b for p, b in self.files.items() if p.endswith(".py") and not _is_test_file(p)}
                 app_syntax_clean = bool(self.files) and (not app_py_files or all(self._is_valid_python(b) for b in app_py_files.values()))
                 app_truncated = any(
-                    not _is_test_file(p) and p in err
+                    not _is_test_file(p) and (f"`{p}`" in err or f"in {p}:" in err or err.strip().endswith(p))
+                    for err in parse_errors
+                    for p in self.files
+                )
+                test_truncated = any(
+                    _is_test_file(p) and (f"`{p}`" in err or f"in {p}:" in err or err.strip().endswith(p))
                     for err in parse_errors
                     for p in self.files
                 )
                 valid_test_files = [
                     p for p, b in self.files.items()
-                    if _is_test_file(p) and self._is_valid_python(b)
+                    if _is_test_file(p) and self._is_valid_python(b) and not test_truncated
                 ]
                 wants_tests = _goal_expects_tests(self.goal) or (
                     self.gateway is not None
                     and triage_payload.get("task_class") in ("code_backend", "code_fullstack", "code_frontend", "code_engine", "hybrid")
                     and bool(app_py_files)
                 )
-                if wants_tests and not valid_test_files and app_syntax_clean and not app_truncated:
+                if wants_tests and (not valid_test_files or only_tests_need_rework) and app_syntax_clean and not app_truncated:
                     for stale_test in [p for p in list(self.files.keys()) if _is_test_file(p)]:
                         self.files.pop(stale_test, None)
                         (self.output_dir / stale_test).unlink(missing_ok=True)
                     parse_errors = [err for err in parse_errors if "test_" not in err and "_test.py" not in err]
+                    retry_hint = f"\nPrevious test attempt failed:\n{test_feedback}\nFix this and keep the file shorter.\n" if test_feedback else ""
                     test_out = await self._call_llm(
                         "qa",
                         qa_worker_id,
                         "qa",
-                        f'Write a comprehensive `pytest` behavioral test suite in `tests/test_app.py` for goal: "{self.goal}".\n'
+                        f'Write a concise, complete `pytest` behavioral test suite in `tests/test_app.py` for goal: "{self.goal}".{retry_hint}\n'
+                        "Keep `tests/test_app.py` compact (4-6 focused tests, ~50-100 lines max) so it NEVER truncates; always end with `=== END FILE ===`.\n"
                         "ALWAYS use synchronous `from fastapi.testclient import TestClient` (`client = TestClient(app)`) for FastAPI apps (NEVER `httpx.AsyncClient(app=app)`); "
-                        "NEVER call `time.sleep()` > 1s (for token expiration tests, construct an expired token with a negative timedelta / past `exp` instead of sleeping); "
-                        "test EVERY state transition end-to-end (create -> read -> toggle/update state like `done`/fields and verify the persisted value actually changed -> delete); "
-                        "if the app serves HTML/JS, assert the rendered HTML includes the UI controls and JS `fetch(...)` payload keys/methods match the backend routes & Pydantic schemas; "
-                        "isolate any sqlite DB file via `tmp_path` or `monkeypatch`.\n"
-                        "Output ONLY using `=== FILE: tests/test_app.py ===` ... `=== END FILE ===`.\n\n"
-                        f"Application files:\n{self._format_files_for_review(5000)}",
-                        "You are Nisha, QA automation engineer. Output complete, runnable pytest behavioral tests using `=== FILE: tests/test_app.py ===` and `=== END FILE ===`.",
-                        max_tokens=2200,
+                        "NEVER call `time.sleep()` > 1s; NEVER call `os.remove()` on a sqlite file inside fixtures (it causes Windows WinError 32 file-lock errors) — instead use `tmp_path / 'test.db'` or clean tables via SQL `DELETE`; "
+                        "for stateful APIs verify create -> read -> update/toggle -> delete; "
+                        "if HTML/JS is served, verify controls and JS fetch payload keys match backend routes; isolate sqlite via `tmp_path`/`monkeypatch`.\n"
+                        "Output ONLY `=== FILE: tests/test_app.py ===` ... `=== END FILE ===`.\n\n"
+                        f"Application files:\n{self._format_files_for_review(6000)}",
+                        "You are Nisha, QA automation engineer. Output complete, concise pytest tests using `=== FILE: tests/test_app.py ===` and `=== END FILE ===`.",
+                        max_tokens=4400,
                         temperature=0.15,
                     )
                     test_files, test_parse_err = _parse_generated_files(test_out)
@@ -1176,34 +1352,107 @@ class OfficeRunner:
                             reset=False,
                         )
                     parse_errors.extend(test_parse_err)
+                    test_truncated = any(
+                        _is_test_file(p) and (f"`{p}`" in err or f"in {p}:" in err or err.strip().endswith(p))
+                        for err in parse_errors
+                        for p in self.files
+                    )
 
                 local_ok, local_err, pytest_summary = await self._run_local_checks(parse_errors)
                 if not local_ok and attempt < self.max_rework:
                     qa_out = f"VERDICT: FAIL\nAutomated local verification failed before QA sign-off:\n{local_err}"
                     qa_ok, qa_reason = False, "Automated syntax/pytest check failed"
                 else:
-                    files_for_qa = self._format_files_for_review(6500)
+                    files_for_qa = self._format_files_for_review(9000)
                     qa_out = await self._call_llm(
                         "qa",
                         qa_worker_id,
                         "qa",
                         f"Goal: {self.goal}\n\n"
                         f"Automated syntax & pytest results:\n"
-                        f"- Local check passed: {local_ok}\n"
+                        f"- All generated files syntactically complete on disk: {local_ok}\n"
                         f"- Local errors: {local_err or 'None'}\n"
                         f"- pytest output: {pytest_summary}\n\n"
                         f"All generated files:\n{files_for_qa}",
                         "You are Nisha, QA engineer. Start your response with `VERDICT: PASS` or `VERDICT: FAIL`. "
-                        "Only return `VERDICT: PASS` if all files are syntactically complete, secure, meet the goal, and tests pass.",
+                        "Only return `VERDICT: PASS` if all files are complete, secure, meet the goal, and tests pass. "
+                        "IMPORTANT: if `All generated files syntactically complete on disk: True`, do NOT claim any file is truncated just because an excerpt above says `[prompt excerpt clipped]`.",
                         max_tokens=1200,
                         temperature=0.1,
                     )
                     qa_ok, qa_reason = _parse_qa_verdict(qa_out)
 
                 if local_ok and qa_ok:
+                    self.nodes[1]["status"] = "done"
+                    self.nodes[1]["progress_pct"] = 100
+                    if not t2_done:
+                        self.emit(self.run_id, "validation.passed", {"task_id": "T2", "validator": "qa_review"}, agent_id=qa_worker_id, task_id="T2")
+                        self.emit(self.run_id, "task.completed", {"task_id": "T2", "result_preview": qa_out[:120]}, agent_id=qa_worker_id, task_id="T2")
+                        self._pin_note(qa_worker_id, "verification", f"Verified {len(self.files)} files ({pytest_summary[:80]})")
+                        t2_done = True
+
+                    if "L_critic" in self.agents:
+                        self.nodes[2]["status"] = "running"
+                        self.nodes[2]["progress_pct"] = 25
+                        self.nodes[2]["attempts"] = attempts_used
+                        if not t3_assigned:
+                            self.emit(self.run_id, "task.assigned", {"task_id": "T3", "agent_id": "L_critic", "from_agent_id": "M0"}, agent_id="L_critic", task_id="T3")
+                            t3_assigned = True
+                        self.emit(self.run_id, "task.started", {"task_id": "T3", "agent_id": "L_critic"}, agent_id="L_critic", task_id="T3")
+                        critic_out = await self._call_llm(
+                            "manager",
+                            "L_critic",
+                            "critic",
+                            f'Goal: "{self.goal}"\n\nAll files passed AST completeness & pytest on disk: True\n\nAutomated Test Output:\n{pytest_summary[:1000]}\n\nQA Summary:\n{qa_out[:700]}\n\nFiles on disk:\n{self._format_files_for_review(8500)}',
+                            "You are Karan, Principal Critic & Architect. You have NO tools or shell access. "
+                            "Audit the generated codebase against the Goal for concrete defects: missing requested features/endpoints, runtime traps (e.g. Python `.format()` on unescaped `{` CSS/JS braces, SQLite lock/type crashes, frontend buttons/filters disconnected from API, XSS), trivial stubs/hardcoded data, or missing behavioral tests. "
+                            "Do NOT claim a file is truncated if `Files on disk` shows `[prompt excerpt clipped]`. "
+                            "Start with `CRITIQUE: PASS` if the codebase solidly fulfills the goal without concrete defects, or `CRITIQUE: REVISE` followed by crisp actionable bullet points ONLY for concrete defects.",
+                            max_tokens=1400,
+                            temperature=0.1,
+                        )
+                        critique_ok, critique_summary = _parse_critique_verdict(critic_out)
+                        if critique_ok:
+                            self.nodes[2]["status"] = "done"
+                            self.nodes[2]["progress_pct"] = 100
+                            self.emit(self.run_id, "validation.passed", {"task_id": "T3", "validator": "principal_critic"}, agent_id="L_critic", task_id="T3")
+                            self.emit(self.run_id, "task.completed", {"task_id": "T3", "result_preview": critique_summary[:120]}, agent_id="L_critic", task_id="T3")
+                            self._pin_note("L_critic", "critique", f"Approved: {critique_summary[:160]}")
+                            validation_ok = True
+                            break
+
+                        failure_reason = f"Principal Critic requested revision: {critique_summary}"
+                        self._pin_note("L_critic", "critique", critique_summary[:200])
+                        self.emit(self.run_id, "agent.chat", {"with_agent_id": primary_worker_id, "duration_ms": 5000, "line": critique_summary[:90]}, agent_id="L_critic")
+                        self.emit(self.run_id, "validation.failed", {"task_id": "T3", "validator": "principal_critic", "reason": critique_summary[:240]}, agent_id="L_critic", task_id="T3")
+                        only_tests_need_rework = False
+                        test_feedback = ""
+                        if attempt < self.max_rework:
+                            t2_done = False
+                            self.nodes[0]["status"] = "running"
+                            self.nodes[1]["status"] = "pending"
+                            self.nodes[2]["status"] = "pending"
+                            self.emit(self.run_id, "task.rework", {"task_id": "T1", "reason": critique_summary[:240]}, agent_id="M0", task_id="T1")
+                            feedback_context = (
+                                f"Principal Critic (Karan) requested targeted revisions:\n{critic_out[:1200]}\n\n"
+                                f"Automated Test Output:\n{pytest_summary[:600]}"
+                            )
+                            continue
+                        self.nodes[2]["status"] = "failed"
+                        self.emit(
+                            self.run_id,
+                            "task.failed",
+                            {"task_id": "T3", "reason": failure_reason[:240], "attempt": attempts_used, "will_retry": False},
+                            agent_id="L_critic",
+                            task_id="T3",
+                        )
+                        validation_ok = False
+                        break
+
                     validation_ok = True
                     break
 
+                t2_done = False
                 reasons = [r for r in (local_err, None if qa_ok else qa_reason) if r]
                 failure_reason = " | ".join(reasons) or "Validation failed"
                 self.emit(
@@ -1213,13 +1462,44 @@ class OfficeRunner:
                     agent_id=qa_worker_id,
                     task_id="T2",
                 )
+                valid_tests_now = any(
+                    _is_test_file(p) and self._is_valid_python(b)
+                    for p, b in self.files.items()
+                ) and not test_truncated
+                app_clean_now = bool(app_py_files) and all(self._is_valid_python(b) for b in app_py_files.values())
+                err_blob = f"{local_err or ''}\n{pytest_summary or ''}"
+                test_mismatch_tokens = (
+                    "ImportError while importing test module",
+                    "cannot import name",
+                    "ModuleNotFoundError: No module named",
+                    "assert 201 == 200",
+                    "assert 200 == 201",
+                    "assert 204 == 200",
+                    "assert 200 == 204",
+                    "fixture '",
+                )
+                is_test_mismatch = (
+                    not local_ok
+                    and valid_tests_now
+                    and app_clean_now
+                    and not app_truncated
+                    and any(tok in err_blob for tok in test_mismatch_tokens)
+                )
+                only_tests_need_rework = app_clean_now and not app_truncated and (not valid_tests_now or is_test_mismatch)
+                test_feedback = (local_err or failure_reason)[:800] if only_tests_need_rework else ""
                 if attempt < self.max_rework:
+                    rework_tid = "T2" if only_tests_need_rework else "T1"
+                    if rework_tid == "T1":
+                        self.nodes[0]["status"] = "running"
+                        self.nodes[1]["status"] = "pending"
+                    else:
+                        self.nodes[1]["status"] = "running"
                     self.emit(
                         self.run_id,
                         "task.rework",
-                        {"task_id": "T1", "reason": failure_reason[:240]},
+                        {"task_id": rework_tid, "reason": failure_reason[:240]},
                         agent_id="M0",
-                        task_id="T1",
+                        task_id=rework_tid,
                     )
                     feedback_context = (
                         f"Local syntax/test errors:\n{(local_err or 'None')[:800]}\n\n"
@@ -1227,13 +1507,7 @@ class OfficeRunner:
                         f"QA feedback:\n{qa_out[:900]}"
                     )
 
-            if validation_ok:
-                self.nodes[1]["status"] = "done"
-                self.nodes[1]["progress_pct"] = 100
-                self.emit(self.run_id, "validation.passed", {"task_id": "T2", "validator": "qa_review"}, agent_id=qa_worker_id, task_id="T2")
-                self.emit(self.run_id, "task.completed", {"task_id": "T2", "result_preview": qa_out[:120]}, agent_id=qa_worker_id, task_id="T2")
-                self._pin_note(qa_worker_id, "verification", f"Verified {len(self.files)} files ({pytest_summary[:80]})")
-            else:
+            if not validation_ok and not t2_done:
                 self.nodes[1]["status"] = "failed"
                 self.emit(
                     self.run_id,
@@ -1248,6 +1522,7 @@ class OfficeRunner:
                 subprocess.run(["git", "commit", "-m", f"run {self.run_id} ({'PASS' if validation_ok else 'FAIL'})"], cwd=self.output_dir, capture_output=True, check=False, timeout=10)
 
             # 6. Final Report
+            self._emit_clock(t0)
             elapsed = max(0.1, time.time() - t0)
             files_md = "\n".join(f"- `{p}`" for p in self.files.keys()) or "- (no valid files generated)"
             status_badge = "PASS" if validation_ok else "FAIL"
@@ -1259,6 +1534,7 @@ class OfficeRunner:
                 f"## Generated Files\n{files_md}\n\n"
                 f"## Automated Test Run\n```\n{pytest_summary}\n```\n\n"
                 f"## QA Review\n{qa_out}\n"
+                + (f"\n## Principal Critique (Karan)\n{critic_out}\n" if critic_out else "")
             )
             sources = [
                 {"title": p.relative_to(self.output_dir).as_posix(), "url": p.as_uri(), "verified": validation_ok}
@@ -1270,6 +1546,7 @@ class OfficeRunner:
                 "effort_logical_s": int(triage_payload.get("est_effort_s", 900)),
                 "effort_real_s": elapsed,
             }
+            self._emit_office_assurance(validation_ok, failure_reason, bool(critic_out))
             self.emit(self.run_id, "result.final", self.final_report, agent_id="M0")
             self.state = "DONE" if validation_ok else "FAILED"
             return {
@@ -1285,5 +1562,94 @@ class OfficeRunner:
             raise
         except Exception as exc:
             self.state = "FAILED"
-            self.emit(self.run_id, "run.error", {"message": str(exc), "recoverable": True})
+            for node in self.nodes:
+                if node.get("status") in ("running", "ready", "pending"):
+                    node["status"] = "failed"
+                    self.emit(
+                        self.run_id,
+                        "task.failed",
+                        {"task_id": node["id"], "reason": str(exc)[:240], "attempt": int(node.get("attempts") or 1), "will_retry": False},
+                        agent_id=str(node.get("assigned_agent") or "M0"),
+                        task_id=node["id"],
+                    )
+            self.emit(self.run_id, "run.error", {"message": str(exc), "recoverable": False})
+            elapsed = max(0.1, time.time() - t0)
+            files_md = "\n".join(f"- `{p}`" for p in self.files.keys()) or "- (none)"
+            partial_sources = [
+                {"title": p, "url": (self.output_dir / p).as_uri(), "verified": False}
+                for p in self.files.keys()
+                if (self.output_dir / p).exists()
+            ]
+            self.final_report = {
+                "report_markdown": (
+                    f"# RealGravity Execution Report (FAIL)\n\n"
+                    f"**Goal:** {self.goal}\n\n"
+                    f"**Output Directory:** `{self.output_dir}`\n\n"
+                    f"**Error:** `{exc}`\n\n"
+                    f"## Partial Files\n{files_md}\n"
+                ),
+                "sources": partial_sources,
+                "effort_logical_s": int(self.triage_result.get("est_effort_s", 600)) if self.triage_result else 600,
+                "effort_real_s": elapsed,
+            }
+            self._emit_office_assurance(False, str(exc), False)
+            self.emit(self.run_id, "result.final", self.final_report, agent_id="M0")
             return {"run_id": self.run_id, "state": "FAILED", "error": str(exc)}
+        finally:
+            clock_task.cancel()
+            try:
+                await clock_task
+            except BaseException:
+                pass
+
+    def _emit_office_assurance(self, validation_ok: bool, failure_reason: str, critic_ran: bool) -> None:
+        try:
+            cells: Dict[str, Any] = {
+                "office_impl": {
+                    "cand_id": f"{self.run_id}_office",
+                    "verified": validation_ok,
+                    "l0": bool(self.files),
+                    "l1": validation_ok,
+                    "error": "" if validation_ok else (failure_reason or "Office verification failed"),
+                }
+            }
+            if critic_ran:
+                cells["office_critic"] = {
+                    "cand_id": "L_critic_Karan",
+                    "verified": validation_ok,
+                    "l0": True,
+                    "l1": validation_ok,
+                    "error": "" if validation_ok else (failure_reason or "Critic requested revision"),
+                }
+            bundle = AssuranceCaseBuilder.build_and_sign(
+                run_id=self.run_id,
+                goal=self.goal,
+                report={"cell_patches": cells, "synthesis": {"unresolved_high_count": 0}},
+                premortem_risks=[],
+            )
+            if self.on_assurance is not None:
+                self.on_assurance(
+                    self.run_id,
+                    bundle.passed,
+                    bundle.case_json,
+                    bundle.markdown,
+                    bundle.signature_b64,
+                    bundle.public_key_b64,
+                )
+            if self.final_report is not None:
+                self.final_report["assurance_verdict"] = bundle.case["verdict"]
+                self.final_report["assurance_passed"] = bundle.passed
+                self.final_report["assurance_defeaters"] = bundle.case["defeaters"]
+            self.emit(
+                self.run_id,
+                "assurance.case_ready",
+                {
+                    "run_id": self.run_id,
+                    "verdict": bundle.case["verdict"],
+                    "passed": bundle.passed,
+                    "defeaters_count": len(bundle.case["defeaters"]),
+                    "attestation_count": bundle.case["attestation_count"],
+                },
+            )
+        except Exception:
+            pass

@@ -178,15 +178,18 @@ function AgentRow({ a, depth, selected }: { a: any; depth: number; selected: str
     }
     if (a.role === 'lead') {
       const team = order.map((id) => agents[id]).filter((w) => w?.parent_id === a.id);
-      if (!team.length) return 0;
-      const teamPct = team.reduce((acc, w) => {
-        const wt = w?.current_task_id ? tasks[w.current_task_id] : null;
-        return acc + (wt?.progress_pct ?? (w?.status === 'DONE' || (w?.done ?? 0) > 0 ? 100 : 0));
-      }, 0);
-      return Math.round(teamPct / team.length);
+      if (team.length) {
+        const teamPct = team.reduce((acc, w) => {
+          const wt = w?.current_task_id ? tasks[w.current_task_id] : null;
+          return acc + (wt?.progress_pct ?? (w?.status === 'DONE' || (w?.done ?? 0) > 0 ? 100 : 0));
+        }, 0);
+        return Math.round(teamPct / team.length);
+      }
+      const ownTask = a.current_task_id ? tasks[a.current_task_id] : null;
+      return ownTask?.progress_pct ?? (a.status === 'DONE' || (a.done ?? 0) > 0 ? 100 : 0);
     }
     const task = a.current_task_id ? tasks[a.current_task_id] : null;
-    return task?.progress_pct ?? (a.status === 'DONE' ? 100 : 0);
+    return task?.progress_pct ?? (a.status === 'DONE' || (a.done ?? 0) > 0 ? 100 : 0);
   }, [a, tasks, agents, order]);
 
   const jump = () => {
@@ -196,7 +199,13 @@ function AgentRow({ a, depth, selected }: { a: any; depth: number; selected: str
   };
 
   const roleLabel =
-    a.role === 'manager' ? 'MANAGER' : a.role === 'lead' ? 'LEAD' : (a.department || 'WORKER').toUpperCase();
+    a.id === 'L_critic'
+      ? 'CRITIC'
+      : a.role === 'manager'
+      ? 'MANAGER'
+      : a.role === 'lead'
+      ? 'LEAD'
+      : (a.department || 'WORKER').toUpperCase();
 
   return (
     <button

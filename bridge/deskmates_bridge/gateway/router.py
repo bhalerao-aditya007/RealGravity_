@@ -256,7 +256,8 @@ class Gateway:
                     attempted.add(model.id)
                     continue
 
-                if not allow_busy and lane._time_until_ready(est_in + max_out) > 6.0:
+                last_wait = max(0.0, lane._time_until_ready(est_in + max_out))
+                if not allow_busy and last_wait > 6.0:
                     continue
 
                 # Mandatory Egress Firewall middleware (WP-09 / H9)
@@ -287,17 +288,39 @@ class Gateway:
                 tried.append(model.id)
                 rate_tries = server_tries = 0
                 prio = priority
+                on_cooldown = False
                 while True:
                     remaining = self.max_wait_s - (self.clock.now() - started)
                     if remaining <= 0:
+                        if on_cooldown and agent_id:
+                            self.on_event("agent.cooldown_end", {"run_id": run_id, "agent_id": agent_id})
                         br.cancel_probe()
                         raise GatewayBusy(retry_after=lane._retry_hint())
+                    wait_eta = lane._time_until_ready(est_in + max_out)
+                    if wait_eta >= 2.0 and agent_id and not on_cooldown:
+                        on_cooldown = True
+                        self.on_event(
+                            "agent.cooldown_start",
+                            {
+                                "run_id": run_id,
+                                "agent_id": agent_id,
+                                "kind": "coffee",
+                                "duration_sim_s": min(240, max(60, int(wait_eta * 30))),
+                                "reason": f"Rate-limit cooldown on {model.provider} (~{int(wait_eta)}s)",
+                            },
+                        )
                     try:
                         lease = await lane.acquire(prio, est_in + max_out, remaining)
                     except GatewayBusy as gb:
+                        if on_cooldown and agent_id:
+                            self.on_event("agent.cooldown_end", {"run_id": run_id, "agent_id": agent_id})
+                            on_cooldown = False
                         br.cancel_probe()
                         last = gb
                         break
+                    if on_cooldown and agent_id:
+                        self.on_event("agent.cooldown_end", {"run_id": run_id, "agent_id": agent_id})
+                        on_cooldown = False
                     call_id = f"c{next(self._ids)}"
                     self.on_event("llm.call_started", {"call_id": call_id, "agent_id": agent_id or "", "model": model.id, "role": role})
                     self._emit_gate()
@@ -315,13 +338,31 @@ class Gateway:
                         self._emit_gate()
                         if e.kind == "rate":
                             br.cancel_probe()
-                            lane.on_rate_limited(e.retry_after)
+                            delay = lane.on_rate_limited(e.retry_after)
                             self._emit_gate(force=True)
+                            if delay >= 2.0 and agent_id and not on_cooldown:
+                                on_cooldown = True
+                                self.on_event(
+                                    "agent.cooldown_start",
+                                    {
+                                        "run_id": run_id,
+                                        "agent_id": agent_id,
+                                        "kind": "coffee",
+                                        "duration_sim_s": min(240, max(60, int(delay * 30))),
+                                        "reason": f"429 backoff on {model.provider} (~{int(delay)}s)",
+                                    },
+                                )
                             prio = min(prio, 1)
                             rate_tries += 1
                             if len(chain) > 1 and (e.retry_after or 0.0) > 25.0:
+                                if on_cooldown and agent_id:
+                                    self.on_event("agent.cooldown_end", {"run_id": run_id, "agent_id": agent_id})
+                                    on_cooldown = False
                                 break
                             if rate_tries > self.RATE_RETRIES_PER_MODEL:
+                                if on_cooldown and agent_id:
+                                    self.on_event("agent.cooldown_end", {"run_id": run_id, "agent_id": agent_id})
+                                    on_cooldown = False
                                 break
                             continue
                         if e.kind in ("server", "timeout", "stream"):
@@ -387,6 +428,78 @@ class Gateway:
                             )
                         self._emit_gate()
                         return resp
+
+        # Patient cooldown recovery pass: when all providers tripped transient rate limits/busy,
+        # let the agent take a coffee break while waiting for the shortest lane window to reset cleanly.
+        remaining = self.max_wait_s - (self.clock.now() - started)
+        if remaining > 8.0 and (isinstance(last, GatewayBusy) or (isinstance(last, UpstreamError) and last.kind in ("rate", "timeout", "server"))):
+            best_cand = None
+            best_eta = float("inf")
+            for model in chain:
+                if model.provider in self.dead_providers or self._breaker(model).state == "dead":
+                    continue
+                if est_in + max_out > model.context * self.CONTEXT_USE:
+                    continue
+                lane = self.lane_for(model)
+                if lane.cfg.daily is not None and lane.daily_used >= lane.cfg.daily:
+                    continue
+                if lane.cfg.tpm is not None and (est_in + max_out) > lane.cfg.tpm:
+                    continue
+                eta = lane._time_until_ready(est_in + max_out)
+                if eta < best_eta and eta <= min(65.0, remaining - 3.0):
+                    best_eta = eta
+                    best_cand = (model, lane)
+            if best_cand is not None:
+                model, lane = best_cand
+                try:
+                    filtered_msgs = self.firewall.filter_payload(
+                        provider=model.provider,
+                        model=model.id,
+                        key_id=f"env:{model.provider}",
+                        messages=request.get("messages", []),
+                        run_id=run_id,
+                        source_files=source_files,
+                        data_class=data_class,
+                    )
+                    if agent_id and best_eta >= 1.5:
+                        self.on_event(
+                            "agent.cooldown_start",
+                            {
+                                "run_id": run_id,
+                                "agent_id": agent_id,
+                                "kind": "coffee",
+                                "duration_sim_s": min(240, max(60, int(best_eta * 30))),
+                                "reason": f"Waiting {int(best_eta)}s for {model.provider} limit reset",
+                            },
+                        )
+                    lease = await lane.acquire(min(priority, 1), est_in + max_out, min(remaining, best_eta + 12.0))
+                    if agent_id and best_eta >= 1.5:
+                        self.on_event("agent.cooldown_end", {"run_id": run_id, "agent_id": agent_id})
+                    safe_req = dict(request)
+                    safe_req["messages"] = filtered_msgs
+                    call_id = f"c{next(self._ids)}"
+                    self.on_event("llm.call_started", {"call_id": call_id, "agent_id": agent_id or "", "model": model.id, "role": role})
+                    self._emit_gate()
+                    t0 = self.clock.now()
+                    try:
+                        resp = await self.upstream.send(model, safe_req)
+                    except Exception as exc:
+                        lease.release(0)
+                        last = exc
+                    else:
+                        lease.release(resp.tokens_in + resp.tokens_out)
+                        lane.on_success()
+                        restored_content = self.firewall.restore_response(resp.content)
+                        resp = UpstreamResponse(content=restored_content, tokens_in=resp.tokens_in, tokens_out=resp.tokens_out, raw=resp.raw)
+                        chars = sum(len(str(m.get("content", ""))) for m in request.get("messages", []))
+                        self.estimator.learn(model.id, chars, resp.tokens_in)
+                        self.on_event("llm.call_finished", {"call_id": call_id, "tokens_in": resp.tokens_in, "tokens_out": resp.tokens_out, "latency_ms": int((self.clock.now() - t0) * 1000)})
+                        self._emit_gate()
+                        return resp
+                except Exception as exc:
+                    if agent_id and best_eta >= 1.5:
+                        self.on_event("agent.cooldown_end", {"run_id": run_id, "agent_id": agent_id})
+                    last = exc
 
         if self.edge_fallback_model is not None and self.edge_fallback_model.id not in attempted and self.edge_fallback_model.provider in self.lane_cfgs:
             edge = self.edge_fallback_model

@@ -20,7 +20,7 @@ export function TriageBanner() {
       {triage && (
         <motion.div
           initial={{ y: -14, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -14, opacity: 0 }}
-          className="absolute top-16 left-1/2 -translate-x-1/2 z-20 rounded-xl border border-ink/10 bg-paper/95 backdrop-blur px-4 py-2.5 shadow-lg flex items-center gap-3 flex-wrap max-w-[740px]"
+          className="absolute top-16 left-[44%] -translate-x-1/2 z-10 rounded-xl border border-ink/10 bg-paper/95 backdrop-blur px-4 py-2.5 shadow-lg flex items-center gap-3 flex-wrap max-w-[560px]"
           onClick={() => setExpanded(!expanded)}
         >
           <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full text-white whitespace-nowrap"

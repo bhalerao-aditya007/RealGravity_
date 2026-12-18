@@ -60,7 +60,7 @@ export function Workspace() {
         case 'g': useStore.setState({ flows: !s.flows }); break;
         case 'b': useStore.setState({ view: s.view === '3d' ? 'blueprint' : '3d' }); cameraCtl.setView(s.view === '3d' ? 'top' : '3d'); break;
         case 'd': useStore.setState({ dev: !s.dev }); break;
-        case 'escape': useStore.setState({ inspectorOpen: false, settingsOpen: false, followId: null }); break;
+        case 'escape': useStore.setState({ inspectorOpen: false, settingsOpen: false, reportOpen: false, followId: null }); break;
       }
     };
     window.addEventListener('keydown', onKey);

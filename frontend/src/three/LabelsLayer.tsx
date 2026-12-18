@@ -36,12 +36,12 @@ export function LabelsLayer() {
       {withPos.map(({ r, d }) => {
         const st = useStore.getState().agents[r.id];
         const status = st?.status ?? 'IDLE';
-        const collapsed = d > 26;
+        const collapsed = d > 95;
         const displayName = agentNames[r.id] || r.def.name;
         return (
-          <Html key={r.id} position={[r.x, 1.95, r.z]} center distanceFactor={14} zIndexRange={[10, 0]}>
+          <Html key={r.id} position={[r.x, 1.95, r.z]} center distanceFactor={14} zIndexRange={[2, 0]}>
             <div
-              className={`select-none cursor-pointer transition-opacity ${d > 40 ? 'opacity-0' : 'opacity-100'}`}
+              className={`select-none cursor-pointer transition-opacity ${d > 145 ? 'opacity-0' : 'opacity-100'}`}
               onClick={(e) => { e.stopPropagation(); useStore.setState({ selected: r.id, inspectorOpen: true }); }}
             >
               <div className={`flex items-center gap-1 rounded-full px-2 py-0.5 shadow-sm border ${selected === r.id ? 'ring-2' : ''}`}
@@ -58,7 +58,7 @@ export function LabelsLayer() {
         );
       })}
       {bubbles.map((r) => (
-        <Html key={`b${r.id}`} position={[r.x, 2.25, r.z]} center distanceFactor={14}>
+        <Html key={`b${r.id}`} position={[r.x, 2.25, r.z]} center distanceFactor={14} zIndexRange={[2, 0]}>
           <div className="max-w-[180px] rounded-lg px-2.5 py-1.5 text-[11px] leading-snug font-body shadow-md"
             style={{ background: '#2B2B2E', color: '#FAF7F2' }}>
             {r.bubble!.text}

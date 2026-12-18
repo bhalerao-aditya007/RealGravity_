@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from deskmates_bridge.evals.harness import discover_eval_tasks
 from deskmates_bridge.gateway.clock import FakeClock, RealClock
 from deskmates_bridge.gateway.lane import LaneConfig
-from deskmates_bridge.gateway.router import Gateway, ModelRouter, ModelSpec, UpstreamResponse
+from deskmates_bridge.gateway.router import Gateway, ModelRouter, ModelSpec, UpstreamError, UpstreamResponse
 from deskmates_bridge.gateway.upstream import extract_rate_limit_headers, parse_reset_duration
 from deskmates_bridge.main import app
 from deskmates_bridge.office.runner import OfficeRunner, compute_triage_plan
@@ -176,7 +176,9 @@ async def test_office_runner_auto_authors_behavioral_tests_via_gateway(tmp_path,
             sys_txt = " ".join(m.get("content", "") for m in msgs if m.get("role") == "system")
             usr_txt = " ".join(m.get("content", "") for m in msgs if m.get("role") == "user")
             combined = sys_txt + "\n" + usr_txt
-            if "verdict" in sys_txt.lower() or "qa" in sys_txt.lower() and "files on disk" in combined.lower():
+            if "principal critic" in sys_txt.lower() or "critique:" in sys_txt.lower():
+                content = "CRITIQUE: PASS\nArchitecture, security, and tests verified."
+            elif "verdict" in sys_txt.lower() or "qa" in sys_txt.lower() and "files on disk" in combined.lower():
                 content = "VERDICT: PASS\nBehavioral tests and UI/API contracts verified."
             elif "class TodoPatch" in combined or "from fastapi import FastAPI" in combined:
                 content = (
@@ -238,3 +240,266 @@ async def test_office_runner_auto_authors_behavioral_tests_via_gateway(tmp_path,
     assert (out_dir / "app.py").exists()
     assert (out_dir / "tests" / "test_app.py").exists()
     assert any(ev_type == "runtime.stream" for ev_type, _ in run_events)
+
+
+@pytest.mark.asyncio
+async def test_office_runner_truncated_test_reworks_only_qa(tmp_path, monkeypatch):
+    monkeypatch.setenv("REALGRAVITY_OUTPUT_DIR", str(tmp_path))
+    counts = {"coder": 0, "qa_test": 0}
+
+    class TruncatingTestUpstream:
+        async def send(self, model, req):
+            msgs = req.get("messages", [])
+            sys_txt = " ".join(m.get("content", "") for m in msgs if m.get("role") == "system")
+            usr_txt = " ".join(m.get("content", "") for m in msgs if m.get("role") == "user")
+            combined = sys_txt + "\n" + usr_txt
+            if "principal critic" in sys_txt.lower() or "critique:" in sys_txt.lower():
+                return UpstreamResponse(content="CRITIQUE: PASS\nClean after test-only rework.", tokens_in=30, tokens_out=20)
+            if "qa" in sys_txt.lower() and "verdict" in sys_txt.lower():
+                return UpstreamResponse(content="VERDICT: PASS\nClean after test-only rework.", tokens_in=30, tokens_out=20)
+            if "pytest" in sys_txt.lower() or "write a concise" in usr_txt.lower():
+                counts["qa_test"] += 1
+                if counts["qa_test"] == 1:
+                    return UpstreamResponse(
+                        content="=== FILE: tests/test_app.py ===\nfrom app import add\ndef test_add():\n    assert add(1, 2) == 3\n# cut",
+                        tokens_in=40,
+                        tokens_out=30,
+                    )
+                return UpstreamResponse(
+                    content="=== FILE: tests/test_app.py ===\nfrom app import add\n\ndef test_add():\n    assert add(1, 2) == 3\n=== END FILE ===\n",
+                    tokens_in=40,
+                    tokens_out=30,
+                )
+            if "tasks" in combined and "json" in combined.lower():
+                return UpstreamResponse(
+                    content='{"tasks": [{"id": "T1", "title": "Build math cli", "department": "backend", "depends_on": []}, {"id": "T2", "title": "Test", "department": "qa", "depends_on": ["T1"]}]}',
+                    tokens_in=20,
+                    tokens_out=20,
+                )
+            counts["coder"] += 1
+            return UpstreamResponse(
+                content="=== FILE: app.py ===\ndef add(a: int, b: int) -> int:\n    return a + b\n=== END FILE ===\n",
+                tokens_in=30,
+                tokens_out=20,
+            )
+
+    spec = ModelSpec("groq/test", "groq", 16000, "test")
+    aliases = {k: ["groq/test"] for k in ("manager", "lead", "plan", "code", "qa", "triage", "fast", "review", "content")}
+    router = ModelRouter([spec], aliases)
+    lanes = {"groq": LaneConfig("groq", rpm=1000, tpm=1000000, concurrency=4)}
+    gw = Gateway(router, lanes, TruncatingTestUpstream(), RealClock(), on_event=lambda t, p: None)
+
+    run_events = []
+    runner = OfficeRunner("run_qa_only_rework", "Build math helper API", gw, lambda r, t, p, **kw: run_events.append((t, p)))
+    res = await runner.run()
+    assert res["state"] == "DONE", f"res={res} events={run_events}"
+    assert counts["coder"] == 1, f"Coder should NOT be re-invoked when only tests truncated: {counts}"
+    assert counts["qa_test"] == 2
+    assert any(t == "task.rework" and p.get("task_id") == "T2" for t, p in run_events)
+
+
+@pytest.mark.asyncio
+async def test_gateway_rate_limit_emits_cooldown_breaks_and_recovers():
+    calls = {"n": 0}
+
+    class RateLimitedThenOkUpstream:
+        async def send(self, model, req):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise UpstreamError("rate", 429, retry_after=2.1, msg="TPM window exhausted")
+            return UpstreamResponse(content="recovered ok", tokens_in=20, tokens_out=10)
+
+    spec = ModelSpec("groq/test", "groq", 16000, "test")
+    router = ModelRouter([spec], {"code": ["groq/test"], "fast": ["groq/test"]})
+    lanes = {"groq": LaneConfig("groq", rpm=60, tpm=100000, concurrency=2)}
+    gw_events = []
+    gw = Gateway(
+        router,
+        lanes,
+        RateLimitedThenOkUpstream(),
+        RealClock(),
+        on_event=lambda t, p: gw_events.append((t, p)),
+    )
+
+    resp = await gw.call(
+        "code",
+        {"messages": [{"role": "user", "content": "hello"}]},
+        agent_id="W_backend_0",
+        role="worker",
+        run_id="run_cooldown",
+    )
+    assert resp.content == "recovered ok"
+    assert calls["n"] == 2
+    starts = [p for t, p in gw_events if t == "agent.cooldown_start"]
+    ends = [p for t, p in gw_events if t == "agent.cooldown_end"]
+    assert starts and starts[0]["agent_id"] == "W_backend_0" and starts[0]["kind"] == "coffee"
+    assert ends and ends[0]["agent_id"] == "W_backend_0"
+
+
+@pytest.mark.asyncio
+async def test_office_runner_critic_agent_revises_and_passes(tmp_path, monkeypatch):
+    monkeypatch.setenv("REALGRAVITY_OUTPUT_DIR", str(tmp_path))
+    counts = {"coder": 0, "critic": 0}
+
+    class CriticReworkUpstream:
+        async def send(self, model, req):
+            msgs = req.get("messages", [])
+            sys_txt = " ".join(m.get("content", "") for m in msgs if m.get("role") == "system")
+            usr_txt = " ".join(m.get("content", "") for m in msgs if m.get("role") == "user")
+            combined = sys_txt + "\n" + usr_txt
+            if "principal critic" in sys_txt.lower() or "critique:" in sys_txt.lower():
+                counts["critic"] += 1
+                if counts["critic"] == 1:
+                    return UpstreamResponse(
+                        content="CRITIQUE: REVISE\n- Add /health endpoint and verify it in tests/test_app.py.",
+                        tokens_in=40,
+                        tokens_out=30,
+                    )
+                return UpstreamResponse(
+                    content="CRITIQUE: PASS\n/health endpoint added and verified cleanly.",
+                    tokens_in=40,
+                    tokens_out=25,
+                )
+            if "qa" in sys_txt.lower() and "verdict" in sys_txt.lower():
+                return UpstreamResponse(content="VERDICT: PASS\nTests pass.", tokens_in=30, tokens_out=20)
+            if "pytest" in sys_txt.lower() or "write a concise" in usr_txt.lower():
+                return UpstreamResponse(
+                    content=(
+                        "=== FILE: tests/test_app.py ===\n"
+                        "from fastapi.testclient import TestClient\n"
+                        "from app import app\n\n"
+                        "def test_ok():\n"
+                        "    res = TestClient(app).get('/status')\n"
+                        "    assert res.status_code == 200\n"
+                        "=== END FILE ===\n"
+                    ),
+                    tokens_in=40,
+                    tokens_out=30,
+                )
+            if "tasks" in combined and "json" in combined.lower():
+                return UpstreamResponse(
+                    content='{"tasks": [{"id": "T1", "title": "Build API", "department": "backend", "depends_on": []}, {"id": "T2", "title": "Verify API", "department": "qa", "depends_on": ["T1"]}]}',
+                    tokens_in=20,
+                    tokens_out=20,
+                )
+            counts["coder"] += 1
+            health_route = "@app.get('/health')\ndef health(): return {'ok': True}\n" if counts["coder"] >= 2 else ""
+            return UpstreamResponse(
+                content=(
+                    "=== FILE: app.py ===\n"
+                    "from fastapi import FastAPI\n"
+                    "app = FastAPI()\n"
+                    "@app.get('/status')\n"
+                    "def status(): return {'status': 'up'}\n"
+                    f"{health_route}"
+                    "=== END FILE ===\n"
+                ),
+                tokens_in=40,
+                tokens_out=30,
+            )
+
+    spec = ModelSpec("groq/test", "groq", 16000, "test")
+    aliases = {k: ["groq/test"] for k in ("manager", "lead", "plan", "code", "qa", "triage", "fast", "review", "content")}
+    router = ModelRouter([spec], aliases)
+    lanes = {"groq": LaneConfig("groq", rpm=1000, tpm=1000000, concurrency=4)}
+    gw = Gateway(router, lanes, CriticReworkUpstream(), RealClock(), on_event=lambda t, p: None)
+
+    run_events = []
+    runner = OfficeRunner(
+        "run_critic_cycle",
+        "Build status and health service API",
+        gw,
+        lambda r, t, p, **kw: run_events.append((t, p, kw)),
+    )
+    res = await runner.run()
+    assert res["state"] == "DONE", f"res={res} events={run_events}"
+    assert counts["critic"] == 2
+    assert counts["coder"] == 2
+    assert "L_critic" in runner.agents and runner.agents["L_critic"]["name"] == "Karan"
+    assert any(t == "validation.failed" and p.get("task_id") == "T3" and p.get("validator") == "principal_critic" for t, p, _ in run_events)
+    assert any(t == "blackboard.note" and p.get("topic") == "critique" for t, p, _ in run_events)
+    assert any(t == "agent.chat" and kw.get("agent_id") == "L_critic" for t, _, kw in run_events)
+    assert any(t == "task.completed" and p.get("task_id") == "T3" for t, p, _ in run_events)
+    assert all(n["status"] == "done" for n in runner.nodes)
+    assert all("ts_sim" in kw for _, _, kw in run_events)
+
+
+@pytest.mark.asyncio
+async def test_office_runner_status_mismatch_reworks_only_qa_tests(tmp_path, monkeypatch):
+    monkeypatch.setenv("REALGRAVITY_OUTPUT_DIR", str(tmp_path))
+    counts = {"coder": 0, "qa_test": 0}
+
+    class StatusMismatchTestUpstream:
+        async def send(self, model, req):
+            msgs = req.get("messages", [])
+            sys_txt = " ".join(m.get("content", "") for m in msgs if m.get("role") == "system")
+            usr_txt = " ".join(m.get("content", "") for m in msgs if m.get("role") == "user")
+            combined = sys_txt + "\n" + usr_txt
+            if "principal critic" in sys_txt.lower() or "critique:" in sys_txt.lower():
+                return UpstreamResponse(content="CRITIQUE: PASS\nSolid REST API + UI split.", tokens_in=30, tokens_out=20)
+            if "qa" in sys_txt.lower() and "verdict" in sys_txt.lower():
+                assert "On-disk file manifest:" in usr_txt
+                assert "static/index.html" in usr_txt
+                return UpstreamResponse(content="VERDICT: PASS\nAll files verified cleanly.", tokens_in=30, tokens_out=20)
+            if "pytest" in sys_txt.lower() or "write a concise" in usr_txt.lower():
+                counts["qa_test"] += 1
+                expected_code = 200 if counts["qa_test"] == 1 else 201
+                return UpstreamResponse(
+                    content=(
+                        "=== FILE: tests/test_app.py ===\n"
+                        "from fastapi.testclient import TestClient\n"
+                        "from app import app\n\n"
+                        "def test_create_item():\n"
+                        f"    assert TestClient(app).post('/items', json={{'name': 'alpha'}}).status_code == {expected_code}\n"
+                        "=== END FILE ===\n"
+                    ),
+                    tokens_in=40,
+                    tokens_out=30,
+                )
+            if "tasks" in combined and "json" in combined.lower():
+                return UpstreamResponse(
+                    content='{"tasks": [{"id": "T1", "title": "Build API", "department": "backend", "depends_on": []}, {"id": "T2", "title": "Verify API", "department": "qa", "depends_on": ["T1"]}]}',
+                    tokens_in=20,
+                    tokens_out=20,
+                )
+            counts["coder"] += 1
+            return UpstreamResponse(
+                content=(
+                    "=== FILE: app.py ===\n"
+                    "from fastapi import FastAPI\n"
+                    "from pydantic import BaseModel\n"
+                    "app = FastAPI()\n"
+                    "class Item(BaseModel): name: str\n"
+                    "@app.post('/items', status_code=201)\n"
+                    "def create_item(it: Item): return {'name': it.name}\n"
+                    "=== END FILE ===\n\n"
+                    "=== FILE: static/index.html ===\n"
+                    "<!doctype html><html><body>" + ("x" * 200) + "</body></html>\n"
+                    "=== END FILE ===\n"
+                ),
+                tokens_in=40,
+                tokens_out=30,
+            )
+
+    spec = ModelSpec("groq/test", "groq", 16000, "test")
+    aliases = {k: ["groq/test"] for k in ("manager", "lead", "plan", "code", "qa", "triage", "fast", "review", "content")}
+    router = ModelRouter([spec], aliases)
+    lanes = {"groq": LaneConfig("groq", rpm=1000, tpm=1000000, concurrency=4)}
+    gw = Gateway(router, lanes, StatusMismatchTestUpstream(), RealClock(), on_event=lambda t, p: None)
+
+    run_events = []
+    runner = OfficeRunner(
+        "run_test_mismatch",
+        "Build web items board with REST API and UI",
+        gw,
+        lambda r, t, p, **kw: run_events.append((t, p)),
+    )
+    res = await runner.run()
+    assert res["state"] == "DONE", f"res={res} events={run_events}"
+    assert counts["coder"] == 1, f"Coder should not be reworked when only QA test status assertion mismatched: {counts}"
+    assert counts["qa_test"] == 2
+    assert any(t == "task.rework" and p.get("task_id") == "T2" for t, p in run_events)
+    assert all(n["status"] == "done" for n in runner.nodes)
+
+
+

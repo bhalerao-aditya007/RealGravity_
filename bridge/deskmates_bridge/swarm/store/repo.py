@@ -63,7 +63,12 @@ class SwarmRepository:
 
     def enqueue_write(self, fn: Callable[[], Any]) -> Optional[asyncio.Future]:
         if self._write_queue is not None and self._writer_task is not None and not self._writer_task.done():
-            loop = asyncio.get_running_loop()
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                # Threadpool/sync worker calls fall back cleanly to lock-guarded synchronous SQLite write.
+                self._exec_write(fn)
+                return None
             fut = loop.create_future()
             self._write_queue.put_nowait((fn, fut))
             return fut

@@ -107,16 +107,16 @@ export function Landing() {
   const chips = appMode === 'swarm' ? SWARM_CHIPS : CHIPS;
 
   return (
-    <div className="relative h-full w-full overflow-hidden">
-      <div className="absolute inset-0">
+    <div className="relative h-full w-full overflow-y-auto overflow-x-hidden">
+      <div className="fixed inset-0 z-0 pointer-events-none">
         {appMode === 'swarm' ? <SwarmCanvas ambient /> : <OfficeCanvas ambient />}
       </div>
-      <div className="absolute inset-0 blueprint-grid pointer-events-none" />
-      <div className="absolute inset-0 bg-gradient-to-r from-[#FAF7F2]/95 via-[#FAF7F2]/70 to-transparent" />
-      <div className="relative h-full flex items-center">
-        <div className="max-w-xl px-8 lg:px-16 py-12">
+      <div className="fixed inset-0 z-0 blueprint-grid pointer-events-none" />
+      <div className="fixed inset-0 z-10 bg-gradient-to-r from-[#FAF7F2]/95 via-[#FAF7F2]/75 to-transparent pointer-events-none" />
+      <div className="relative z-20 min-h-full flex items-center py-2">
+        <div className="max-w-xl px-8 lg:px-14 py-2">
           <motion.div initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}>
-            <div className="flex items-center gap-2 mb-5">
+            <div className="flex items-center gap-2 mb-3">
               <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--accent)' }}>
                 <span className="font-heading font-bold text-white text-sm">R</span>
               </div>
@@ -125,7 +125,7 @@ export function Landing() {
                 {mode === 'replay' ? 'REPLAY' : USE_MOCK ? 'SIMULATION' : 'LIVE'}
               </span>
             </div>
-            <h1 className="font-heading font-bold text-4xl lg:text-5xl leading-tight tracking-tight mb-4">
+            <h1 className="font-heading font-bold text-3xl lg:text-4xl leading-tight tracking-tight mb-2.5">
               {appMode === 'swarm' ? (
                 <>
                   Convene {swarmSize} agents at the round table.<br />
@@ -138,7 +138,7 @@ export function Landing() {
                 </>
               )}
             </h1>
-            <p className="font-body text-ink/70 mb-5 max-w-md">
+            <p className="font-body text-sm text-ink/70 mb-3 max-w-md">
               {appMode === 'swarm'
                 ? 'Structured six-round deliberation protocol: Frame → Diverge → Cluster → Critique → Vote → Synthesize with diversity preservation.'
                 : 'The manager triages your task herself — a quick summary gets done solo before the coffee cools; a full build hires a team for a whole workday, breaks and all.'}
@@ -240,6 +240,8 @@ export function Landing() {
               <div className="mt-2 flex items-center gap-2 text-xs font-body text-ink/70">
                 <span className="font-mono text-[11px]">Replay run:</span>
                 <select
+                  id="replay-run-select"
+                  name="replay-run"
                   value={selectedReplayRunId ?? pastRuns[0]?.run_id ?? ''}
                   onChange={(e) => useStore.setState({ selectedReplayRunId: e.target.value })}
                   className="rounded-lg border border-ink/15 bg-white/90 px-2 py-1 text-xs font-mono max-w-[260px]"
@@ -269,7 +271,7 @@ export function Landing() {
               </div>
             )}
 
-            <div className="flex flex-wrap gap-2 mb-6 mt-3">
+            <div className="flex flex-wrap gap-1.5 mb-3 mt-2">
               {chips.map((c) => (
                 <button key={c} onClick={() => setGoal(c)}
                   className="rounded-full border border-ink/15 bg-white/70 px-3 py-1 text-xs font-body hover:border-ink/40 transition-colors">
@@ -281,7 +283,7 @@ export function Landing() {
             <div className="flex items-center gap-4 flex-wrap">
               <label className="flex items-center gap-2 text-xs font-body text-ink/70">
                 Model
-                <select value={modelId} onChange={(e) => useStore.setState({ modelId: e.target.value })}
+                <select id="model-select" name="model" value={modelId} onChange={(e) => useStore.setState({ modelId: e.target.value })}
                   className="rounded-lg border border-ink/15 bg-white/90 px-2 py-1 text-xs max-w-[170px]">
                   {models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
                 </select>
@@ -306,7 +308,7 @@ export function Landing() {
               </div>
               <label className="flex items-center gap-2 text-xs font-body text-ink/70">
                 Company color
-                <input type="color" value={accent} onChange={(e) => {
+                <input id="company-color-input" name="accent" type="color" value={accent} onChange={(e) => {
                   useStore.setState({ accent: e.target.value });
                   document.documentElement.style.setProperty('--accent', e.target.value);
                   setAccent(e.target.value); resetAccentBlend();

@@ -25,12 +25,28 @@ function defFromHire(p: any): AgentDef {
   const taken = new Set(director.runtimes.filter((r) => r.state !== 'gone').map((r) => r.def.chairId));
   let chairId: string | undefined = a.chairId && LAYOUT.items.find((i) => i.id === a.chairId) ? a.chairId : undefined;
   if (!chairId && a.role === 'manager') chairId = LAYOUT.execChair;
+  if (!chairId && a.role === 'lead') {
+    let bestLead: { id: string; d: number } | null = null;
+    for (const it of LAYOUT.items) {
+      if (!it.seat || it.type !== 'wchair' || !it.data?.lead || taken.has(it.id)) continue;
+      const d = Math.hypot(it.x - p.desk.x, it.z - p.desk.z);
+      if (!bestLead || d < bestLead.d) bestLead = { id: it.id, d };
+    }
+    if (bestLead) chairId = bestLead.id;
+  }
   if (!chairId) {
     let best: { id: string; d: number } | null = null;
     for (const it of LAYOUT.items) {
-      if (!it.seat || !CHAIR_TYPES.has(it.type) || it.type !== 'wchair' || taken.has(it.id)) continue;
+      if (!it.seat || !CHAIR_TYPES.has(it.type) || it.type !== 'wchair' || it.data?.lead || taken.has(it.id)) continue;
       const d = Math.hypot(it.x - p.desk.x, it.z - p.desk.z);
       if (!best || d < best.d) best = { id: it.id, d };
+    }
+    if (!best) {
+      for (const it of LAYOUT.items) {
+        if (!it.seat || !CHAIR_TYPES.has(it.type) || it.type !== 'wchair' || taken.has(it.id)) continue;
+        const d = Math.hypot(it.x - p.desk.x, it.z - p.desk.z);
+        if (!best || d < best.d) best = { id: it.id, d };
+      }
     }
     chairId = best?.id ?? LAYOUT.workstations[0].chair;
   }
@@ -138,6 +154,9 @@ export function applyEvent(e: Envelope, instant = false) {
       break;
     case 'task.rework':
       setTask(p.task_id, { status: 'running', attempts: (useStore.getState().tasks[p.task_id]?.attempts ?? 0) + 1 });
+      if (p.task_id === 'T1' && useStore.getState().tasks['T2']?.status === 'running') {
+        setTask('T2', { status: 'pending' });
+      }
       pushLog(e, `Rework queued for ${p.task_id}: ${p.reason}`);
       break;
     case 'task.reassigned':
@@ -278,10 +297,18 @@ export function applyEvent(e: Envelope, instant = false) {
       sfx.ping();
       pushLog(e, `Final report delivered — organizational effort ${fmtEffort(p.effort_logical_s)} vs real ${(p.effort_real_s / 60).toFixed(1)} min`);
       break;
-    case 'run.error':
+    case 'run.error': {
+      if (p.recoverable === false) {
+        const curTasks = { ...useStore.getState().tasks };
+        for (const [tid, t] of Object.entries(curTasks)) {
+          if (t.status === 'running' || t.status === 'ready') curTasks[tid] = { ...t, status: 'failed' };
+        }
+        useStore.setState({ tasks: curTasks });
+      }
       useStore.setState({ toast: p.message });
       pushLog(e, `Run error: ${p.message}`);
       break;
+    }
     // ── Swarm ────────────────────────────────────────────
     case 'swarm.started': {
       useStore.setState({ swarm: { ...useStore.getState().swarm, topic: p.topic, moderatorId: p.moderator_id, phase: 'frame', round: 1 } });

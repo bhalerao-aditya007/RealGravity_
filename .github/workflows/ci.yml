@@ -24,8 +24,8 @@ jobs:
         run: bandit -r bridge/deskmates_bridge -ll -q
       - name: Run static security gate
         run: python scripts/security_check.py
-      - name: Run Python tests
-        run: pytest bridge/tests -v --tb=short
+      - name: Run Python tests (source of truth: Linux CI on Python 3.11)
+        run: pytest bridge/tests --cov=deskmates_bridge --cov-report=term-missing -v --tb=short
 
   frontend-check:
     runs-on: ubuntu-latest

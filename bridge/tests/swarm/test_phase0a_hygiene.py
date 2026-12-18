@@ -98,3 +98,36 @@ def test_setup_docker_storage_is_disabled_for_wsl_safety():
 
 def test_duplicate_frontend_bridge_removed():
     assert not (REPO_ROOT / "frontend" / "bridge").exists()
+
+
+def test_s0_dead_code_examples_and_legacy_mock_bridge_removed():
+    """S0: obsolete TS mock-bridge, sample examples/, and unused Python modules must be removed."""
+    assert not (REPO_ROOT / "frontend" / "tools" / "mock-bridge").exists()
+    assert not (REPO_ROOT / "frontend" / "src" / "tests" / "live-contract.test.ts").exists()
+    assert not (REPO_ROOT / "examples").exists()
+    assert not (REPO_ROOT / "scripts" / "start-mock-bridge.ps1").exists()
+    assert not (REPO_ROOT / "bridge" / "deskmates_bridge" / "swarm" / "topology.py").exists()
+    assert not (REPO_ROOT / "bridge" / "deskmates_bridge" / "swarm" / "digest.py").exists()
+    assert not (REPO_ROOT / "bridge" / "deskmates_bridge" / "swarm" / "scheduler" / "keyring.py").exists()
+
+
+def test_s0_eval_task_ids_unique_and_non_empty():
+    """S0: every benchmark task directory must have a unique task-NN numeric prefix."""
+    import re
+    tasks_dir = REPO_ROOT / "backend" / "evals" / "tasks"
+    dirs = sorted(d.name for d in tasks_dir.iterdir() if d.is_dir() and d.name.startswith("task-"))
+    assert len(dirs) >= 30
+    prefixes = [re.match(r"^(task-\d+)", d).group(1) for d in dirs if re.match(r"^(task-\d+)", d)]
+    assert len(prefixes) == len(dirs), f"Malformed task directory names: {dirs}"
+    assert len(prefixes) == len(set(prefixes)), f"Duplicate task-NN IDs found: {prefixes}"
+
+
+def test_s0_dev_deps_include_cov_and_timeout():
+    """S0: bridge/pyproject.toml must declare pytest-cov and pytest-timeout cleanly."""
+    import importlib.util
+    toml_txt = (REPO_ROOT / "bridge" / "pyproject.toml").read_text(encoding="utf-8")
+    assert "pytest-cov" in toml_txt
+    assert "pytest-timeout" in toml_txt
+    assert importlib.util.find_spec("pytest_cov") is not None
+    assert importlib.util.find_spec("pytest_timeout") is not None
+

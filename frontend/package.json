@@ -8,7 +8,6 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "bridge:mock": "tsx tools/mock-bridge/server.ts",
     "tape:record": "tsx scripts/record-tape.ts",
     "layout:export": "tsx scripts/export-layout.ts",
     "check": "tsc --noEmit && vitest run"

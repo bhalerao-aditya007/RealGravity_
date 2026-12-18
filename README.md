@@ -1,131 +1,111 @@
-<!-- Animated Header with Walking AI Agents -->
-<p align="center">
-  <img src="assets/gravitydesk_header.svg" alt="GravityDesk Animated Header" width="100%">
-</p>
-
-<!-- Hero Banner -->
-<p align="center">
-  <img src="assets/gravitydesk_banner.jpg" alt="GravityDesk - Multi-Agent Software Engineering Floor" width="100%" style="border-radius: 12px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);">
-</p>
-
 <!-- Badges -->
 <p align="center">
-  <a href="#"><img src="https://img.shields.io/badge/GravityDesk-v2.0-7b2ff7?style=for-the-badge&logo=rocket&logoColor=white" alt="GravityDesk v2.0"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Three.js-WebGL_3D_Floor-000000?style=for-the-badge&logo=threedotjs&logoColor=white" alt="Three.js WebGL"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Dual_Engine-Office_%26_Swarm-00d4ff?style=for-the-badge" alt="Dual Engine"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Open_Weight-DeepSeek--R1_%7C_Groq_%7C_Qwen-34d399?style=for-the-badge&logo=huggingface&logoColor=white" alt="Open Weights"></a>
+  <a href="#"><img src="https://img.shields.io/badge/RealGravity-v0.2.0-7b2ff7?style=for-the-badge&logo=rocket&logoColor=white" alt="RealGravity v0.2.0"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Control_Plane-Python_FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="Python FastAPI Control Plane"></a>
+  <a href="#"><img src="https://img.shields.io/badge/3D_Mission_Control-Three.js_WebGL-000000?style=for-the-badge&logo=threedotjs&logoColor=white" alt="Three.js WebGL"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Dual_Engine-Office_%26_Verification_Swarm-00d4ff?style=for-the-badge" alt="Dual Engine"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Assurance-Ed25519_%2B_L0--L2_%2B_Mutation-f59e0b?style=for-the-badge" alt="Ed25519 Assurance"></a>
   <a href="#"><img src="https://img.shields.io/badge/License-MIT-ff7518?style=for-the-badge" alt="MIT License"></a>
 </p>
 
 <p align="center">
-  <a href="#"><img src="https://img.shields.io/badge/React-18.3-61dafb?style=flat-square&logo=react" alt="React 18"></a>
-  <a href="#"><img src="https://img.shields.io/badge/TypeScript-5.6-3178c6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Node.js-20+-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js"></a>
+  <a href="#"><img src="https://img.shields.io/badge/React-18.3-61dafb?style=flat-square&logo=react" alt="React 18.3"></a>
+  <a href="#"><img src="https://img.shields.io/badge/TypeScript-5.6-3178c6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.6"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Three.js-0.169-000000?style=flat-square&logo=threedotjs&logoColor=white" alt="Three.js 0.169"></a>
   <a href="#"><img src="https://img.shields.io/badge/Python-3.11+-3776ab?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+"></a>
-  <a href="#"><img src="https://img.shields.io/badge/FastAPI-Swarm_Bridge-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Vitest-40_Passing-green?style=flat-square&logo=vitest" alt="Vitest 40 passing"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Pytest-45_Passing-green?style=flat-square&logo=pytest" alt="Pytest 45 passing"></a>
+  <a href="#"><img src="https://img.shields.io/badge/MCP-12_IDE_Tools-6e56cf?style=flat-square" alt="MCP 12 IDE Tools"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Models-14_Open--Weight_Across_6_Providers-34d399?style=flat-square" alt="14 Open-Weight Models"></a>
 </p>
 
 ---
 
-### A spatially-grounded, multi-agent autonomous engineering simulation where specialized AI agents plan, debate in swarms, cross-examine architectures, and deliver code inside an observable real-time 3D workspace.
+# RealGravity
+
+### A governed multi-agent Verification Swarm, Assurance Control Plane, and 3D Mission Control that plans, cross-examines architectures, verifies patches in isolated worktrees/sandboxes, signs Ed25519 assurance cases, and exposes everything over REST, WebSockets, CLI, and MCP.
+
+All measured engineering, security, and benchmark claims in this document are tracked in [CLAIMS.md](CLAIMS.md) and enforced in CI by [`scripts/check_claims.py`](scripts/check_claims.py).
 
 ---
 
 ## ⚡ Core Highlights
 
-- **Dual-Engine Workflows:** Switch between **Deskmates Virtual Office** (manager + backend, frontend and QA engineers) and **Swarm Hall** (10, 20, 30, 40 or 50 agents at a grand oval conference table).
-- **Live LLM Execution:** In live mode, plans, proposals, critiques, votes and code deliverables are generated from your prompt through a multi-provider fallback chain (**DeepSeek-V3 / R1, Qwen-2.5-Coder, Llama-3.3-70B** via OpenRouter, DeepSeek direct, or Groq).
-- **Real Tool-Using Agents:** Agents read files and PDFs, write code to disk, run shell commands and execute tests, every action gated by a permission request.
-- **Visual Rate-Limit Backoff (Coffee Breaks):** On HTTP 429, the affected agent walks to the pantry, waits out the cooldown, and the bridge auto-switches to the next model in the chain.
-- **Human-in-the-Loop Safety:** Permission modals for `file.read`, `file.write` and `shell.exec` (approve once / always / reject), plus an instant **Emergency Stop** that broadcasts `system.halted`.
-- **Deep Reasoning Preservation:** 65-second request window so DeepSeek-R1 can finish its chain-of-thought before the response is cut.
-- **Replayable Event Stream:** Monotonic, seq-tracked WebSocket events with `since_seq` resume. Reconnects produce zero duplicate and zero missing events (tested).
-- **Exportable Reports:** Final report view with PDF export (jsPDF), project bundle download (JSZip), and one-click git merge / discard of the agent branch.
+- **Unified Python Control Plane (`:8000`):** A single FastAPI server (`bridge/deskmates_bridge/main.py`) runs both **Deskmates Office Mode** and **Verification Swarm Mode**, backed by SQLite WAL event persistence, Bearer token auth, strict CORS, OpenAI-compatible `/v1/chat/completions`, and mounted Streamable HTTP `/mcp/` (`[CLAIM:CLM-04]`, `[CLAIM:CLM-10]`).
+- **Honest `LIVE | REPLAY | SIMULATION` Modes:** Every stream and UI screen displays an explicit mode badge. The Node/TS `frontend/tools/mock-bridge/` is strictly frozen for `SIMULATION` mode only; all `LIVE` execution runs on Python `:8000`.
+- **Verification Swarm + Pre-Mortem + Failure Ledger:** Runs `Frame -> Pre-Mortem -> Diverge -> Cluster -> Critique -> Vote -> Synthesize` with model-family-exclusive bipartite critique assignment, hardened Borda voting & veto rules (`[CLAIM:CLM-02]`), SPRT/margin early stopping, Brier-score `reliability_weight` calibration (`failure_ledger`), and `N_eff` effective-sample-size estimation.
+- **L0–L2 Verification + AST Mutation Gate:** Every candidate patch must pass `L0` (AST syntax + write-set scope + `git apply --check`), `L1` (secret scan + test-integrity guard blocking trivial `assert True` or deleted assertions), `L2` (fail-closed `SandboxedTestRunner` in scratch git worktrees or `--network none` Docker), and a mutation gate that quarantines tests killing `0` mutants.
+- **Cryptographic Assurance Cases & PR Gate (`[CLAIM:CLM-06]`):** Produces Claim → Evidence → Defeater → Residual Risk bundles with SHA-256 step hash chains and Ed25519 signatures, inspectable in the UI (`AssuranceView`) or verified offline via `realgravity verify` and `realgravity pr-gate`.
+- **Hardened LLM Gateway + Mandatory Egress Firewall (`[CLAIM:CLM-01]`, `[CLAIM:CLM-03]`, `[CLAIM:CLM-08]`):** Every outbound LLM payload passes through `Gateway.call()`: complexity routing, `Class P / R` partitioned semantic caching, `EgressFirewall` (provider trust registry, declarative `policies.yaml`, redaction, token-boundary pseudonymization, canary leak detection), token-bucket RPM + sliding TPM + priority aging queues, TCP-style AIMD rate scaling (`×0.5` on `429`, `+0.08` on success), `CircuitBreaker`, and `ollama_local` edge fallback.
+- **Visual Rate-Limit Backoff (Coffee Breaks):** When a provider lane hits a `429` or wait ETA ≥ `2.0s`, the Gateway emits `agent.cooldown_start` (`kind: "coffee"`) so the 3D agent physically walks to the pantry/break area while the AIMD lane cools down, then returns when ready.
+- **Universal IDE Integration via MCP (`[CLAIM:CLM-10]`):** Connects VS Code, Cursor, Windsurf, Antigravity, Cline, or Zed directly to `deskmates_bridge.mcp_server` (`stdio` or `/mcp/`), exposing **12 IDE tools** and the `realgravity://3d-view/{run_id}` resource for on-demand 3D floor attachment (`?run_id=<id>`).
+- **Replayable Event Contract (`schema/events.schema.json`):** Per-run monotonic `seq` numbers persisted in SQLite WAL allow WebSocket clients (`/ws/events?run_id=&since_seq=`) to reconnect mid-run with zero gaps and zero duplicates (`[CLAIM:CLM-04]`). Frontend messages are strictly Zod-validated.
+- **Exportable Reports & Git Worktree Control:** One-click PDF report export (`jsPDF`), deliverable ZIP download (`JSZip`), and Git branch `merge` / `discard` controls for `agent/<run_id>` worktree changes.
 
 ---
 
-## ✅ Implementation Status
+## ✅ Architecture & Verification Status
 
 | Area | Status | Details |
 |---|---|---|
-| 3D Office floor (14 zones, A* nav, door queues, wall sliding) | ✅ Done | Procedural low-poly agents, collision-free movement (tested), day/night, blueprint view, minimap |
-| 3D Swarm Hall (oval table, inward seating, Idea Board) | ✅ Done | 10-50 agents, collision-free entrance simulation tested at n=10 and n=50 |
-| Triage layer (task type + complexity → right-sized team) | ✅ Done | Solo manager, small team, or full department hire, driven by task kind and size |
-| Event contract (36 event types, REST + WS) | ✅ Done | Documented in `frontend/docs/api-contract.md`, verified by a live-contract test |
-| Live bridge (Node/TS) with real LLM calls | ✅ Done | Task planning, multi-file generation, tests, report, permission round-trips |
-| Agent tool loop (`read_file`, `write_file`, `list_dir`, `execute_command`) | ✅ Done | Permission-gated, PDF/doc extraction helpers in Python |
-| Swarm Hall live run | ✅ Done | Proposals, critiques, weighted Borda voting, agreement % and final synthesis all run on live LLM calls through the Python engine |
-| Provider Gateway (Python) | ✅ Done | Token bucket, TPM window, priority queue with aging, AIMD on 429, circuit breaker, fallback chain. 16 tests |
-| Swarm Engine (Python / FastAPI) | ✅ Done | Full 6-phase engine, real Borda tally, clustering, verification, supervisor, privacy firewall. 29 tests. Wired to live provider adapters |
-| Real provider HTTP adapters in the Python gateway | ✅ Done | OpenRouter, DeepSeek and Groq adapters run behind the gateway's rate limiter, breaker and fallback chain |
-| RealGravity / PAG terminal agent (`backend/`) | ✅ Done | Docker sandbox, `strict` / `assist` / `turbo` profiles, egress allowlist, eval harness |
-| Git merge / discard from the UI report | ✅ Done | Report buttons merge or discard the `agent/<timestamp>` branch |
+| **Unified Control Plane (`bridge/`)** | ✅ Live | FastAPI `:8000`, SQLite WAL (`bridge/data/realgravity.db`), Bearer auth, strict CORS, `/ws/events` resume (`[CLAIM:CLM-04]`) |
+| **Provider Gateway (`gateway/`)** | ✅ Live | 14 models across 6 providers (`providers.yaml`), RPM/TPM/daily lanes, priority aging, TCP AIMD, `CircuitBreaker`, Complexity Router, `SemanticCache`, `ollama_local` fallback (`[CLAIM:CLM-01]`, `[CLAIM:CLM-08]`) |
+| **Mandatory Egress Firewall (`swarm/privacy/`)** | ✅ Live | Fail-closed middleware inside `Gateway.call()`: `Class P / R` rules, `TrustRegistry`, `PolicyEngine`, `detect-secrets` redaction, pseudonymization, canary detection (`[CLAIM:CLM-03]`) |
+| **Deskmates 3D Office (`office/runner.py`)** | ✅ Live | Two-stage triage (`triage.yaml`), Manager Diya + 6 Department Leads (`Aanya`, `Kabir`, `Maya`, `Kavya`, `Dev`, `Tara`), DAG execution, git worktrees, AST + pytest/JS/TS verification |
+| **Verification Swarm Engine (`swarm/`)** | ✅ Live | 7-step protocol (Frame → Pre-Mortem → Diverge → Cluster → Critique → Vote → Synthesize), hardened veto rule (`[CLAIM:CLM-02]`), `FailureLedger` calibration, `N_eff` meter |
+| **Verification & Assurance (`verify/`, `assurance.py`)** | ✅ Live | Fail-closed `L0`–`L2` pipeline, AST mutation gate, Ed25519 + SHA-256 Assurance Cases, `realgravity verify` & `realgravity pr-gate` CLI (`[CLAIM:CLM-06]`) |
+| **Universal MCP Server (`mcp_server.py`)** | ✅ Live | 12 IDE tools + `realgravity://3d-view/{run_id}` over `stdio` & Streamable HTTP `/mcp/` (`[CLAIM:CLM-10]`) |
+| **3D Presentation Floor (`frontend/`)** | ✅ Live | React 18 / Three.js 3D Office + Swarm Hall, `LIVE \| REPLAY \| SIMULATION` badges, Assurance Case & Pre-Mortem UI, Dagre Task DAG, Replay Scrubber, Zod schema enforcement |
+| **Swarm Evaluation Harness (`evals/`)** | ✅ Verified | Stage-1 10-task live eval & 22-task Pareto corpus (Arms A/B/E/F, `CPVC` & FinOps telemetry) (`[CLAIM:CLM-05]`, `[CLAIM:CLM-07]`, `[CLAIM:CLM-09]`) |
+| **RealGravity Terminal CLI (`backend/`)** | ✅ Available | `realgravity` / `pag` wrapper with Docker `--docker` sandbox, `llmproxy` key injection, Squid egress allowlist, `strict` / `assist` / `turbo` profiles |
 
 ---
 
 ## 🏛️ Dual Working Modalities
 
-### 1. Deskmates Office Mode (Collaborative Sprint Execution)
-Designed for iterative feature development, bug fixing and test-driven work:
-- 👩‍💼 **Diya (Lead Manager):** Goal triage, task planning, glass-walled executive cabin and real-time operator chat.
-- 👨‍💻 **Rohan (Backend Engineer):** APIs, schemas and system logic.
-- 🎨 **Kabir (Frontend Engineer):** Component architecture, UI/UX and styling.
-- 🧪 **Nisha (QA & Test Architect):** Edge cases, unit tests and acceptance verification.
+### 1. Deskmates Office Mode (Structured Sprint Execution)
+Built for iterative software delivery, debugging, and test-driven feature builds via [`bridge/deskmates_bridge/office/runner.py`](bridge/deskmates_bridge/office/runner.py):
+- 👩‍💼 **Diya (Lead Manager):** Performs two-stage triage (`bridge/config/triage.yaml`), constructs an acyclic task DAG, and handles user directives (`/api/runs/{run_id}/directive`).
+- **Department Leads & 4 Wings (`NW`, `NE`, `SW`, `SE`):** **Aanya** (Backend), **Kabir** (Frontend), **Maya** (Research), **Kavya** (QA), **Dev** (Data), and **Tara** (Content) oversee workers, review diffs, and verify builds on isolated Git worktrees.
+- **3D Mission Control Panels:**
+  - **Inspector:** Agent status, assigned model, progress, energy/context meter, active tool output, and follow-cam.
+  - **Left Panel:** Org chart, interactive Dagre **Task DAG**, and shared **Blackboard**.
+  - **Event Log, Replay & Compute Drawer:** Live sequence-tracked event stream, FinOps token/latency/cache metrics (`/api/finops`, `/api/gateway/status`), and **Permission Desk**.
+  - **Assurance Case & Report Views:** Inspect Claim/Evidence/Defeater chains, Pre-Mortem risks, PDF/ZIP exports, and git branch merge/discard actions.
+  - **Keyboard Shortcuts:** `Space` pause · `F` follow · `G` flows · `B` blueprint · `D` dev overlay · `Esc` close.
 
-**What you can do in the office:**
-- Click any agent for the **Inspector** (status, task progress, energy, context meter, engine, live terminal/diff, follow-cam).
-- Track work in the left panel: **org chart, task DAG and blackboard**.
-- Watch the **event log with replay scrubber**, the **Compute & Cost drawer**, and the **Permission Desk**.
-- Rank is visible by clothing: workers wear their department color, leads wear a deeper shade with a lanyard, the manager wears a suit and tie.
-- Pantry, cafeteria, three meeting rooms, lounge and a server room that blinks on real LLM calls. Breaks are slow because walking is real.
-- Keyboard: `Space` pause · `F` follow · `G` flows · `B` blueprint · `D` dev overlay · `Esc` close.
-
-### 2. Swarm Hall Mode (Massive Consensus Synthesis)
-Designed for high-stakes architectural synthesis and system design:
-- **Amphitheater Seating:** 10, 20, 30, 40 or 50 agents seated around the central oval table.
-- **10 Persona Roles:** Strategist, Skeptic, Domain Expert, Creative, Pragmatist, Risk Analyst, User Advocate, Fact-Checker, Engineer, Economist.
-- **Idea Board:** Proposals and clusters appear live in 3D with per-cluster vote counts.
-- **Output:** Multi-file projects are written to `output/<ProjectSlug>/`.
+### 2. Verification Swarm Mode (Consensus, Pre-Mortem & Cross-Examination)
+Activated for complex, multi-file, or high-risk prompts (`classify_swarm_worthiness` / `assess_complexity`) or launched directly in the Swarm Hall (`bridge/deskmates_bridge/swarm/`):
+- **Oval Conference Floor:** Configurable multi-agent seating with specialized personas (`bridge/config/personas.yaml`) distributed across diverse open-weight model families.
+- **Idea Board & Assurance Integration:** Live proposals, clusters, stances, Borda scores, and final signed Assurance Case appear directly in the UI.
 
 ---
 
-## 🔄 The 6-Phase Swarm Consensus Protocol
+## 🔄 Verification Swarm Protocol
 
 ```mermaid
 flowchart LR
-    A[Phase 1<br/>Framing] --> B[Phase 2<br/>Divergence]
-    B --> C[Phase 3<br/>Clustering]
-    C --> D[Phase 4<br/>Critique]
-    D --> E[Phase 5<br/>Voting]
-    E --> F[Phase 6<br/>Synthesis]
+    F[1. Frame] --> P[2. Blind Pre-Mortem]
+    P --> D[3. Blind Diverge]
+    D --> C[4. Cluster]
+    C --> X[5. Family-Exclusive Critique]
+    X --> V[6. Weighted Borda Vote]
+    V --> S[7. Synthesize & L0-L2 + Mutation]
 
-    style A fill:#1e1b4b,stroke:#818cf8,stroke-width:2px,color:#fff
-    style B fill:#064e3b,stroke:#34d399,stroke-width:2px,color:#fff
+    style F fill:#1e1b4b,stroke:#818cf8,stroke-width:2px,color:#fff
+    style P fill:#4c1d95,stroke:#a78bfa,stroke-width:2px,color:#fff
+    style D fill:#064e3b,stroke:#34d399,stroke-width:2px,color:#fff
     style C fill:#3b0764,stroke:#c084fc,stroke-width:2px,color:#fff
-    style D fill:#701a75,stroke:#f472b6,stroke-width:2px,color:#fff
-    style E fill:#78350f,stroke:#f59e0b,stroke-width:2px,color:#fff
-    style F fill:#14532d,stroke:#22c55e,stroke-width:2px,color:#fff
+    style X fill:#701a75,stroke:#f472b6,stroke-width:2px,color:#fff
+    style V fill:#78350f,stroke:#f59e0b,stroke-width:2px,color:#fff
+    style S fill:#14532d,stroke:#22c55e,stroke-width:2px,color:#fff
 ```
 
-1. **Framing:** Moderator Diya deconstructs the prompt into constraints and architectural vectors.
-2. **Divergence:** Agents draft independent proposals without seeing each other's output, which limits early bias.
-3. **Clustering:** Proposals are grouped into design archetypes (similarity threshold `τ = 0.55`, up to 8 clusters, outlier tray for singletons).
-4. **Adversarial Critique:** Each cluster is cross-examined with `SUPPORT` vs `CHALLENGE` stances. A solver assigns critics so no one reviews their own cluster, with a minimum number of critics, personas and model families.
-5. **Weighted Borda Voting:** Ranked top-3 ballots (3/2/1 points), anonymized and shuffled, with reliability-weight clamping, a **veto rule** and **early-decision** detection once the margin is unassailable.
-6. **Synthesis & Verification:** Multi-file code generation, checked by the L0-L3 pipeline before delivery.
-
-**Verification pipeline (Python engine):**
-
-| Level | Check | Gate |
-|---|---|---|
-| L0 | Syntax, write-set scope, clean apply | Hard |
-| L1 | Lint, secret scan on the diff | Hard |
-| L2 | Contract acceptance tests | Hard |
-| L3 | Cross-examination tests | Scored |
-
-**Supervision:** Deterministic zero-token watchdogs detect stalls, duplicate output, scope violations and budget burn. A supervisor arbiter handles escalation. Operators can `pause`, `resume`, `cancel`, `hint`, `kill_agent`, `raise_n_cell` or `reduce_active` mid-run.
+1. **Framing:** Extracts goal, hard constraints, and evaluation rubric (`_shared_prefix` stays byte-stable across seats for provider prefix caching).
+2. **Blind Pre-Mortem:** Personas independently imagine failure modes before solutions exist; clustered risks feed `failure_ledger` and become mandatory constraints or tracked residual risks (`PreMortemCard`).
+3. **Blind Divergence:** Seats generate independent candidate architectures/patches without anchoring on peers.
+4. **Clustering (`rounds/cluster_local.py`):** Groups proposals using `bge-small` (`[ml]`) or NumPy TF-IDF cosine similarity (`τ = 0.55`, `k_max = 8`, preserving true singletons).
+5. **Family-Exclusive Adversarial Critique (`rounds/assign.py`):** Bipartite min-cost assignment forces `SUPPORT` / `CHALLENGE` critiques while guaranteeing no seat critiques a proposal from its own model family.
+6. **Hardened Borda Voting (`rounds/tally.py`):** Anonymized, shuffled ranked ballots calibrated by `reliability_weight` (`[0.5, 1.5]` from `FailureLedger` Brier scores), with hardened vetoes (requires existing high/blocker objection ID + multi-family backing `[CLAIM:CLM-02]`) and SPRT/margin early stopping.
+7. **Synthesis, Verification & Signing (`verify/`, `assurance.py`):** Multi-file code generation gated by `L0`–`L2` + Mutation Gate, then sealed into an Ed25519 signed `AssuranceCase`.
 
 ---
 
@@ -133,32 +113,40 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    User["👤 Human Operator"]
+    User["Human Operator / IDE via MCP"]
 
-    subgraph Floor["Tier 1: 3D Presentation Floor (Vite / React 18 / Three.js / Zustand)"]
-        Canvas["3D WebGL Canvas<br/>(Office & Swarm Hall)"]
-        Panels["Task DAG · Idea Board · Inspector · Replay Log"]
-        Safety["Permission Desk & Emergency Stop"]
+    subgraph UI["Tier 1: 3D Mission Control (React 18 · TypeScript · Three.js · Zustand · Zod)"]
+        Canvas["3D Office & Swarm Hall"]
+        Panels["Task DAG · Assurance Viewer · Pre-Mortem · Inspector · Replay Log"]
+        GateUI["Permission Desk · Emergency Stop · Mode Badge (LIVE|REPLAY|SIMULATION)"]
     end
 
-    subgraph Bridge["Tier 2: Mediation Bridge"]
-        Node["Node/TS Live Bridge<br/>REST + WebSocket /ws/events<br/>Agent loop · File delivery"]
-        Py["Python Swarm Bridge (FastAPI)<br/>Phase engine · Tally · Verify · Supervisor · Privacy"]
-        Gateway["Provider Gateway<br/>Rate limiter · Breaker · Fallback chain"]
+    subgraph CP["Tier 2: Unified RealGravity Control Plane (Python FastAPI :8000)"]
+        API["REST /api/* · /v1/chat/completions · WS /ws/events (since_seq) · /mcp/"]
+        Engines["OfficeRunner & SwarmController · Pre-Mortem · Borda Tally · Watchdogs"]
+        Verify["L0-L2 Verification Pipeline · AST Mutation Gate · Ed25519 AssuranceCase"]
+        Store["SQLite WAL Single Writer (bridge/data/realgravity.db)"]
+        GW["Provider Gateway (Complexity Router · SemanticCache · Lanes · AIMD · Breaker)"]
+        FW["Mandatory EgressFirewall (Class P/R · TrustRegistry · Redact · Pseudonymize · Canary)"]
     end
 
-    subgraph Models["Tier 3: Multi-Model Mesh"]
-        DS["DeepSeek-V3 / R1"]
-        Qwen["Qwen-2.5-Coder-32B"]
-        Groq["Groq Llama-3.3-70B"]
-        Backoff["Backoff & Coffee Break Trigger"]
+    subgraph Mesh["Tier 3: Heterogeneous Model Mesh & Local Edge"]
+        Hosted["Groq · NVIDIA NIM · OpenRouter · Google AI Studio · OpenCode Go"]
+        Local["Local Ollama Air-Gap (ollama_local + GATEWAY_DISABLE_HOSTED=1)"]
+        Work["Isolated Git Worktrees & Optional Docker Sandbox"]
     end
 
-    User <--> Floor
-    Floor <-->|"WebSocket & REST"| Node
-    Node --> Models
-    Py --- Gateway
-    Gateway -->|"HTTP adapters"| Models
+    User <-->|"REST / WS / Bearer Auth"| UI
+    User <-->|"stdio / Streamable HTTP /mcp/"| API
+    UI <-->|"events.schema.json (Zod)"| API
+    API --> Engines
+    Engines --> Verify
+    Engines --> Store
+    Engines --> GW
+    GW --> FW
+    FW -->|"Allowed Class P / ZDR"| Hosted
+    FW -->|"Class R / Air-Gap"| Local
+    Verify --> Work
 ```
 
 ---
@@ -168,165 +156,166 @@ flowchart TB
 ```mermaid
 sequenceDiagram
     participant Agent as 3D Agent
-    participant Bridge as Mediation Bridge
+    participant GW as Gateway (ProviderLane + AIMD)
     participant API as LLM Provider
 
-    Bridge->>API: Inference Request
-    API-->>Bridge: HTTP 429 Rate Limit (Cooldown: 15s)
-    Bridge-->>Agent: agent.break_start { kind: 'coffee' }
-    Note over Agent: Agent stands up, walks to the pantry, and drinks coffee
-    Bridge->>Bridge: Backoff window (switch to next model if exhausted)
-    Bridge-->>Agent: agent.break_end
+    GW->>API: Inference Request (post-EgressFirewall)
+    API-->>GW: HTTP 429 Rate Limit (Retry-After)
+    GW->>GW: AIMD scale = max(0.1, scale * 0.5), drain bucket, set pause
+    GW-->>Agent: agent.cooldown_start { kind: "coffee" }
+    Note over Agent: Agent leaves desk, walks to pantry/break zone
+    GW->>GW: Wait cooldown or fail over to next lane in alias chain
+    GW-->>Agent: agent.cooldown_end
     Note over Agent: Agent walks back to desk / conference seat
-    Bridge->>API: Retry Inference Request
-    API-->>Bridge: Success 200 OK
+    GW->>API: Retry / Failover Inference Request
+    API-->>GW: 200 OK -> AIMD scale = min(1.0, scale + 0.08)
 ```
 
 ---
 
-## 🔐 Safety & Privacy
+## 🧰 Gateway, Egress Firewall & Model Mesh
 
-**Permission Gate (live bridge):**
-- `file.read`, `file.write` and `shell.exec` each raise a `permission.requested` event and block the agent until the operator answers `once`, `always` or `reject`.
-- **Emergency Stop** (`POST /api/system/stop`) rejects every pending permission, marks runs done, returns all agents to IDLE and broadcasts `system.halted`.
-
-**Egress Firewall (Python swarm engine):**
-- Single choke point for outbound payloads with a provider **trust registry** and privacy modes.
-- Local file classifier labels files `restricted` / `internal` / `public` (`.env*`, keys, certs and credentials are restricted by default).
-- Secret and PII **redaction**, **pseudonymization**, payload minimization, **canary token** leak detection and a local audit log.
-
-**RealGravity / PAG Sandbox (`backend/`):**
-- Docker-isolated agent with an nginx key-injecting LLM proxy (keys never enter the container), a Squid egress allowlist, and private SearXNG search.
-- Three profiles: `strict` (asks before every edit), `assist` (default), `turbo` (auto-pilot on clean repos). `sudo`, `rm -rf`, `git push`, `ssh`, `scp` and `git reset --hard` are always denied.
-- Agent work lands on a throwaway `agent/<timestamp>` git branch with a live audit pane and live diff pane.
+- **Configured Model Mesh (`bridge/config/models.yaml`, `providers.yaml`):**
+  14 open-weight models mapped across 9 role aliases (`triage`, `manager`, `manager_escalation`, `lead`, `code`, `fast`, `research`, `qa`, `text`) spanning **Groq LPU**, **NVIDIA NIM**, **OpenRouter (`:free`)**, **Google AI Studio (`GEMINI_API_KEY`)**, **OpenCode Go (`GO_API_KEY`)**, and **local Ollama (`ollama_local`)**. Validate the static catalogue anytime with:
+  ```bash
+  python scripts/verify_models.py
+  ```
+- **Gateway Mechanics (`bridge/deskmates_bridge/gateway/`):**
+  - `CONTEXT_USE = 0.85` pre-flight context guard + oversized request split/reroute (`lane.py`, `router.py`).
+  - Token-bucket RPM (`safety = 0.9`), rolling 60s TPM window, daily quota cap, and priority queue with `30s` aging (`aging_step_s`).
+  - TCP-style **AIMD** congestion control (`×0.5` on `429`, `+0.08` per success), `x-ratelimit-*` dynamic limit learning (`learn_limits`), and `CircuitBreaker` (`5` failures in `60s` → `30s` cooldown).
+  - Multi-factor **Complexity Router** (`low < 0.30`, `medium < 0.65`, `high >= 0.65`), `SemanticCache` (256-dim BLAKE2b cosine lookup `>= 0.98`, partitioned by data class, privacy mode, repo hash, and model alias), and `ollama_local` edge fallback (`[CLAIM:CLM-08]`).
+- **Mandatory Egress Firewall (`bridge/deskmates_bridge/swarm/privacy/`):**
+  - Fail-closed middleware wired directly inside `Gateway.call()`.
+  - **Data Classes:** `Class P` (public/synthetic) permits redacted free hosted tiers; `Class R` (private/client) is blocked from hosted free/training providers and forces ZDR or `ollama_local` (`GATEWAY_DISABLE_HOSTED=1` kill switch) (`[CLAIM:CLM-03]`).
+  - Enforces `policies.yaml` (`PolicyEngine`), `FileClassifier` (blocks `.env*`, keys, certs), `detect-secrets` pattern redaction (preserving git SHAs/UUIDs), token-boundary reversible pseudonymization, and canary leak detection.
 
 ---
 
-## 🧰 Provider Gateway
+## 🔌 Universal IDE MCP Integration & CLI Tools
 
-Implemented in `bridge/deskmates_bridge/gateway/` and covered by 16 tests:
+RealGravity runs headlessly inside MCP-compatible IDEs (**VS Code, Cursor, Windsurf, Antigravity, Cline, Zed**) over `stdio` or Streamable HTTP (`http://127.0.0.1:8000/mcp/`) (`[CLAIM:CLM-10]`):
 
-- Real HTTP adapters for OpenRouter, DeepSeek and Groq
-- Token-bucket limiter with safety margin and a sliding **TPM window**
-- Priority queue with **aging** (no starvation), per-lane and global concurrency caps
-- `429` / `Retry-After` handling with **AIMD** backoff
-- `5xx` retry → **fallback chain**, context-length-aware routing (an over-context request is never sent to an 8k model)
-- **Circuit breaker** (open / half-open / close) and auth-dead provider detection that never echoes keys
-- Token estimator that learns from usage
-- Load test: 50 concurrent requests at 20 rpm produce **zero provider 429s**
+**12 Registered MCP Tools ([`bridge/deskmates_bridge/mcp_server.py`](bridge/deskmates_bridge/mcp_server.py)):**
+`realgravity_run_task` · `realgravity_run_swarm` · `realgravity_premortem` · `realgravity_plan_action` · `realgravity_steer` · `realgravity_permission_respond` · `realgravity_apply_changes` · `realgravity_rollback` · `realgravity_pr_gate` · `realgravity_verify_assurance` · `realgravity_gateway_status` · `realgravity_open_3d_view`  
+Plus MCP resource: `realgravity://3d-view/{run_id}`.
+
+Example `stdio` client config:
+```json
+{
+  "mcpServers": {
+    "realgravity": {
+      "command": "bridge/.venv/Scripts/python.exe",
+      "args": ["-m", "deskmates_bridge.mcp_server"],
+      "env": { "REALGRAVITY_HEADLESS": "1" }
+    }
+  }
+}
+```
+
+**Python Verification & PR-Gate CLI (`bridge/deskmates_bridge/cli.py`):**
+- `realgravity verify --bundle <assurance.json>` (or `--db <db> --run-id <id>`)
+- `realgravity ledger resolve --db <db> --prediction-id <id> --outcome <materialized|false_alarm>`
+- `realgravity pr-gate --diff <patch.diff> --out <assurance.json> --md <summary.md>`
 
 ---
 
 ## 🚀 Quick Start Guide
 
 ### 1. Prerequisites
-- **Node.js** 20+ & **npm** 10+
-- *(Optional, for live mode)* an API key for OpenRouter, DeepSeek or Groq
-- *(Optional, for the Python swarm engine)* Python 3.11+
+- **Python 3.11+** (isolated venv in `bridge/.venv`)
+- **Node.js 20+** & **npm**
+- At least one provider key in root `.env` (`GROQ_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`, `GEMINI_API_KEY`, or `GO_API_KEY`), **or** a local **Ollama** instance (`OLLAMA_BASE_URL=http://127.0.0.1:11434/v1`).
 
 ### 2. Setup
 ```bash
-git clone https://github.com/bhalerao-aditya007/RealGravity_slayers.git
-cd RealGravity_slayers
+git clone https://github.com/bhalerao-aditya007/unofficial_realgravity.git
+cd unofficial_realgravity
 
-# Environment variables
+# 1. Configure environment variables
 cp .env.example .env
-# Add at least one key to .env (live mode only):
-# OPENROUTER_API_KEY=sk-or-v1-...
-# GROQ_API_KEY=gsk_...
-# DEEPSEEK_API_KEY=...
+# Add at least one provider key in .env, or set GATEWAY_DISABLE_HOSTED=1 for local Ollama
 
-# Install frontend dependencies
+# 2. Install isolated Python Control Plane (Windows PowerShell)
+python -m venv bridge/.venv
+bridge/.venv/Scripts/pip install -e "./bridge[dev]"
+# Linux/macOS: source bridge/.venv/bin/activate && pip install -e "./bridge[dev]"
+
+# 3. Install Frontend dependencies
 cd frontend
 npm install
+cd ..
 ```
 
-### 3. Run in Demo Mode (no keys needed)
-```bash
-cd frontend
-npm run dev
-```
-Open `http://localhost:5173`, pick **Office** or **Swarm** mode, choose a task chip and enter the floor. Everything runs client-side with a synthetic simulator.
-
-### 4. Run in Live Mode (real LLMs)
-**Terminal 1 (Bridge):**
-```bash
-cd frontend
-npm run bridge:mock      # REST + WebSocket on :8000
+Verify your local toolchain anytime on Windows:
+```powershell
+.\scripts\check-environment.ps1
 ```
 
-**Terminal 2 (3D Floor):**
-```bash
-cd frontend
-echo "VITE_USE_MOCK=false" > .env.local
-npm run dev
+### 3. Run in Live Mode (Python Control Plane + 3D Floor)
+
+**One-command Windows launcher:**
+```powershell
+.\scripts\start-all.ps1
 ```
 
-> On Windows, `scripts/start-all.ps1` launches both together.
-> **Note:** the live runner currently writes deliverables under a hard-coded `D:\GravityDesk\output` path. Change it in `frontend/tools/mock-bridge/realRunner.ts` if your checkout lives elsewhere.
-
-### 5. Run the Python Swarm Engine
+**Or launch manually (cross-platform):**
 ```bash
+# Terminal 1 — Unified Python Control Plane (:8000)
 cd bridge
-pip install -e ".[dev]"
-uvicorn deskmates_bridge.main:app --port 8001
-```
-Exposes `/api/swarm/estimate`, `/api/swarm/{run_id}/admission`, `/consent`, `/steer`, `/board`, `/egress`, `/phase`, `/ideas`, `/api/providers/health` and `/ws/events`. Provider keys are read from the same `.env`.
+.venv/Scripts/python -m uvicorn deskmates_bridge.main:app --host 127.0.0.1 --port 8000
+# Linux/macOS: .venv/bin/uvicorn deskmates_bridge.main:app --host 127.0.0.1 --port 8000
 
-### 6. Run the RealGravity Terminal Agent
-```bash
-cd backend
-cp .env.example .env && chmod 600 .env
-./scripts/preflight.sh
-./bin/pag /path/to/project assist
+# Terminal 2 — 3D Mission Control UI (:5173)
+cd frontend
+# Ensure VITE_USE_MOCK=false (default in .env.example)
+npm run dev
 ```
-See [`backend/README.md`](backend/README.md) for profiles, model switching and key rotation.
+Open `http://localhost:5173` (or attach directly to a run via `http://localhost:5173/?run_id=<run_id>`).
+
+### 4. Run in Simulation Mode (No API Keys Needed)
+Set `VITE_USE_MOCK=true` and run `npm --prefix frontend run dev` for the client-side simulator, or run the frozen simulation mock bridge (`npm run bridge:mock`, tagged `mode: "SIMULATION"`).
+
+### 5. Run the Terminal Sandbox CLI (`backend/`)
+```powershell
+# Windows launcher
+.\scripts\run-realgravity.ps1 D:\path\to\project assist
+.\scripts\run-realgravity.ps1 --list-models
+```
+```bash
+# Linux / WSL / macOS (Docker sandbox & preflight)
+cd backend
+./scripts/preflight.sh
+./bin/realgravity /path/to/project assist
+```
+See [`backend/README.md`](backend/README.md) for `strict` / `assist` / `turbo` profiles, Docker `--docker` isolation, and proxy setup.
 
 ---
 
-## 🧪 Automated Test Suite
+## 🧪 CI Gates, Evaluation & Test Suites
 
-**Frontend (Vitest): 40 tests across 9 files**
+CI (`.github/workflows/ci.yml`) runs the claims/honesty gate, model registry check, Bandit + static security check, Python test suite, and frontend typecheck + Vitest suite:
+
 ```bash
-cd frontend
-npm test
-```
-```
- ✓ src/tests/integration.test.ts     (4 tests)
- ✓ src/tests/triage.test.ts         (10 tests)
- ✓ src/tests/live-contract.test.ts   (4 tests)   WebSocket resume, permission round-trip
- ✓ src/tests/swarmTape.test.ts       (3 tests)
- ✓ src/tests/swarmEntrance.test.ts   (2 tests)   n=10 and n=50, collision-free
- ✓ src/tests/stress.test.ts          (1 test)
- ✓ src/tests/swarmLayout.test.ts    (10 tests)
- ✓ src/tests/nav.test.ts             (3 tests)
- ✓ src/tests/layout.test.ts          (3 tests)
+# 1. Claims & Honesty Gate + Static Security + Model Registry
+bridge/.venv/Scripts/python scripts/check_claims.py
+bridge/.venv/Scripts/python scripts/security_check.py
+bridge/.venv/Scripts/python scripts/verify_models.py
 
- Test Files  9 passed (9)
-      Tests  40 passed (40)
-```
-
-**Bridge (Pytest): 45 tests**
-```bash
+# 2. Python Control Plane, Gateway, Swarm, Contract & MCP Suites (119 tests in bridge/tests/)
 cd bridge
-python -m pytest -q
-```
-```
- tests/gateway/test_gateway.py                          16 passed
- tests/swarm/test_privacy_and_egress.py                  5 passed
- tests/swarm/test_admission_and_estimator.py             4 passed
- tests/swarm/test_bus_and_phase_engine.py                3 passed
- tests/swarm/test_verifier_and_crossexam.py              3 passed
- tests/swarm/test_watchdogs_and_supervisor.py            3 passed
- tests/swarm/test_chaos_and_degradation.py               2 passed
- tests/swarm/test_clustering_and_assign.py               2 passed
- tests/swarm/test_controller_and_round_flow.py           2 passed
- tests/swarm/test_personas_and_distinctness.py           2 passed
- tests/swarm/test_tally_and_early_decision.py            2 passed
- tests/swarm/test_eval_harness.py                        1 passed
+.venv/Scripts/pytest tests -v --tb=short
 
- 45 passed
+# 3. Frontend TypeScript Check & Vitest Suite (10 test files in frontend/src/tests/)
+cd frontend
+npm run check
 ```
+
+**Stage-1 Evaluation Harness (`[CLAIM:CLM-05]`, `[CLAIM:CLM-07]`, `[CLAIM:CLM-09]`):**
+```bash
+bridge/.venv/Scripts/python -m deskmates_bridge.evals --stage 1 --task-limit 10 --swarm-n 3
+```
+Benchmark metrics and Gate `G1` results (Arm A vs Arm B vs Arm E vs Arm F + Pareto curves) are recorded in [CLAIMS.md](CLAIMS.md).
 
 ---
 
@@ -334,24 +323,23 @@ python -m pytest -q
 
 | Path | What lives there |
 |---|---|
-| `frontend/src/` | 3D office, swarm hall, UI panels, state store, A* navigation, simulator |
-| `frontend/tools/mock-bridge/` | Node/TS live bridge: REST + WS server, agent loop, real runner, swarm runner |
-| `bridge/deskmates_bridge/gateway/` | Provider Gateway (provider adapters, rate limiting, breaker, routing) |
-| `bridge/deskmates_bridge/swarm/` | Phase engine, tally, clustering, verification, supervisor, privacy, store |
-| `bridge/config/` | `providers`, `models`, `departments`, `triage`, `swarm`, `personas` YAML |
-| `backend/` | RealGravity / PAG terminal agent: Docker, profiles, plugins, evals |
-| `output/` | Projects generated during testing (InMemoryCache, RogueCrawler, CRYPTracker, CipherTool, AI Lab solutions) |
-| `frontend/docs/` | Architecture, API contract, bridge spec, triage, acceptance tests |
-
----
-
-## ⚠️ Known Limitations
-
-- Agents are procedural low-poly figures, not motion-captured. Monitor screens are a static blue.
-- The live runner's output directory is currently hard-coded (see the note in Quick Start, step 4).
+| `bridge/deskmates_bridge/main.py` & `swarm/` | Unified FastAPI Control Plane (`:8000`), SQLite WAL store, Office/Swarm orchestration, Pre-Mortem, clustering, critique assignment, Borda tally, watchdogs, L0–L2 + mutation verifier, Ed25519 `AssuranceCase` |
+| `bridge/deskmates_bridge/gateway/` | Provider Gateway: `ModelRouter`, complexity scoring, `SemanticCache`, `ProviderLane`, TCP-style AIMD, `CircuitBreaker`, `OpenAICompatUpstream`, `SchemaGuard` |
+| `bridge/deskmates_bridge/office/` | Deskmates Office runner (`runner.py`): two-stage triage, DAG execution, git worktree management, verification |
+| `bridge/deskmates_bridge/swarm/privacy/` | Fail-closed `EgressFirewall`, `TrustRegistry`, `PolicyEngine`, `FileClassifier`, secret redaction, pseudonymization, canary audit |
+| `bridge/deskmates_bridge/mcp_server.py` & `cli.py` | 12-tool Universal IDE MCP server (`stdio` + `/mcp/`) and `realgravity` CLI (`verify`, `ledger resolve`, `pr-gate`) |
+| `bridge/deskmates_bridge/evals/` | Stage-1 10-task & 22-task Pareto evaluation harness (`Arms A/B/E/F`) |
+| `bridge/config/` | Declarative YAML config: `providers`, `models`, `departments`, `triage`, `swarm`, `personas`, `policies` |
+| `frontend/src/` | React 18 / Three.js 3D Office & Swarm Hall (`three/`, `ui/`, `nav/`, `state/`, `swarm/`, `api/`) |
+| `frontend/tools/mock-bridge/` | Frozen `SIMULATION`-only reference bridge |
+| `schema/events.schema.json` | Canonical cross-language WebSocket/event contract verified against Python Pydantic & TypeScript Zod |
+| `backend/` | Terminal CLI (`realgravity*` / `pag*`), Docker sandbox (`llmproxy`, Squid allowlist), profiles, escape tests |
+| `scripts/` | Launchers (`start-all.ps1`, `run-realgravity.ps1`), `check-environment.ps1`, `check_claims.py`, `security_check.py`, `verify_models.py` |
+| `examples/` & `output/` | Archived sample deliverables (`examples/`) and live run output workspace (`output/`) |
+| `CLAIMS.md` & `IMPLEMENTATION_PLAN.md` | Verifiable engineering claims registry and master architecture specification |
 
 ---
 
 <p align="center">
-  <b>GravityDesk</b> · Built with 💜 for the next generation of autonomous engineering.
+  <b>RealGravity</b> · Governed Multi-Agent Verification Swarm, Assurance Control Plane & 3D Mission Control.
 </p>

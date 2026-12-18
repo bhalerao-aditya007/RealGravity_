@@ -101,8 +101,11 @@ def verify_run(run_dir: Path, sample_n: int = 20, tasks_root: Optional[Path] = N
                     mismatches.append(f"Patch failed to apply for PASS outcome {rec['task_id']}/{rec['arm']}/{rec['seed']}")
                 continue
             (work / "test_hidden_eval.py").write_text(hidden_path.read_text(encoding="utf-8"), encoding="utf-8")
-            proc = subprocess.run([sys.executable, "-m", "pytest", "-q", "test_hidden_eval.py"], cwd=work, capture_output=True, text=True, timeout=30, check=False)
-            rerun_pass = proc.returncode == 0
+            try:
+                proc = subprocess.run([sys.executable, "-m", "pytest", "-q", "test_hidden_eval.py"], cwd=work, capture_output=True, text=True, timeout=30, check=False)
+                rerun_pass = proc.returncode == 0
+            except subprocess.TimeoutExpired:
+                rerun_pass = False
             rerun_checked += 1
             if rerun_pass != bool(rec["passed"]):
                 rerun_mismatches += 1

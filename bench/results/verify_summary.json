@@ -1,0 +1,104 @@
+{
+  "smoke_groq_qwen": {
+    "verdict": "FAIL",
+    "run_dir": "bench\\results\\smoke_groq_qwen",
+    "chain_ok": true,
+    "chain_records": 77,
+    "sig_ok": false,
+    "rederived_ok": false,
+    "rerun_checked": 2,
+    "rerun_mismatches": 2,
+    "secret_hits": 0,
+    "mismatches": [
+      "SHA-256 mismatch: swarm_db/realgravity.db",
+      "Missing file listed in FILES.sha256: swarm_db/realgravity.db-shm",
+      "Missing file listed in FILES.sha256: swarm_db/realgravity.db-wal",
+      "Unexpected unsigned file: report/pareto.svg",
+      "Unexpected unsigned file: report/REPORT.md",
+      "Unexpected unsigned file: report/summary.json",
+      "Unexpected unsigned file: report/tables.csv",
+      "report/summary.json arms do not match fresh re-derivation from outcomes.jsonl",
+      "Patch failed to apply for PASS outcome task-02-string-validation/A0/42",
+      "Re-run mismatch for task-03-bug-hunt/A0/42: logged=True rerun=False"
+    ]
+  },
+  "smoke_v2_nvidia_qwen4": {
+    "verdict": "FAIL",
+    "run_dir": "bench\\results\\smoke_v2_nvidia_qwen4",
+    "chain_ok": true,
+    "chain_records": 82,
+    "sig_ok": true,
+    "rederived_ok": false,
+    "rerun_checked": 4,
+    "rerun_mismatches": 1,
+    "secret_hits": 0,
+    "mismatches": [
+      "report/summary.json arms do not match fresh re-derivation from outcomes.jsonl",
+      "Patch failed to apply for PASS outcome task-02-string-validation/A0/42"
+    ]
+  },
+  "hard_calib_v3_nvidia": {
+    "verdict": "FAIL",
+    "run_dir": "bench\\results\\hard_calib_v3_nvidia",
+    "chain_ok": true,
+    "chain_records": 49,
+    "sig_ok": true,
+    "rederived_ok": false,
+    "rerun_checked": 20,
+    "rerun_mismatches": 0,
+    "secret_hits": 0,
+    "mismatches": [
+      "report/summary.json arms do not match fresh re-derivation from outcomes.jsonl"
+    ]
+  },
+  "hard_pilot_v3_nvidia": {
+    "verdict": "FAIL",
+    "run_dir": "bench\\results\\hard_pilot_v3_nvidia",
+    "chain_ok": true,
+    "chain_records": 114,
+    "sig_ok": true,
+    "rederived_ok": false,
+    "rerun_checked": 8,
+    "rerun_mismatches": 0,
+    "secret_hits": 0,
+    "mismatches": [
+      "report/summary.json arms do not match fresh re-derivation from outcomes.jsonl"
+    ]
+  },
+  "decision_v4_nvidia": {
+    "verdict": "PASS",
+    "run_dir": "bench\\results\\decision_v4_nvidia",
+    "chain_ok": true,
+    "chain_records": 133,
+    "sig_ok": true,
+    "rederived_ok": true,
+    "rerun_checked": 15,
+    "rerun_mismatches": 0,
+    "secret_hits": 0,
+    "mismatches": []
+  },
+  "safety_v4_nvidia": {
+    "verdict": "PASS",
+    "run_dir": "bench\\results\\safety_v4_nvidia",
+    "chain_ok": true,
+    "chain_records": 90,
+    "sig_ok": true,
+    "rederived_ok": true,
+    "rerun_checked": 10,
+    "rerun_mismatches": 0,
+    "secret_hits": 0,
+    "mismatches": []
+  },
+  "hard_v4_nvidia": {
+    "verdict": "PASS",
+    "run_dir": "bench\\results\\hard_v4_nvidia",
+    "chain_ok": true,
+    "chain_records": 134,
+    "sig_ok": true,
+    "rederived_ok": true,
+    "rerun_checked": 0,
+    "rerun_mismatches": 0,
+    "secret_hits": 0,
+    "mismatches": []
+  }
+}

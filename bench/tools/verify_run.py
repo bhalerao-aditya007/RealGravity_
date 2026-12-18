@@ -36,8 +36,14 @@ def _apply_unified_diff(repo_dir: Path, diff_text: str, work: Path) -> bool:
     if not diff_text.strip():
         return True
     patch_file = work / "__rg_verify.patch"
-    patch_file.write_text(diff_text, encoding="utf-8")
-    proc = subprocess.run(["git", "apply", "--whitespace=nowarn", str(patch_file)], cwd=work, capture_output=True, text=True, check=False)
+    patch_file.write_text(diff_text.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
+    proc = subprocess.run(
+        ["git", "apply", "--ignore-space-change", "--whitespace=nowarn", str(patch_file)],
+        cwd=work,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     patch_file.unlink(missing_ok=True)
     return proc.returncode == 0
 

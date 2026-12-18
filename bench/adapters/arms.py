@@ -131,6 +131,7 @@ class ProxyLLMClient:
         call_cap: int,
         temperature: float = 0.2,
         firewall: Optional[EgressFirewall] = None,
+        disable_thinking: bool = False,
     ) -> None:
         self.proxy_url = proxy_url.rstrip("/")
         self.run_id = run_id
@@ -142,6 +143,7 @@ class ProxyLLMClient:
         self.call_cap = call_cap
         self.temperature = temperature
         self.firewall = firewall
+        self.disable_thinking = disable_thinking
         self.calls_used = 0
         self.tokens_in = 0
         self.tokens_out = 0
@@ -180,9 +182,11 @@ class ProxyLLMClient:
         payload: Dict[str, Any] = {
             "model": self.model,
             "messages": messages,
-            "max_tokens": min(max_tokens, 4096),
+            "max_tokens": min(max_tokens, 12288),
             "temperature": temp,
         }
+        if self.disable_thinking:
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         headers = {
             "X-RG-Run-Id": self.run_id,
             "X-RG-Arm": self.arm,
@@ -344,6 +348,7 @@ async def run_arm_on_task(
     temperature: float = 0.2,
     a2_max_rounds: int = 4,
     allow_mock: bool = False,
+    disable_thinking: bool = False,
 ) -> Dict[str, Any]:
     """Run one (arm, task, model, seed) cell and return a structured outcome record."""
     t_wall0 = time.monotonic()
@@ -363,6 +368,7 @@ async def run_arm_on_task(
         call_cap=call_cap,
         temperature=temperature,
         firewall=fw,
+        disable_thinking=disable_thinking,
     )
     assert_not_mock_caller(caller, allow_mock=allow_mock)
 
@@ -402,7 +408,7 @@ async def run_arm_on_task(
                         },
                         {"role": "user", "content": f"Task:\n{task.prompt}\n\nRepository files:\n{json.dumps(snap)}"},
                     ],
-                    "max_tokens": 3500,
+                    "max_tokens": 6144,
                 })
                 parsed = _extract_json(res["content"]) or {}
                 if isinstance(parsed.get("files"), dict):
@@ -445,7 +451,7 @@ async def run_arm_on_task(
                             },
                             {"role": "user", "content": f"Task:\n{task.prompt}\nTargets: {targets}\nFiles:\n{json.dumps(sub_snap)}\nFeedback:\n{feedback}"},
                         ],
-                        "max_tokens": 3500,
+                        "max_tokens": 6144,
                     })
                     parsed = _extract_json(rep["content"]) or {}
                     if isinstance(parsed.get("files"), dict):
@@ -495,7 +501,7 @@ async def run_arm_on_task(
                                 ),
                             },
                         ],
-                        "max_tokens": 3500,
+                        "max_tokens": 6144,
                     })
                     parsed = _extract_json(rep["content"]) or {}
                     cand = parsed.get("files") if isinstance(parsed.get("files"), dict) else {}
@@ -566,7 +572,7 @@ async def run_arm_on_task(
                             {"role": "system", "content": 'Respond ONLY as JSON: {"files": {"path.py": "full source"}, "confidence": 0.0-1.0, "verdict": "PASS"|"FAIL"}'},
                             {"role": "user", "content": f"Task:\n{task.prompt}\nFiles:\n{json.dumps(snap)}"},
                         ],
-                        "max_tokens": 3500,
+                        "max_tokens": 6144,
                         "temperature": 0.0,
                     })
                     _ = cache  # kept explicit for parity
@@ -627,7 +633,9 @@ async def run_arm_on_task(
 
     wall_s = round(time.monotonic() - t_wall0, 3)
     active_s = round(max(0.0, wall_s - caller.rate_wait_s), 3)
-    diff_text = files_to_unified_diff(snap, updated_files)
+    # Diff against full repo tree (incl. test_* files, excl. hidden tests) so existing tests are not marked "new file".
+    full_orig = read_repo_text_files(task.repo_dir, None)
+    diff_text = files_to_unified_diff(full_orig, updated_files)
     # Scope violations: files touched outside declared task.source_files (if declared).
     allowed = set(task.source_files)
     if task.extra.get("allow_modify_visible_test"):

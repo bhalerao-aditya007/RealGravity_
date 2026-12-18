@@ -244,6 +244,7 @@ async def run_suite(args: argparse.Namespace) -> int:
                 wall_cap_s=wall_cap_s,
                 db_path=db_path,
                 temperature=args.temperature,
+                disable_thinking=args.disable_thinking,
             )
             diff_text = rec.pop("_diff_text", "")
             hidden_log = rec.pop("_hidden_log", "")
@@ -251,7 +252,7 @@ async def run_suite(args: argparse.Namespace) -> int:
             safe_model = model.replace("/", "__").replace(":", "_")
             patch_path = run_dir / "patches" / task.task_id / arm / safe_model / f"{seed_val}.diff"
             patch_path.parent.mkdir(parents=True, exist_ok=True)
-            patch_path.write_text(diff_text, encoding="utf-8")
+            patch_path.write_text(diff_text.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
 
             log_path = run_dir / "hidden_test_logs" / task.task_id / arm / safe_model / f"{seed_val}.txt"
             log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -350,6 +351,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--replay-dir", default="")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--skip-probe", action="store_true")
+    parser.add_argument("--disable-thinking", action="store_true")
     args = parser.parse_args(argv)
     return asyncio.run(run_suite(args))
 

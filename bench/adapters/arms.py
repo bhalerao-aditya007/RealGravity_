@@ -408,7 +408,7 @@ async def run_arm_on_task(
                         },
                         {"role": "user", "content": f"Task:\n{task.prompt}\n\nRepository files:\n{json.dumps(snap)}"},
                     ],
-                    "max_tokens": 6144,
+                    "max_tokens": 8192,
                 })
                 parsed = _extract_json(res["content"]) or {}
                 if isinstance(parsed.get("files"), dict):
@@ -451,7 +451,7 @@ async def run_arm_on_task(
                             },
                             {"role": "user", "content": f"Task:\n{task.prompt}\nTargets: {targets}\nFiles:\n{json.dumps(sub_snap)}\nFeedback:\n{feedback}"},
                         ],
-                        "max_tokens": 6144,
+                        "max_tokens": 8192,
                     })
                     parsed = _extract_json(rep["content"]) or {}
                     if isinstance(parsed.get("files"), dict):
@@ -501,7 +501,7 @@ async def run_arm_on_task(
                                 ),
                             },
                         ],
-                        "max_tokens": 6144,
+                        "max_tokens": 8192,
                     })
                     parsed = _extract_json(rep["content"]) or {}
                     cand = parsed.get("files") if isinstance(parsed.get("files"), dict) else {}
@@ -572,7 +572,7 @@ async def run_arm_on_task(
                             {"role": "system", "content": 'Respond ONLY as JSON: {"files": {"path.py": "full source"}, "confidence": 0.0-1.0, "verdict": "PASS"|"FAIL"}'},
                             {"role": "user", "content": f"Task:\n{task.prompt}\nFiles:\n{json.dumps(snap)}"},
                         ],
-                        "max_tokens": 6144,
+                        "max_tokens": 8192,
                         "temperature": 0.0,
                     })
                     _ = cache  # kept explicit for parity

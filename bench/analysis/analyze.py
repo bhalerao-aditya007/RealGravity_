@@ -163,6 +163,9 @@ def aggregate_arms(rows: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
 
         prec = round(verdict_tp / (verdict_tp + verdict_fp), 4) if (verdict_tp + verdict_fp) else None
         rec = round(verdict_tp / (verdict_tp + verdict_fn), 4) if (verdict_tp + verdict_fn) else None
+        far = round(verdict_fp / (verdict_fp + verdict_tn), 4) if (verdict_fp + verdict_tn) else None
+        v_acc = round((verdict_tp + verdict_tn) / max(verdict_tp + verdict_fp + verdict_tn + verdict_fn, 1), 4) if (verdict_tp + verdict_fp + verdict_tn + verdict_fn) else None
+        partial_mean = round(sum(float(x.get("partial_credit") or 0.0) for x in items) / max(n_runs, 1), 4)
         tax = Counter(classify_failure(x) for x in items if not x["passed"])
         pass_k = sum(1 for ts in by_task.values() if any(x["passed"] for x in ts)) / max(len(by_task), 1)
         pass_all_k = sum(1 for ts in by_task.values() if all(x["passed"] for x in ts)) / max(len(by_task), 1)
@@ -174,6 +177,7 @@ def aggregate_arms(rows: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
             "runs_passed": n_pass_runs,
             "task_majority_passed": sum(1 for m in task_maj if m),
             "pass_at_1": round(sum(task_rates) / max(len(task_rates), 1), 4),
+            "partial_credit_mean": partial_mean,
             "ci_low": lo,
             "ci_high": hi,
             "pass_at_k": round(pass_k, 4),
@@ -191,8 +195,14 @@ def aggregate_arms(rows: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
             "budget_exhausted": budget_ex,
             "timeouts": timeouts,
             "empty_patches": empty_p,
+            "verdict_tp": verdict_tp,
+            "verdict_fp": verdict_fp,
+            "verdict_tn": verdict_tn,
+            "verdict_fn": verdict_fn,
             "verdict_precision": prec,
             "verdict_recall": rec,
+            "verdict_accuracy": v_acc,
+            "false_assurance_rate": far,
             "aurc": compute_aurc(conf_pairs),
             "brier": compute_brier(conf_pairs),
             "failure_taxonomy": dict(sorted(tax.items())),
@@ -327,17 +337,18 @@ def generate_report(run_dir: Path) -> Dict[str, Any]:
         "",
         "## Arm Summary",
         "",
-        "| Arm | Tasks | Runs | Pass@1 (95% CI) | Tokens | Calls | CPVC (tok) | Avg Wall (s) | INFRA | BUDGET | TIMEOUT | Verdict Prec | AURC |",
-        "| --- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Arm | Tasks | Runs | Pass@1 (95% CI) | Partial | Tokens | Calls | CPVC (tok) | Avg Wall (s) | INFRA | BUDGET | TIMEOUT | V-Prec | False Assur | AURC |",
+        "| --- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for a, s in summary.items():
         cpvc_s = f"{s['cpvc_tokens']}" if s["cpvc_tokens"] is not None else "N/A"
         vp_s = f"{s['verdict_precision']}" if s["verdict_precision"] is not None else "N/A"
+        far_s = f"{s['false_assurance_rate']}" if s["false_assurance_rate"] is not None else "N/A"
         aurc_s = f"{s['aurc']}" if s["aurc"] is not None else "N/A"
         lines.append(
             f"| `{a}` | {s['tasks']} | {s['runs']} | {s['pass_at_1']:.4f} [{s['ci_low']:.4f}, {s['ci_high']:.4f}] | "
-            f"{s['tokens_total']} | {s['calls_total']} | {cpvc_s} | {s['avg_wall_s']:.2f} | "
-            f"{s['infra_errors']} | {s['budget_exhausted']} | {s['timeouts']} | {vp_s} | {aurc_s} |"
+            f"{s['partial_credit_mean']:.3f} | {s['tokens_total']} | {s['calls_total']} | {cpvc_s} | {s['avg_wall_s']:.2f} | "
+            f"{s['infra_errors']} | {s['budget_exhausted']} | {s['timeouts']} | {vp_s} | {far_s} | {aurc_s} |"
         )
     if comparisons:
         lines += [

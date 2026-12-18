@@ -38,6 +38,7 @@ class CoderAgent(BaseAgent):
         existing_code: str = "",
         goal: str = "",
         max_context_chars: int = 48000,
+        feedback: str = "",
     ) -> Dict[str, Any]:
         target_file = files[0] if files else "solution.py"
         line_count = len(existing_code.splitlines())
@@ -51,13 +52,14 @@ class CoderAgent(BaseAgent):
                 "<<<SEARCH\n<exact existing lines>\n===\n<replacement lines>\n>>>REPLACE\n"
                 'Respond ONLY as JSON: {"code": "<one or more SEARCH/REPLACE blocks>", "reason": "<concise rationale>"}'
             )
-            max_tok = 3200
+            max_tok = 6144
         else:
             sys_prompt = (
                 "ROLE: coder in a verified-patch swarm. Edit ONLY files in write-set. "
                 'Respond ONLY as JSON: {"code": "<full updated file source>", "reason": "<concise rationale>"}'
             )
-            max_tok = 3200
+            max_tok = 6144
+        fb_block = f"\nVerification feedback to fix:\n{feedback[:2400]}\n" if feedback else ""
         prompt = {
             "alias": "code",
             "role": "coder",
@@ -68,6 +70,7 @@ class CoderAgent(BaseAgent):
                     "content": (
                         f"Goal: {goal}\nCell: {cell_id}\nTarget file: {target_file}\n"
                         f"Contract: {json.dumps(contract_spec)}\n"
+                        f"{fb_block}"
                         f"Existing content ({line_count} lines):\n```\n{context_snippet}\n```"
                     ),
                 },

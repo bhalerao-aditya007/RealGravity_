@@ -1,20 +1,20 @@
 {
-  "ts_utc": "2026-12-18T20:27:50.164450+00:00",
+  "ts_utc": "2026-12-18T22:10:50.458068+00:00",
   "hardware": {
     "os": "Windows-11-10.0.26300-SP0",
     "python": "3.13.5",
     "cpu_count": 12,
     "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
-    "rss_mb_end": null
+    "rss_mb_end": 97.17
   },
   "results": [
     {
       "id": "NFR-P1",
       "kind": "synthetic",
       "calls": 250,
-      "p50_ms": 0.197,
-      "p95_ms": 0.472,
-      "p99_ms": 15.558,
+      "p50_ms": 0.391,
+      "p95_ms": 0.643,
+      "p99_ms": 0.753,
       "target_p95_ms": 25.0,
       "pass": true
     },
@@ -24,7 +24,7 @@
       "concurrent_requests": 60,
       "upstream_calls": 60,
       "errors": 0,
-      "wall_ms": 919.44,
+      "wall_ms": 855.4,
       "pass": true
     },
     {
@@ -39,26 +39,76 @@
       "id": "NFR-P4",
       "kind": "synthetic",
       "events": 500,
-      "elapsed_s": 0.025,
-      "events_per_s": 19779.7,
-      "p99_ms": 0.167,
+      "elapsed_s": 0.109,
+      "events_per_s": 4604.2,
+      "p99_ms": 0.977,
       "db_bytes": 245760,
+      "pass": true
+    },
+    {
+      "id": "NFR-P5",
+      "kind": "synthetic",
+      "subscribers": 100,
+      "events": 200,
+      "elapsed_ms": 21.02,
+      "healthy_zero_drops": true,
+      "slow_consumer_drops": 190,
       "pass": true
     },
     {
       "id": "NFR-P6",
       "kind": "synthetic",
       "events": 5000,
-      "replay_ms": 17.64,
+      "replay_ms": 72.7,
       "exact_match": true,
+      "pass": true
+    },
+    {
+      "id": "NFR-P7_P8",
+      "kind": "synthetic",
+      "estimator_calls_by_n": {
+        "10": 61,
+        "20": 96,
+        "30": 132,
+        "40": 168,
+        "50": 203
+      },
+      "estimator_tokens_by_n": {
+        "10": 186280,
+        "20": 271150,
+        "30": 356020,
+        "40": 440890,
+        "50": 525760
+      },
+      "rss_mb": 50.13,
+      "limit_rss_mb": 512.0,
+      "pass": true
+    },
+    {
+      "id": "NFR-P9",
+      "kind": "synthetic",
+      "input_bytes": 512000,
+      "elapsed_ms": 0.18,
+      "prefix_stable": true,
+      "target_ms": 50.0,
+      "pass": true
+    },
+    {
+      "id": "NFR-P10",
+      "kind": "synthetic",
+      "mutants": 3,
+      "killed": 3,
+      "mutation_score": 1.0,
+      "elapsed_s": 0.946,
+      "mutants_per_s": 3.17,
       "pass": true
     },
     {
       "id": "NFR-P11",
       "kind": "synthetic",
       "entries": 100,
-      "store_ms": 7.26,
-      "lookup_p95_ms": 0.966,
+      "store_ms": 28.5,
+      "lookup_p95_ms": 6.814,
       "cross_partition_leaks": 0,
       "pass": true
     },
@@ -66,16 +116,16 @@
       "id": "NFR-P12",
       "kind": "synthetic",
       "payload_bytes": 100006,
-      "p50_ms": 24.491,
-      "p95_ms": 25.678,
+      "p50_ms": 74.172,
+      "p95_ms": 91.471,
       "target_p95_ms": 1000.0,
       "pass": true
     },
     {
       "id": "NFR-P13",
       "kind": "synthetic",
-      "app_import_s": 1.264,
-      "rss_mb": null,
+      "app_import_s": 3.208,
+      "rss_mb": 93.77,
       "pass": true
     }
   ]

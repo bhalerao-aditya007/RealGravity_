@@ -790,6 +790,44 @@ class SwarmController:
                     write_set=cell.write_set,
                     acceptance_tests=tests_for_verify,
                 )
+                # General verification-feedback rework loop (up to 2 repair attempts on real failures)
+                rework_round = 1
+                while not v_res.passes_l2 and rework_round <= 2:
+                    await self._check_gates()
+                    rework_round += 1
+                    err_fb = str(v_res.error_message or "verification_failed")
+                    self.events.emit(
+                        "task.rework",
+                        {"cell_id": cell.cell_id, "cand_id": cand_id, "attempt": rework_round, "error": err_fb[:300]},
+                    )
+                    cand_id = f"cand_{cell.cell_id}_{rework_round}"
+                    try:
+                        retry_prop = await cell_coder.propose_patch(
+                            cell_id=cell.cell_id,
+                            files=cell.write_set,
+                            contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
+                            round_no=rework_round,
+                            run_id=self.run_id,
+                            existing_code=patch_code or existing_code,
+                            goal=goal,
+                            max_context_chars=self.max_context_chars,
+                            feedback=err_fb,
+                        )
+                    except Exception:
+                        break
+                    patch_code = str(retry_prop.get("code", "")) or patch_code
+                    patch_diff = str(retry_prop.get("patch_diff", "")) or patch_diff
+                    touched_files = list(retry_prop.get("files") or cell.write_set)
+                    proposal = retry_prop
+                    v_res = await asyncio.to_thread(
+                        self.verifier.verify_candidate,
+                        cand_id=cand_id,
+                        patch_code=patch_code,
+                        patch_diff=patch_diff,
+                        touched_files=touched_files,
+                        write_set=cell.write_set,
+                        acceptance_tests=tests_for_verify,
+                    )
             else:
                 from types import SimpleNamespace
                 v_res = SimpleNamespace(

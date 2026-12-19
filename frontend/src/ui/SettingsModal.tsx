@@ -6,6 +6,7 @@ import { Icon, I } from './Icons';
 import { sfx } from '@/sim/sound';
 import TeamStudio from './TeamStudio';
 import { LanguageSwitcher } from './LanguageSwitcher';
+import { VoiceSettingsSection } from './VoiceSettingsSection';
 import { setNativeDigits, useNativeDigits } from '@/i18n/format';
 
 export function SettingsModal() {
@@ -182,6 +183,10 @@ export function SettingsModal() {
                   onChange={(e) => set({ lodDist: +e.target.value })}
                 />
               </Row>
+
+              <div className="pt-2 border-t border-ink/15">
+                <VoiceSettingsSection />
+              </div>
 
               <div className="pt-2 border-t border-ink/15">
                 <button

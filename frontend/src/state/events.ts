@@ -10,6 +10,7 @@ import { CHAIR_TYPES } from '@/config/furnitureDefs';
 import { swarmDirector } from '@/swarm/directorRef';
 import { registerRole } from '@/swarm/roles';
 import { voteFx } from '@/swarm/IdeaBoard';
+import { emitAlertFromEvent } from '@/alerts/eventMap';
 
 const name = (id?: string | null) =>
   useStore.getState().agents[id ?? '']?.name ??
@@ -448,6 +449,11 @@ export function applyEvent(e: Envelope, instant = false) {
       useStore.getState().setPauseState('running');
       pushLog(e, `Run resumed.`);
       break;
+    case 'run.cancelled':
+    case 'system.halted':
+      useStore.getState().setPauseState('idle');
+      pushLog(e, `Run cancelled${p.reason ? `: ${p.reason}` : '.'}`);
+      break;
     case 'swarm.egress':
       pushLog(e, `Egress firewall: ${p.provider ?? 'provider'} (${(p.redactions ?? []).length} redactions)`);
       break;
@@ -466,6 +472,15 @@ export function applyEvent(e: Envelope, instant = false) {
         console.debug('forward-compat unknown event:', e.type);
       }
       break;
+  }
+
+  // Emit multimodal accessible alert for live events (skip during instant replay seek)
+  if (!instant) {
+    try {
+      emitAlertFromEvent(e);
+    } catch {
+      /* never crash event reducer on audio/alert side effects */
+    }
   }
 }
 

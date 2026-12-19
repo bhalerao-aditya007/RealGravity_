@@ -5,6 +5,7 @@ import { Landing } from '@/ui/Landing';
 import { Workspace } from '@/ui/Workspace';
 import { AuthGate } from '@/auth/AuthGate';
 import { LiveAnnouncer } from '@/ui/LiveAnnouncer';
+import { AlertCenter } from '@/alerts/AlertCenter';
 import { MODELS } from '@/mock/data';
 import { USE_MOCK } from '@/api/client';
 import { setAccent, resetAccentBlend } from '@/three/materials';
@@ -90,6 +91,7 @@ function AppShell() {
         {t('skipToContent')}
       </a>
       <LiveAnnouncer />
+      <AlertCenter />
       {phase === 'landing' ? <Landing /> : <Workspace />}
     </div>
   );

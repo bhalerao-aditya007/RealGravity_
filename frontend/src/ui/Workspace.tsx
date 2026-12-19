@@ -25,6 +25,9 @@ import PlanReview from './PlanReview';
 import { useIsMobile } from './useIsMobile';
 import { MobileAgentList } from './MobileAgentList';
 import { MobileBottomNav } from './MobileBottomNav';
+import { useAlerts } from '@/alerts/alertStore';
+import { getSoundMode, setSoundMode, unlockAudio } from '@/audio/cues';
+import { sfx } from '@/sim/sound';
 
 const OfficeCanvas = lazy(() => import('@/three/OfficeCanvas').then((m) => ({ default: m.OfficeCanvas })));
 const SwarmCanvas = lazy(() => import('@/swarm/SwarmCanvas').then((m) => ({ default: m.SwarmCanvas })));
@@ -46,6 +49,18 @@ export function Workspace() {
   const [prOpen, setPrOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [mobileShow3d, setMobileShow3d] = useState(false);
+  const soundOn = useStore((s) => s.settings.sound);
+  const alertCount = useAlerts((s) => s.alerts.filter((a) => !a.dismissed).length);
+  const setHistoryOpen = useAlerts((s) => s.setHistoryOpen);
+
+  const toggleSound = () => {
+    const cur = useStore.getState().settings;
+    const next = !cur.sound;
+    useStore.setState({ settings: { ...cur, sound: next } });
+    sfx.setEnabled(next);
+    setSoundMode(next ? (getSoundMode() === 'off' ? 'on' : getSoundMode()) : 'off');
+    if (next) void unlockAudio();
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -85,7 +100,13 @@ export function Workspace() {
 
   return (
     <div className="min-h-[100dvh] h-full flex flex-col bg-paper">
-      <Toolbar onOpenHelp={() => useStore.setState({ onboardingOpen: true })} />
+      <Toolbar
+        soundEnabled={soundOn}
+        onToggleSound={toggleSound}
+        alertCount={alertCount}
+        onOpenAlerts={() => setHistoryOpen(true)}
+        onOpenHelp={() => useStore.setState({ onboardingOpen: true })}
+      />
 
       <div className="flex-1 flex min-h-0 relative">
         {appMode === 'swarm' ? <SwarmRoster /> : <LeftPanel />}
@@ -234,6 +255,8 @@ export function Workspace() {
         <EventLog />
       </div>
       <MobileBottomNav
+        alertCount={alertCount}
+        onOpenAlerts={() => setHistoryOpen(true)}
         onTogglePr={() => { setPrOpen((v) => !v); setAdminOpen(false); }}
         onToggleAdmin={() => { setAdminOpen((v) => !v); setPrOpen(false); }}
       />

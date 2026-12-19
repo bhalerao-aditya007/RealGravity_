@@ -9,6 +9,8 @@ import { HttpClient } from '@/api/client';
 import { PRODUCT_NAME } from '@/config/env';
 import { AssuranceView } from './AssuranceView';
 import { formatNumber } from '@/i18n/format';
+import { speakSummary, stopSpeech } from '@/audio/speech';
+import { normalizeLang } from '@/i18n/languages';
 
 function Md({ text }: { text: string }) {
   const lines = text.split('\n');
@@ -36,7 +38,8 @@ function inline(s: string) {
 }
 
 export function ReportView() {
-  const { t } = useTranslation(['result', 'common']);
+  const { t, i18n } = useTranslation(['result', 'common']);
+  const [speaking, setSpeaking] = useState(false);
   const open = useStore((s) => s.reportOpen);
   const report = useStore((s) => s.report);
   const goal = useStore((s) => s.goal) || '';
@@ -184,6 +187,24 @@ export function ReportView() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (speaking) {
+                  stopSpeech();
+                  setSpeaking(false);
+                } else {
+                  const lang = normalizeLang(i18n.resolvedLanguage || i18n.language);
+                  const ok = speakSummary(`${t('result:title')}. ${report.report_markdown}`, lang);
+                  setSpeaking(ok);
+                }
+              }}
+              className="min-h-[44px] flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-ink text-xs font-heading border border-ink/20 bg-white hover:bg-ink/5"
+            >
+              <Icon d={speaking ? I.volumeOff : I.volume} size={14} />
+              <span>{speaking ? t('result:stopSpeaking') : t('result:speakResult')}</span>
+            </button>
+
             <button
               type="button"
               onClick={handleDownloadZip}

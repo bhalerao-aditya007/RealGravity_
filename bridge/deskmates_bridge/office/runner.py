@@ -1336,7 +1336,7 @@ class OfficeRunner:
                         "worker",
                         coder_prompt,
                         coder_system,
-                        max_tokens=2600 if attempt == 0 else 2800,
+                        max_tokens=4800 if attempt == 0 else 5600,
                         temperature=0.15,
                     )
                     parsed_files, parse_errors = _parse_generated_files(code_out)
@@ -1415,7 +1415,7 @@ class OfficeRunner:
                         "Output ONLY `=== FILE: tests/test_app.py ===` ... `=== END FILE ===`.\n\n"
                         f"Application files:\n{self._format_files_for_review(6000)}",
                         "You are Nisha, QA automation engineer. Output complete, concise pytest tests using `=== FILE: tests/test_app.py ===` and `=== END FILE ===`.",
-                        max_tokens=2200,
+                        max_tokens=3600,
                         temperature=0.15,
                     )
                     test_files, test_parse_err = _parse_generated_files(test_out)

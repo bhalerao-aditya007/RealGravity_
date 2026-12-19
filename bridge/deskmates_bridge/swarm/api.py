@@ -1080,17 +1080,13 @@ async def websocket_events(
     sub: Optional[WSSubscriber] = None
     sender_task: Optional[asyncio.Task] = None
     try:
-        # Replay missed events from durable SQLite WAL log (C2 fix)
+        # Register subscriber BEFORE flushing/replaying so zero events emitted during connect
+        # can slip between SQLite WAL replay and live broadcast (fixes dropped worker.hired events).
+        sub = register_ws_subscriber(run_id, websocket, maxsize=256)
+        await GLOBAL_REPO.flush_async_writes()
         last_sent = since_seq
         backlog = GLOBAL_REPO.get_events(run_id=run_id, since_seq=last_sent, limit=1000)
         for ev in backlog:
-            await websocket.send_json(ev)
-            last_sent = ev["seq"]
-
-        # Catch any events emitted while sending backlog, then register bounded subscriber
-        sub = register_ws_subscriber(run_id, websocket, maxsize=256)
-        tail = GLOBAL_REPO.get_events(run_id=run_id, since_seq=last_sent, limit=1000)
-        for ev in tail:
             await websocket.send_json(ev)
             last_sent = ev["seq"]
 
@@ -1102,6 +1098,7 @@ async def websocket_events(
                 try:
                     if sub.needs_resync:
                         sub.needs_resync = False
+                        await GLOBAL_REPO.flush_async_writes()
                         missed = GLOBAL_REPO.get_events(run_id=run_id, since_seq=last_sent, limit=1000)
                         for m_ev in missed:
                             await websocket.send_json(m_ev)

@@ -142,6 +142,12 @@ class OpenAICompatUpstream(Upstream):
             "max_tokens": int(request.get("max_tokens", 1024)),
             "temperature": float(request.get("temperature", 0.3)),
         }
+        # Disable always-on reasoning tokens on NVIDIA NIM models by default so
+        # coding/structured calls do not burn max_tokens on <think> and return empty content.
+        if model.provider == "nvidia" and request.get("enable_thinking") is not True:
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        elif request.get("chat_template_kwargs") is not None:
+            payload["chat_template_kwargs"] = request["chat_template_kwargs"]
         if request.get("response_format") is not None:
             payload["response_format"] = request["response_format"]
         if request.get("grammar") is not None and is_local:
@@ -215,6 +221,10 @@ class OpenAICompatUpstream(Upstream):
             "temperature": float(request.get("temperature", 0.3)),
             "stream": True,
         }
+        if model.provider == "nvidia" and request.get("enable_thinking") is not True:
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        elif request.get("chat_template_kwargs") is not None:
+            payload["chat_template_kwargs"] = request["chat_template_kwargs"]
         async with httpx.AsyncClient(timeout=self.timeout_s, trust_env=(not is_local)) as client:
             async with client.stream("POST", f"{base_url}/chat/completions", headers=headers, json=payload) as resp:
                 if resp.status_code >= 400:

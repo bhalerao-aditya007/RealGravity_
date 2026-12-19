@@ -366,21 +366,25 @@ for variant in payload["variants"]:
             if Path(p).name.startswith("test_") or Path(p).name.endswith("_test.py")
         ]
         if py_tests and workspace and not issues:
-            proc = subprocess.run(
-                [sys.executable, "-m", "pytest", "-q"],
-                cwd=workspace,
-                env=build_sandboxed_env(workspace, scrub_env=self.limits.scrub_env),
-                preexec_fn=_posix_rlimit_preexec(self.limits.max_memory_mb, max(20.0, self.timeout_s)),
-                capture_output=True,
-                text=True,
-                timeout=max(20.0, self.timeout_s),
-                check=False,
-            )
-            out = "\n".join(x for x in (proc.stdout.strip(), proc.stderr.strip()) if x)
-            if out:
-                outputs.append(out)
-            if proc.returncode != 0:
-                issues.append(f"pytest failed:\n{out}")
+            py_timeout = max(20.0, self.timeout_s)
+            try:
+                proc = subprocess.run(
+                    [sys.executable, "-m", "pytest", "-q"],
+                    cwd=workspace,
+                    env=build_sandboxed_env(workspace, scrub_env=self.limits.scrub_env),
+                    preexec_fn=_posix_rlimit_preexec(self.limits.max_memory_mb, py_timeout),
+                    capture_output=True,
+                    text=True,
+                    timeout=py_timeout,
+                    check=False,
+                )
+                out = "\n".join(x for x in (proc.stdout.strip(), proc.stderr.strip()) if x)
+                if out:
+                    outputs.append(out)
+                if proc.returncode != 0:
+                    issues.append(f"pytest failed:\n{out}")
+            except subprocess.TimeoutExpired:
+                issues.append(f"pytest timed out after {py_timeout:.1f}s (check for infinite loops, deadlocks, or blocking input())")
 
         # 2. JS/TS checks
         js_files = [p for p in files if p.endswith((".js", ".mjs", ".cjs"))]
@@ -389,47 +393,56 @@ for variant in payload["variants"]:
             for rel in js_files:
                 target = workspace / rel
                 if target.is_file():
-                    proc = subprocess.run(
-                        ["node", "--check", str(target)],
-                        cwd=workspace,
-                        capture_output=True,
-                        text=True,
-                        timeout=10,
-                        check=False,
-                    )
-                    if proc.returncode != 0:
-                        issues.append(f"node --check failed for {rel}: {proc.stderr.strip()}")
+                    try:
+                        proc = subprocess.run(
+                            ["node", "--check", str(target)],
+                            cwd=workspace,
+                            capture_output=True,
+                            text=True,
+                            timeout=10,
+                            check=False,
+                        )
+                        if proc.returncode != 0:
+                            issues.append(f"node --check failed for {rel}: {proc.stderr.strip()}")
+                    except subprocess.TimeoutExpired:
+                        issues.append(f"node --check timed out for {rel}")
 
         if ts_files and workspace:
             has_tsconfig = (workspace / "tsconfig.json").is_file()
             npx_bin = shutil.which("npx")
             if has_tsconfig and npx_bin:
-                proc = subprocess.run(
-                    [npx_bin, "--no-install", "tsc", "--noEmit"],
-                    cwd=workspace,
-                    capture_output=True,
-                    text=True,
-                    timeout=max(25.0, self.timeout_s),
-                    check=False,
-                )
-                if proc.returncode != 0:
-                    issues.append(f"tsc --noEmit failed:\n{proc.stdout.strip() or proc.stderr.strip()}")
-                else:
-                    outputs.append("tsc --noEmit passed")
+                try:
+                    proc = subprocess.run(
+                        [npx_bin, "--no-install", "tsc", "--noEmit"],
+                        cwd=workspace,
+                        capture_output=True,
+                        text=True,
+                        timeout=max(25.0, self.timeout_s),
+                        check=False,
+                    )
+                    if proc.returncode != 0:
+                        issues.append(f"tsc --noEmit failed:\n{proc.stdout.strip() or proc.stderr.strip()}")
+                    else:
+                        outputs.append("tsc --noEmit passed")
+                except subprocess.TimeoutExpired:
+                    issues.append("tsc --noEmit timed out")
             has_vitest = any(p.endswith((".test.ts", ".test.tsx", ".spec.ts")) for p in ts_files)
             if has_vitest and npx_bin and (workspace / "node_modules").is_dir():
-                proc = subprocess.run(
-                    [npx_bin, "--no-install", "vitest", "run"],
-                    cwd=workspace,
-                    capture_output=True,
-                    text=True,
-                    timeout=max(30.0, self.timeout_s),
-                    check=False,
-                )
-                if proc.returncode != 0:
-                    issues.append(f"vitest failed:\n{proc.stdout.strip() or proc.stderr.strip()}")
-                else:
-                    outputs.append("vitest passed")
+                try:
+                    proc = subprocess.run(
+                        [npx_bin, "--no-install", "vitest", "run"],
+                        cwd=workspace,
+                        capture_output=True,
+                        text=True,
+                        timeout=max(30.0, self.timeout_s),
+                        check=False,
+                    )
+                    if proc.returncode != 0:
+                        issues.append(f"vitest failed:\n{proc.stdout.strip() or proc.stderr.strip()}")
+                    else:
+                        outputs.append("vitest passed")
+                except subprocess.TimeoutExpired:
+                    issues.append("vitest run timed out")
 
         return len(issues) == 0, ("\n".join(issues) if issues else ("\n".join(outputs) or "Checks passed"))
 

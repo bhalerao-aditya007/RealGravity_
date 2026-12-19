@@ -1,0 +1,86 @@
+{
+  "toolbar": {
+    "accentColor": "Theme accent color",
+    "view3d": "3D Office",
+    "viewBlueprint": "Blueprint",
+    "flows": "Flows",
+    "day": "Day",
+    "night": "Night",
+    "export": "Export",
+    "dev": "Dev",
+    "jumpZone": "Jump zone",
+    "sprint": "Sprint",
+    "workday": "Workday",
+    "normal": "Normal",
+    "simClockTitle": "Simulated office time",
+    "realClockTitle": "Real elapsed time",
+    "modelRoutingTitle": "Active model routing",
+    "replayTitle": "Replaying recorded run tape",
+    "simTitle": "Running in local simulation mode",
+    "liveTitle": "Connected to live RealGravity control plane"
+  },
+  "tabs": {
+    "dag": "Task DAG",
+    "org": "Team Org",
+    "board": "Blackboard",
+    "expand": "Expand panel",
+    "collapse": "Collapse panel"
+  },
+  "org": {
+    "empty": "Team will assemble once a goal is launched.",
+    "critic": "CRITIC",
+    "manager": "MANAGER",
+    "lead": "LEAD",
+    "worker": "WORKER"
+  },
+  "dag": {
+    "waiting": "Waiting for manager to decompose goal into task DAG…"
+  },
+  "board": {
+    "empty": "No blackboard notes yet. Cross-team findings and review decisions will pin here."
+  },
+  "triage": {
+    "badge": "Manager's call",
+    "solo": "solo",
+    "workers": "{{count}} workers",
+    "sprint": "Sprint — no breaks",
+    "normal": "Coffee on compaction",
+    "workday": "Full workday — coffee",
+    "workdayMeals": "Full workday — coffee + lunch"
+  },
+  "inspector": {
+    "profile": "Profile",
+    "live": "Live",
+    "state": "State",
+    "activity": "Activity",
+    "speed": "Speed",
+    "energy": "Energy",
+    "context": "Context",
+    "contextStage": "Context stage",
+    "fileEdits": "File edits",
+    "waitingStream": "waiting for runtime.stream…",
+    "merge": "Merge",
+    "discard": "Discard",
+    "reportsTo": "Reports to {{name}}",
+    "pendingCount": "{{count}} pending",
+    "team": "Team",
+    "replans": "Replans:",
+    "llmCalls": "LLM calls:",
+    "outputs": "Outputs",
+    "visit": "Visit",
+    "follow": "Follow",
+    "unfollow": "Unfollow",
+    "fresh": "Fresh",
+    "steady": "Steady",
+    "tired": "Tired",
+    "needsCoffee": "Needs coffee"
+  },
+  "minimap": {
+    "hint": "click to jump"
+  },
+  "list2d": {
+    "title": "Team activity",
+    "empty": "No active agents yet. Start a task to see progress here.",
+    "subtitle": "2D view saves battery and data on phones."
+  }
+}

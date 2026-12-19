@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { VoiceInput } from '../services/voiceInput';
 
 interface VoiceButtonProps {
@@ -8,15 +9,17 @@ interface VoiceButtonProps {
 }
 
 export default function VoiceButton({ onTranscript, className = '', size = 'md' }: VoiceButtonProps) {
+  const { t } = useTranslation('common');
   const [state, setState] = useState<'idle' | 'listening' | 'processing'>('idle');
   const [interim, setInterim] = useState('');
-  
+  const [supported, setSupported] = useState(false);
+
   const voiceInputRef = useRef<VoiceInput | null>(null);
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
 
   useEffect(() => {
-    voiceInputRef.current = new VoiceInput({
+    const vi = new VoiceInput({
       onTranscript: (text, isFinal) => {
         if (isFinal) {
           setInterim('');
@@ -33,11 +36,13 @@ export default function VoiceButton({ onTranscript, className = '', size = 'md' 
         if (newState !== 'listening') {
           setInterim('');
         }
-      }
+      },
     });
+    voiceInputRef.current = vi;
+    setSupported(Boolean(vi.isSupported));
 
     return () => {
-      voiceInputRef.current?.abort();
+      vi.abort();
     };
   }, []);
 
@@ -50,35 +55,43 @@ export default function VoiceButton({ onTranscript, className = '', size = 'md' 
     }
   };
 
-  if (!voiceInputRef.current?.isSupported) {
+  if (!supported) {
     return (
-      <button disabled title="Voice not supported in this browser" className={`rounded-full bg-gray-300 ${sizeClass(size)} ${className}`}>
-        🎤
+      <button
+        type="button"
+        disabled
+        title={t('voice.unsupported')}
+        aria-label={t('voice.unsupported')}
+        className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-gray-200 text-gray-600 ${sizeClass(size)} ${className}`}
+      >
+        <span aria-hidden="true">🎤</span>
       </button>
     );
   }
 
-  const baseStyle = "flex items-center justify-center rounded-full transition-all focus:outline-none focus:ring-2 focus:ring-offset-2";
-  
-  let stateStyle = "bg-gray-100 hover:bg-gray-200 text-gray-700";
+  const baseStyle = 'min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2';
+
+  let stateStyle = 'bg-gray-100 hover:bg-gray-200 text-gray-800 border border-ink/15';
   if (state === 'listening') {
-    stateStyle = "bg-red-500 hover:bg-red-600 text-white animate-pulse shadow-lg shadow-red-500/50";
+    stateStyle = 'bg-red-600 hover:bg-red-700 text-white animate-pulse shadow-lg shadow-red-500/40';
   } else if (state === 'processing') {
-    stateStyle = "bg-blue-500 text-white opacity-75 cursor-wait";
+    stateStyle = 'bg-blue-600 text-white opacity-80 cursor-wait';
   }
 
   return (
-    <div className="relative inline-block">
-      <button 
+    <div className="relative inline-block shrink-0">
+      <button
+        type="button"
         onClick={toggleListen}
         className={`${baseStyle} ${stateStyle} ${sizeClass(size)} ${className}`}
-        aria-label={state === 'listening' ? "Stop listening" : "Start listening"}
+        aria-label={state === 'listening' ? t('voice.stopListening') : t('voice.startListening')}
+        aria-pressed={state === 'listening'}
       >
-        {state === 'processing' ? '⏳' : '🎤'}
+        <span aria-hidden="true">{state === 'processing' ? '⏳' : '🎤'}</span>
       </button>
-      
+
       {state === 'listening' && interim && (
-        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-max max-w-xs bg-black/80 text-white text-xs p-2 rounded shadow-lg pointer-events-none z-50">
+        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-max max-w-xs bg-black/85 text-white text-xs p-2 rounded shadow-lg pointer-events-none z-50">
           {interim}
         </div>
       )}
@@ -87,7 +100,6 @@ export default function VoiceButton({ onTranscript, className = '', size = 'md' 
 }
 
 function sizeClass(size: string) {
-  if (size === 'sm') return 'w-8 h-8 text-sm';
   if (size === 'lg') return 'w-14 h-14 text-xl';
-  return 'w-10 h-10 text-base';
+  return 'w-11 h-11 text-base';
 }

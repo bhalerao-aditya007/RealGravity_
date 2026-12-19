@@ -1,5 +1,5 @@
 export const Icon = ({ d, size = 16, sw = 1.8, className }: { d: string; size?: number; sw?: number; className?: string }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" className={className}>
+  <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" className={className}>
     <path d={d} />
   </svg>
 );
@@ -30,4 +30,16 @@ export const I = {
   chevronRight: 'M9 18l6-6-6-6',
   bug: 'M12 7a5 5 0 0 0-5 5v3a5 5 0 0 0 10 0v-3a5 5 0 0 0-5-5zM12 7V4m-8 8H2m20 0h-2M5 6 3.5 4.5M19 6l1.5-1.5M6 17l-2 2m14-2 2 2',
   shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
+  info: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zm0-10v4m0-8h.01',
+  checkCircle: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zm-3-10 2 2 4-4',
+  warn: 'M12 3 2 20h20L12 3zm0 6v5m0 3h.01',
+  octagonX: 'M7.86 2h8.28L22 7.86v8.28L16.14 22H7.86L2 16.14V7.86L7.86 2zM9 9l6 6m0-6-6 6',
+  stopHand: 'M18 11V6a2 2 0 0 0-4 0v5m0-1V4a2 2 0 0 0-4 0v6m0-1V5a2 2 0 0 0-4 0v9l-2.3-2.3a2 2 0 0 0-2.8 2.8L7 20a4 4 0 0 0 2.8 1.2H15a5 5 0 0 0 5-5V8a2 2 0 0 0-4 0',
+  bell: 'M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9zm-4.27 13a2 2 0 0 1-3.46 0',
+  volume: 'M11 5 6 9H2v6h4l5 4V5zm4.54 3.46a5 5 0 0 1 0 7.07m2.83-9.9a9 9 0 0 1 0 12.73',
+  volumeOff: 'M11 5 6 9H2v6h4l5 4V5zm11 4-6 6m0-6 6 6',
+  help: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zm-2.1-13a2.2 2.2 0 0 1 4.2.9c0 1.4-2.1 2.1-2.1 2.1m0 4h.01',
+  home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V10z',
+  list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  trash: 'M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14',
 };

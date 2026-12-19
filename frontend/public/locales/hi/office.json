@@ -1,0 +1,87 @@
+{
+  "_review": "needs native speaker review",
+  "toolbar": {
+    "accentColor": "थीम रंग",
+    "view3d": "3D ऑफिस",
+    "viewBlueprint": "ब्लूप्रिंट",
+    "flows": "फ़्लो",
+    "day": "दिन",
+    "night": "रात",
+    "export": "एक्सपोर्ट",
+    "dev": "डेव",
+    "jumpZone": "ज़ोन पर जाएं",
+    "sprint": "स्प्रिंट",
+    "workday": "पूरा दिन",
+    "normal": "सामान्य",
+    "simClockTitle": "सिमुलेटेड ऑफिस समय",
+    "realClockTitle": "वास्तविक बीता समय",
+    "modelRoutingTitle": "सक्रिय मॉडल रूटिंग",
+    "replayTitle": "रिकॉर्ड रन टेप दोबारा चल रहा है",
+    "simTitle": "लोकल सिमुलेशन मोड में चल रहा है",
+    "liveTitle": "लाइव RealGravity कंट्रोल प्लेन से जुड़ा है"
+  },
+  "tabs": {
+    "dag": "टास्क DAG",
+    "org": "टीम",
+    "board": "ब्लैकबोर्ड",
+    "expand": "पैनल खोलें",
+    "collapse": "पैनल बंद करें"
+  },
+  "org": {
+    "empty": "लक्ष्य शुरू करने पर टीम बनेगी।",
+    "critic": "समीक्षक",
+    "manager": "मैनेजर",
+    "lead": "लीड",
+    "worker": "वर्कर"
+  },
+  "dag": {
+    "waiting": "मैनेजर द्वारा टास्क DAG बनाने का इंतज़ार…"
+  },
+  "board": {
+    "empty": "अभी कोई ब्लैकबोर्ड नोट नहीं। टीम के निष्कर्ष यहां दिखेंगे।"
+  },
+  "triage": {
+    "badge": "मैनेजर का फ़ैसला",
+    "solo": "अकेले",
+    "workers": "{{count}} वर्कर",
+    "sprint": "स्प्रिंट — बिना ब्रेक के",
+    "normal": "कॉम्पैक्शन पर कॉफ़ी",
+    "workday": "पूरा दिन — कॉफ़ी",
+    "workdayMeals": "पूरा दिन — कॉफ़ी + खाना"
+  },
+  "inspector": {
+    "profile": "प्रोफ़ाइल",
+    "live": "लाइव",
+    "state": "अवस्था",
+    "activity": "गतिविधि",
+    "speed": "गति",
+    "energy": "ऊर्जा",
+    "context": "कॉन्टेक्स्ट",
+    "contextStage": "कॉन्टेक्स्ट चरण",
+    "fileEdits": "फ़ाइल बदलाव",
+    "waitingStream": "रनटाइम स्ट्रीम का इंतज़ार…",
+    "merge": "मर्ज करें",
+    "discard": "हटाएं",
+    "reportsTo": "{{name}} को रिपोर्ट करता है",
+    "pendingCount": "{{count}} पेंडिंग",
+    "team": "टीम",
+    "replans": "रीप्लान:",
+    "llmCalls": "LLM कॉल:",
+    "outputs": "आउटपुट",
+    "visit": "देखें",
+    "follow": "फॉलो करें",
+    "unfollow": "रोकें",
+    "fresh": "ताज़ा",
+    "steady": "स्थिर",
+    "tired": "थका हुआ",
+    "needsCoffee": "कॉफ़ी चाहिए"
+  },
+  "minimap": {
+    "hint": "कूदने के लिए क्लिक करें"
+  },
+  "list2d": {
+    "title": "टीम की गतिविधि",
+    "empty": "अभी कोई एजेंट सक्रिय नहीं। प्रगति देखने के लिए टास्क शुरू करें।",
+    "subtitle": "फ़ोन पर बैटरी और डेटा बचाने के लिए 2D व्यू।"
+  }
+}

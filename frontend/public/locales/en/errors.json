@@ -1,0 +1,9 @@
+{
+  "forbidden": "Permission denied: requires \"{{required}}\" (your role: {{role}})",
+  "rateLimit": "Rate limit reached — retry after {{seconds}}s",
+  "offline": "Cannot reach the backend. Showing local demo mode.",
+  "graphicsLost": "Graphics context lost — tap Retry scene.",
+  "graphicsRestored": "Graphics context restored.",
+  "unknown": "An unexpected error occurred.",
+  "network": "Network error. Please check your connection."
+}

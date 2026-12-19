@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { LAYOUT } from '@/config/layout';
 import { director } from '@/sim/director';
 import { cameraCtl } from '@/three/cameraCtl';
@@ -6,6 +7,7 @@ import { useStore } from '@/state/store';
 import { STATUS_COLORS } from '@/config/office';
 
 export function Minimap() {
+  const { t } = useTranslation('office');
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let raf = 0;
@@ -40,15 +42,15 @@ export function Minimap() {
     return () => cancelAnimationFrame(raf);
   }, []);
   return (
-    <div className="absolute left-4 bottom-4 z-10 rounded-xl border border-ink/10 bg-paper/90 backdrop-blur p-1.5 shadow-lg">
-      <canvas ref={ref} width={216} height={158} className="rounded-lg cursor-crosshair"
+    <div className="hidden md:block absolute left-4 bottom-4 z-10 rounded-xl border border-ink/10 bg-paper/90 backdrop-blur p-1.5 shadow-lg">
+      <canvas ref={ref} width={216} height={158} aria-label={t('minimap.hint')} className="rounded-lg cursor-crosshair"
         onClick={(e) => {
           const r = (e.target as HTMLCanvasElement).getBoundingClientRect();
           const x = ((e.clientX - r.left) / r.width) * 96 - 48;
           const z = ((e.clientY - r.top) / r.height) * 70 - 35;
           cameraCtl.flyTo([x + 12, 14, z + 12], [x, 0.8, z]);
         }} />
-      <div className="text-[9px] font-mono text-ink/40 text-center pt-0.5">click to jump</div>
+      <div className="text-[11px] font-mono text-ink/70 text-center pt-0.5">{t('minimap.hint')}</div>
     </div>
   );
 }

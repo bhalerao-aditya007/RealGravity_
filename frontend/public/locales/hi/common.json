@@ -1,0 +1,87 @@
+{
+  "_review": "needs native speaker review",
+  "meta": {
+    "title": "RealGravity — वेरिफिकेशन स्वार्म और मिशन कंट्रोल"
+  },
+  "skipToContent": "मुख्य सामग्री पर जाएं",
+  "language": {
+    "label": "भाषा",
+    "changed": "भाषा बदलकर {{language}} हो गई है"
+  },
+  "actions": {
+    "start": "शुरू करें",
+    "next": "आगे",
+    "back": "पीछे",
+    "skip": "छोड़ें",
+    "done": "पूरा हुआ",
+    "cancel": "रद्द करें",
+    "confirm": "पुष्टि करें",
+    "close": "बंद करें",
+    "dismiss": "हटाएं",
+    "approve": "मंज़ूर करें",
+    "reject": "अस्वीकार करें",
+    "submit": "जमा करें",
+    "save": "सेव करें",
+    "copy": "कॉपी करें",
+    "copied": "कॉपी हो गया!",
+    "retry": "दोबारा कोशिश करें",
+    "refresh": "रीफ़्रेश करें",
+    "send": "भेजें",
+    "reset": "रीसेट करें",
+    "remove": "हटाएं",
+    "ok": "ठीक है",
+    "details": "विवरण",
+    "mute": "आवाज़ बंद करें",
+    "unmute": "आवाज़ चालू करें",
+    "help": "मदद",
+    "signIn": "साइन इन",
+    "signUp": "खाता बनाएं",
+    "signOut": "साइन आउट",
+    "replayTour": "टूर दोबारा देखें",
+    "enableSound": "आवाज़ चालू करने के लिए टैप करें",
+    "view3d": "3D देखें",
+    "view2d": "2D सूची पर वापस जाएं"
+  },
+  "nav": {
+    "newTask": "नया टास्क",
+    "runs": "मेरे रन",
+    "team": "टीम",
+    "alerts": "अलर्ट",
+    "settings": "सेटिंग्स",
+    "help": "मदद",
+    "mainNav": "मुख्य नेविगेशन"
+  },
+  "modes": {
+    "live": "लाइव",
+    "replay": "रीप्ले",
+    "simulation": "सिमुलेशन",
+    "office": "ऑफिस",
+    "swarm": "स्वार्म",
+    "officeMode": "ऑफिस मोड",
+    "swarmMode": "स्वार्म मोड"
+  },
+  "originalLanguage": "मूल भाषा में दिखाया गया",
+  "auth": {
+    "verifying": "सेशन जांचा जा रहा है…",
+    "title": "RealGravity कंट्रोल प्लेन",
+    "subtitle": "रन, पुल रिक्वेस्ट और ऑडिट कंट्रोल देखने के लिए Firebase Auth से साइन इन करें। RealGravity पासवर्ड स्टोर नहीं करता; रोल सर्वर पर लागू होते हैं।",
+    "continueGoogle": "Google से जारी रखें",
+    "orEmail": "या ईमेल",
+    "emailLabel": "ईमेल पता",
+    "emailPlaceholder": "you@example.com",
+    "passwordLabel": "पासवर्ड",
+    "passwordPlaceholder": "पासवर्ड",
+    "signingIn": "साइन इन हो रहा है…",
+    "haveAccount": "पहले से खाता है? साइन इन करें",
+    "needAccount": "नया खाता चाहिए? साइन अप करें",
+    "signInFailed": "साइन इन विफल रहा",
+    "googleFailed": "Google साइन इन विफल रहा"
+  },
+  "voice": {
+    "unsupported": "इस ब्राउज़र में वॉइस इनपुट उपलब्ध नहीं है",
+    "startListening": "वॉइस इनपुट शुरू करें",
+    "stopListening": "वॉइस इनपुट रोकें",
+    "speak": "बोलकर सुनाएं",
+    "replay": "दोबारा सुनें"
+  }
+}

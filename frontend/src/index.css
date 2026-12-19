@@ -9,14 +9,118 @@
   --dept-engineering: #2f9e6e;
   --dept-data: #c9962e;
   --dept-content: #4a8fbf;
+  --rg-bg: #FAF7F2;
+  --rg-ink: #2B2B2E;
+  --rg-surface: #FFFFFF;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] {
+    --rg-bg: #14181f;
+    --rg-ink: #f3ede2;
+    --rg-surface: #1e2430;
+  }
 }
 
 html, body, #root { height: 100%; margin: 0; }
 body {
-  font-family: Inter, sans-serif;
-  background: #FAF7F2;
-  color: #2B2B2E;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  background: var(--rg-bg);
+  color: var(--rg-ink);
   overscroll-behavior: none;
+}
+
+/* Self-hosted Telugu & Devanagari script stacks + taller line-height */
+html[lang="te"] body,
+html[lang="te"] .font-heading,
+html[lang="te"] .font-body {
+  font-family: 'Noto Sans Telugu', system-ui, -apple-system, sans-serif;
+  line-height: 1.6;
+}
+html[lang="hi"] body,
+html[lang="hi"] .font-heading,
+html[lang="hi"] .font-body {
+  font-family: 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
+  line-height: 1.6;
+}
+
+/* Never apply uppercase transform or tight letter-spacing to Indic scripts */
+html[lang="te"] *,
+html[lang="hi"] * {
+  text-transform: none !important;
+  letter-spacing: normal !important;
+}
+
+/* Wrap long run IDs, paths, commands cleanly without horizontal overflow */
+.rg-wrap {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Keep inputs >= 16px to prevent mobile Safari/Android zoom */
+input, textarea, select {
+  font-size: 16px;
+}
+
+/* Visible high-contrast keyboard focus ring */
+:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+/* Skip link */
+.rg-skip-link {
+  position: fixed;
+  top: -100px;
+  left: 12px;
+  z-index: 100;
+  background: #1d4ed8;
+  color: #ffffff;
+  padding: 12px 16px;
+  border-radius: 10px;
+  font-weight: 600;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  transition: top 0.15s ease;
+}
+.rg-skip-link:focus {
+  top: 12px;
+}
+
+/* Touch targets & safe area helpers */
+.rg-tap {
+  min-height: 44px;
+  min-width: 44px;
+}
+.rg-safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Critical alert visual pulse (disabled under reduced motion) */
+@keyframes rg-critical-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(185, 28, 28, 0.7); }
+  50% { box-shadow: 0 0 0 6px rgba(185, 28, 28, 0); }
+}
+.rg-critical-pulse {
+  animation: rg-critical-pulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rg-critical-pulse,
+  .animate-pulse,
+  .animate-ping,
+  .animate-bounce,
+  .animate-spin {
+    animation: none !important;
+  }
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 .blueprint-grid {

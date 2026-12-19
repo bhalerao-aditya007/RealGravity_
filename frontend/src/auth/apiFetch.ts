@@ -1,6 +1,7 @@
 import { API_URL } from '@/config/env';
 import { useAuthStore } from '@/auth/authStore';
 import { useStore } from '@/state/store';
+import { i18n } from '@/i18n';
 
 export class ApiError extends Error {
   status: number;
@@ -40,13 +41,13 @@ export async function apiFetch<T = any>(path: string, init?: RequestInit, _retri
     const d = body?.detail ?? body ?? {};
     const required = d.required ?? 'higher permission';
     const role = d.role ?? useAuthStore.getState().role ?? 'unknown';
-    showToast(`403 Forbidden: requires "${required}" (your role: ${role})`);
+    showToast(i18n.t('errors:forbidden', { required, role }));
     throw new ApiError(403, `Forbidden: requires ${required} (role: ${role})`, d);
   }
 
   if (r.status === 429) {
     const retryAfter = r.headers.get('Retry-After') ?? '60';
-    showToast(`429 Rate limit exceeded — retry after ${retryAfter}s`);
+    showToast(i18n.t('errors:rateLimit', { seconds: retryAfter }));
     throw new ApiError(429, `Rate limit exceeded. Retry after ${retryAfter}s.`, { retry_after: retryAfter });
   }
 

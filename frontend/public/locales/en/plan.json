@@ -1,0 +1,16 @@
+{
+  "title": "Review the Plan",
+  "estimate": "{{agents}} agents · ~{{minutes}} min · ${{cost}} · {{departments}} departments",
+  "dagHeading": "Workflow (DAG)",
+  "detailsHeading": "Plan Details",
+  "emptyDetails": "No plan details provided.",
+  "teamRoster": "Team Roster",
+  "deptAssignee": "Dept: {{dept}} | Assignee: {{assignee}}",
+  "deleteTask": "Remove task {{id}}",
+  "deleteConfirmTitle": "Delete task with dependencies?",
+  "deleteConfirmBody": "This task has dependent tasks. Delete anyway and re-wire?",
+  "feedbackPlaceholder": "What should the swarm change?",
+  "feedbackLabel": "Re-plan feedback",
+  "replan": "Re-plan with feedback",
+  "approveStart": "Approve and Start"
+}

@@ -1,0 +1,86 @@
+{
+  "meta": {
+    "title": "RealGravity — Verification Swarm & Mission Control"
+  },
+  "skipToContent": "Skip to content",
+  "language": {
+    "label": "Language",
+    "changed": "Language changed to {{language}}"
+  },
+  "actions": {
+    "start": "Start",
+    "next": "Next",
+    "back": "Back",
+    "skip": "Skip",
+    "done": "Done",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "close": "Close",
+    "dismiss": "Dismiss",
+    "approve": "Approve",
+    "reject": "Reject",
+    "submit": "Submit",
+    "save": "Save",
+    "copy": "Copy",
+    "copied": "Copied!",
+    "retry": "Retry",
+    "refresh": "Refresh",
+    "send": "Send",
+    "reset": "Reset",
+    "remove": "Remove",
+    "ok": "OK",
+    "details": "Details",
+    "mute": "Mute sound",
+    "unmute": "Unmute sound",
+    "help": "Help",
+    "signIn": "Sign in",
+    "signUp": "Create account",
+    "signOut": "Sign out",
+    "replayTour": "Replay tour",
+    "enableSound": "Tap to enable sound",
+    "view3d": "View 3D",
+    "view2d": "Back to 2D list"
+  },
+  "nav": {
+    "newTask": "New task",
+    "runs": "My runs",
+    "team": "Team",
+    "alerts": "Alerts",
+    "settings": "Settings",
+    "help": "Help",
+    "mainNav": "Primary navigation"
+  },
+  "modes": {
+    "live": "LIVE",
+    "replay": "REPLAY",
+    "simulation": "SIMULATION",
+    "office": "Office",
+    "swarm": "Swarm",
+    "officeMode": "Office mode",
+    "swarmMode": "Swarm mode"
+  },
+  "originalLanguage": "Shown in original language",
+  "auth": {
+    "verifying": "Verifying session…",
+    "title": "RealGravity Control Plane",
+    "subtitle": "Sign in with Firebase Auth to access runs, pull requests, and audit controls. RealGravity stores zero passwords; roles are enforced server-side.",
+    "continueGoogle": "Continue with Google",
+    "orEmail": "or email",
+    "emailLabel": "Email address",
+    "emailPlaceholder": "you@example.com",
+    "passwordLabel": "Password",
+    "passwordPlaceholder": "Password",
+    "signingIn": "Signing in…",
+    "haveAccount": "Already have an account? Sign in",
+    "needAccount": "Need an account? Sign up",
+    "signInFailed": "Sign-in failed",
+    "googleFailed": "Google sign-in failed"
+  },
+  "voice": {
+    "unsupported": "Voice input is not supported in this browser",
+    "startListening": "Start voice input",
+    "stopListening": "Stop voice input",
+    "speak": "Speak",
+    "replay": "Replay audio"
+  }
+}

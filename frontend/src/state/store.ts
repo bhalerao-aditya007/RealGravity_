@@ -45,6 +45,7 @@ interface Store {
   terminal: Record<string, string[]>;
   report: FinalResult | null; replanCount: number; planOutline: string[];
   selected: string | null; inspectorOpen: boolean; drawerOpen: boolean; settingsOpen: boolean; reportOpen: boolean;
+  onboardingOpen: boolean;
   authModalOpen: boolean;
   selectedReplayRunId: string | null;
   triageOverride: { intensity?: 'light' | 'standard' | 'heavy'; departments?: string[] } | null;
@@ -125,6 +126,7 @@ export const useStore = create<Store>((set, get) => ({
   llmByRole: {}, llmByModel: {}, terminal: {},
   report: null, replanCount: 0, planOutline: [],
   selected: null, inspectorOpen: false, drawerOpen: false, settingsOpen: false, reportOpen: false,
+  onboardingOpen: false,
   authModalOpen: false, selectedReplayRunId: null, triageOverride: null,
   followId: null, toast: null, offline: false, demoMode: true,
   replayIdx: 0, replayPlaying: true, notePulse: 0,

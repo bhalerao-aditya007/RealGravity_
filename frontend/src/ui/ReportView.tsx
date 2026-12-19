@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useStore } from '@/state/store';
 import { Icon, I } from './Icons';
 import { fmtEffort } from '@/state/events';
@@ -7,16 +8,17 @@ import { downloadProjectZip, downloadMarkdownReport, downloadSingleFile } from '
 import { HttpClient } from '@/api/client';
 import { PRODUCT_NAME } from '@/config/env';
 import { AssuranceView } from './AssuranceView';
+import { formatNumber } from '@/i18n/format';
 
 function Md({ text }: { text: string }) {
   const lines = text.split('\n');
   return (
-    <div className="space-y-1.5">
+    <div lang="en" dir="auto" className="space-y-1.5 rg-wrap">
       {lines.map((l, i) => {
         if (l.startsWith('## ')) return <h2 key={i} className="font-heading font-bold text-lg mt-4">{l.slice(3)}</h2>;
-        if (l.startsWith('# ')) return <h1 key={i} className="font-heading font-bold text-2xl mt-2">{l.slice(2)}</h1>;
+        if (l.startsWith('# ')) return <h1 key={i} className="font-heading font-bold text-xl mt-2">{l.slice(2)}</h1>;
         if (l.startsWith('- ')) return <li key={i} className="text-sm font-body ml-5 list-disc">{inline(l.slice(2))}</li>;
-        if (l.startsWith('> ')) return <blockquote key={i} className="text-sm font-body border-l-2 pl-3 text-ink/70" style={{ borderColor: 'var(--accent)' }}>{inline(l.slice(2))}</blockquote>;
+        if (l.startsWith('> ')) return <blockquote key={i} className="text-sm font-body border-l-2 pl-3 text-ink/80" style={{ borderColor: 'var(--accent)' }}>{inline(l.slice(2))}</blockquote>;
         if (l.trim() === '') return <div key={i} className="h-1" />;
         return <p key={i} className="text-sm font-body leading-relaxed">{inline(l)}</p>;
       })}
@@ -28,12 +30,13 @@ function inline(s: string) {
   const parts = s.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.map((p, i) => {
     if (p.startsWith('**')) return <b key={i}>{p.slice(2, -2)}</b>;
-    if (p.startsWith('`')) return <code key={i} className="font-mono text-xs bg-ink/8 rounded px-1">{p.slice(1, -1)}</code>;
+    if (p.startsWith('`')) return <code key={i} className="font-mono text-xs bg-ink/8 rounded px-1 rg-wrap">{p.slice(1, -1)}</code>;
     return <span key={i}>{p}</span>;
   });
 }
 
 export function ReportView() {
+  const { t } = useTranslation(['result', 'common']);
   const open = useStore((s) => s.reportOpen);
   const report = useStore((s) => s.report);
   const goal = useStore((s) => s.goal) || '';
@@ -73,9 +76,7 @@ export function ReportView() {
           setRealFiles({});
         }
       })
-      .catch(() => {
-        setRealFiles({});
-      });
+      .catch(() => setRealFiles({}));
   }, [open, localOutputDir]);
 
   const files = realFiles;
@@ -86,7 +87,7 @@ export function ReportView() {
   const isFailed =
     report.report_markdown.includes('(FAIL)') ||
     report.report_markdown.includes('`FAIL`') ||
-    Object.values(tasks).some((t) => t.status === 'failed');
+    Object.values(tasks).some((tk) => tk.status === 'failed');
 
   const handleDownloadZip = async () => {
     setZipping(true);
@@ -112,9 +113,9 @@ export function ReportView() {
     const W = doc.internal.pageSize.getWidth();
     let y = 60;
     doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor('#E4572E');
-    doc.text(`${PRODUCT_NAME} - Final Synthesis Report`, 40, y); y += 26;
+    doc.text(t('result:pdf.title', { product: PRODUCT_NAME }), 40, y); y += 26;
     doc.setTextColor('#2B2B2E'); doc.setFontSize(10); doc.setFont('helvetica', 'normal');
-    doc.text(`Organizational effort ${fmtEffort(report.effort_logical_s)} vs real time ${(report.effort_real_s / 60).toFixed(1)} min`, 40, y); y += 24;
+    doc.text(t('result:effortSummary', { effort: fmtEffort(report.effort_logical_s), real: (report.effort_real_s / 60).toFixed(1) }), 40, y); y += 24;
     for (const line of report.report_markdown.split('\n')) {
       if (!line.trim()) { y += 8; continue; }
       const h = line.startsWith('## '), h1 = line.startsWith('# ');
@@ -127,7 +128,7 @@ export function ReportView() {
       if (y > 760) { doc.addPage(); y = 60; }
     }
     if (report.sources.length) {
-      y += 14; doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text('Sources', 40, y); y += 16;
+      y += 14; doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(t('result:pdf.sources'), 40, y); y += 16;
       doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
       for (const s of report.sources) {
         doc.text(`${s.verified ? '[verified]' : '[unverified]'} ${s.title} - ${s.url}`, 40, y, { maxWidth: W - 80 });
@@ -135,17 +136,17 @@ export function ReportView() {
       }
     }
     if (y > 640) { doc.addPage(); y = 60; }
-    y += 10; doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text('Org chart', 40, y); y += 16;
+    y += 10; doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(t('result:pdf.orgChart'), 40, y); y += 16;
     doc.setFontSize(9); doc.setFont('helvetica', 'normal');
     for (const a of Object.values(agents)) {
-      doc.text(`${'  '.repeat(a.role === 'manager' ? 0 : a.role === 'lead' ? 1 : 2)}- ${a.name} (${a.role}${a.department ? ', ' + a.department : ''}) - ${a.done ?? 0} tasks done`, 40, y);
+      doc.text(`${'  '.repeat(a.role === 'manager' ? 0 : a.role === 'lead' ? 1 : 2)}- ${a.name} (${a.role}${a.department ? ', ' + a.department : ''}) - ${a.done ?? 0}`, 40, y);
       y += 13;
       if (y > 760) { doc.addPage(); y = 60; }
     }
-    y += 10; doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text('Task timeline', 40, y); y += 16;
+    y += 10; doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(t('result:pdf.taskTimeline'), 40, y); y += 16;
     doc.setFontSize(9); doc.setFont('helvetica', 'normal');
-    for (const t of Object.values(tasks)) {
-      doc.text(`${t.id}  ${t.status.padEnd(8)} ${t.description}`, 40, y, { maxWidth: W - 80 });
+    for (const tk of Object.values(tasks)) {
+      doc.text(`${tk.id}  ${tk.status.padEnd(8)} ${tk.description}`, 40, y, { maxWidth: W - 80 });
       y += 13;
       if (y > 760) { doc.addPage(); y = 60; }
     }
@@ -155,150 +156,164 @@ export function ReportView() {
   };
 
   return (
-    <div className="fixed inset-0 z-40 bg-ink/50 backdrop-blur-sm flex items-center justify-center p-6"
-      onClick={(e) => e.target === e.currentTarget && useStore.setState({ reportOpen: false })}>
-      <div className="w-[880px] max-w-full max-h-[88vh] rounded-2xl bg-paper shadow-2xl border border-ink/10 overflow-hidden flex flex-col">
-
-        {/* Modal Header */}
-        <div className="flex items-center gap-3 px-6 py-4 border-b border-ink/10 blueprint-grid">
-          <div className="w-2.5 h-8 rounded-full" style={{ background: 'var(--accent)' }} />
-          <div className="flex-1">
-            <h2 className="font-heading font-bold text-lg flex items-center gap-2">
-              Deliverables & Final Report
-              <span className={`text-xs px-2 py-0.5 rounded font-mono font-medium ${isFailed ? 'bg-rose-500/15 text-rose-700' : 'bg-emerald-500/15 text-emerald-700'}`}>
-                {isFailed ? 'FAILED' : 'COMPLETE'}
+    <div
+      className="fixed inset-0 z-40 bg-ink/55 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6"
+      onClick={(e) => e.target === e.currentTarget && useStore.setState({ reportOpen: false })}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="report-dialog-title"
+        className="w-full max-w-[880px] max-h-[92dvh] rounded-2xl bg-paper shadow-2xl border border-ink/15 overflow-hidden flex flex-col"
+      >
+        <div className="flex flex-wrap items-center gap-3 px-4 sm:px-6 py-3 sm:py-4 border-b border-ink/10 blueprint-grid">
+          <div aria-hidden="true" className="w-2.5 h-8 rounded-full shrink-0" style={{ background: 'var(--accent)' }} />
+          <div className="flex-1 min-w-[180px]">
+            <h2 id="report-dialog-title" className="font-heading font-bold text-base sm:text-lg flex flex-wrap items-center gap-2">
+              <span>{t('result:title')}</span>
+              <span className={`text-xs px-2 py-0.5 rounded font-mono font-semibold ${isFailed ? 'bg-rose-500/15 text-rose-800' : 'bg-emerald-500/15 text-emerald-800'}`}>
+                {isFailed ? t('result:statusFailed') : t('result:statusComplete')}
               </span>
             </h2>
-            <p className="text-xs font-mono text-ink/50">
-              Organizational effort {fmtEffort(report.effort_logical_s)} vs real time {(report.effort_real_s / 60).toFixed(1)} min
+            <p className="text-xs font-mono text-ink/70 rg-wrap">
+              {t('result:effortSummary', {
+                effort: fmtEffort(report.effort_logical_s),
+                real: (report.effort_real_s / 60).toFixed(1),
+              })}
             </p>
           </div>
 
-          {/* Action Download Buttons */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={handleDownloadZip}
               disabled={zipping || fileKeys.length === 0}
-              className="flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-white text-xs font-heading shadow-md transition-all hover:opacity-95 disabled:opacity-40"
-              style={{ background: '#2563EB' }}
-              title="Download full project source code as .ZIP"
+              className="min-h-[44px] flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-white text-xs font-heading shadow-sm disabled:opacity-40"
+              style={{ background: '#1d4ed8' }}
+              title={t('result:zipTitle')}
             >
-              <Icon d={I.download} size={13} />
-              {zipping ? 'Zipping...' : 'Download Code (.ZIP)'}
+              <Icon d={I.download} size={14} />
+              <span>{zipping ? t('result:zipping') : t('result:downloadZip')}</span>
             </button>
 
             <button
+              type="button"
               onClick={() => downloadMarkdownReport(goal, report.report_markdown)}
-              className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-ink/80 text-xs font-heading bg-ink/5 hover:bg-ink/10 transition-colors"
-              title="Download report as Markdown (.md)"
+              className="min-h-[44px] flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-ink text-xs font-heading bg-ink/8 hover:bg-ink/15"
+              title={t('result:reportMdTitle')}
             >
-              <Icon d={I.download} size={13} />
-              Report (.md)
+              <Icon d={I.download} size={14} />
+              <span>{t('result:reportMd')}</span>
             </button>
 
             <button
+              type="button"
               onClick={exportPdf}
               disabled={building > 0}
-              className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-white text-xs font-heading shadow-md transition-all"
+              className="min-h-[44px] flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-white text-xs font-heading shadow-sm"
               style={{ background: 'var(--accent)' }}
             >
-              <Icon d={I.download} size={13} />
-              {building === 0 ? 'Export PDF' : `Exporting ${building}/3`}
+              <Icon d={I.download} size={14} />
+              <span>{building === 0 ? t('result:exportPdf') : t('result:exportingPdf', { step: building })}</span>
             </button>
 
-            <button onClick={() => useStore.setState({ reportOpen: false })} className="p-1 text-ink/40 hover:text-ink">
-              <Icon d={I.x} size={16} />
+            <button
+              type="button"
+              onClick={() => useStore.setState({ reportOpen: false })}
+              aria-label={t('common:actions.close')}
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-ink/70 hover:bg-ink/10"
+            >
+              <Icon d={I.x} size={18} />
             </button>
           </div>
         </div>
 
-        {/* Local Disk Location Banner */}
-        <div className="px-6 py-2.5 bg-amber-500/10 border-b border-amber-500/20 flex items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-ink/80 font-mono min-w-0 flex-1">
-            <span className="font-semibold text-amber-700 whitespace-nowrap shrink-0">Output Folder:</span>
-            <span className="bg-paper px-2 py-0.5 rounded border border-ink/10 truncate max-w-[340px]" title={localOutputDir}>{localOutputDir}</span>
+        <div className="px-4 sm:px-6 py-2.5 bg-amber-500/10 border-b border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-ink/85 font-mono min-w-0 flex-1">
+            <span className="font-semibold text-amber-900 shrink-0">{t('result:outputFolder')}</span>
+            <span lang="en" className="bg-paper px-2 py-0.5 rounded border border-ink/15 rg-wrap">{localOutputDir || '—'}</span>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {checkpoint?.branch && (
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span className="font-mono text-[10px] text-ink/60 whitespace-nowrap">{checkpoint.branch}</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span lang="en" className="font-mono text-xs text-ink/75">{checkpoint.branch}</span>
                 {branchStatus === 'idle' ? (
                   <>
                     <button
+                      type="button"
                       onClick={() => { engine.runControl('merge_branch', checkpoint.branch); setBranchStatus('merged'); }}
-                      className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[11px] font-heading hover:opacity-90 whitespace-nowrap"
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg bg-emerald-700 text-white text-xs font-heading"
                     >
-                      Merge Branch
+                      {t('result:mergeBranch')}
                     </button>
                     <button
+                      type="button"
                       onClick={() => { engine.runControl('discard_branch', checkpoint.branch); setBranchStatus('discarded'); }}
-                      className="px-2 py-0.5 rounded bg-rose-600 text-white text-[11px] font-heading hover:opacity-90 whitespace-nowrap"
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg bg-rose-700 text-white text-xs font-heading"
                     >
-                      Discard
+                      {t('result:discardBranch')}
                     </button>
                   </>
                 ) : (
-                  <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-ink/10 whitespace-nowrap">{branchStatus}</span>
+                  <span className="font-mono text-xs px-2 py-0.5 rounded bg-ink/10">
+                    {branchStatus === 'merged' ? t('result:branchMerged') : t('result:branchDiscarded')}
+                  </span>
                 )}
               </div>
             )}
             <button
+              type="button"
               onClick={handleCopyPath}
-              className="text-[11px] font-heading font-medium text-amber-800 hover:text-amber-950 underline decoration-dotted whitespace-nowrap shrink-0"
+              className="min-h-[36px] text-xs font-heading font-semibold text-amber-900 underline decoration-dotted px-2"
             >
-              {copied ? 'Path Copied!' : 'Copy Local Path'}
+              {copied ? t('result:pathCopied') : t('result:copyPath')}
             </button>
           </div>
         </div>
 
-        {/* Tab Selector */}
-        <div className="flex items-center gap-4 px-6 pt-3 border-b border-ink/10 text-xs font-heading font-medium">
-          <button
-            onClick={() => setActiveTab('report')}
-            className={`pb-2.5 border-b-2 transition-colors flex items-center gap-1.5 ${
-              activeTab === 'report' ? 'border-[var(--accent)] text-ink font-bold' : 'border-transparent text-ink/50 hover:text-ink'
-            }`}
-          >
-            <Icon d={I.check} size={13} />
-            Executive Synthesis Report
-          </button>
-          <button
-            onClick={() => setActiveTab('files')}
-            className={`pb-2.5 border-b-2 transition-colors flex items-center gap-1.5 ${
-              activeTab === 'files' ? 'border-[var(--accent)] text-ink font-bold' : 'border-transparent text-ink/50 hover:text-ink'
-            }`}
-          >
-            <Icon d={I.layers} size={13} />
-            Project Deliverables & Source Code ({fileKeys.length} files)
-          </button>
-          <button
-            onClick={() => setActiveTab('assurance')}
-            className={`pb-2.5 border-b-2 transition-colors flex items-center gap-1.5 ${
-              activeTab === 'assurance' ? 'border-[var(--accent)] text-ink font-bold' : 'border-transparent text-ink/50 hover:text-ink'
-            }`}
-          >
-            <Icon d={I.shield} size={13} />
-            Assurance Case & Defeaters
-          </button>
+        <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 pt-2 border-b border-ink/15 text-xs font-heading font-medium" role="tablist">
+          {([
+            ['report', t('result:tabReport'), I.check],
+            ['files', t('result:tabFiles', { count: formatNumber(fileKeys.length) }), I.layers],
+            ['assurance', t('result:tabAssurance'), I.shield],
+          ] as const).map(([key, label, icon]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === key}
+              onClick={() => setActiveTab(key)}
+              className={`min-h-[44px] pb-2 pt-2 px-2 border-b-2 transition-colors flex items-center gap-1.5 ${
+                activeTab === key ? 'border-[var(--accent)] text-ink font-bold' : 'border-transparent text-ink/70 hover:text-ink'
+              }`}
+            >
+              <Icon d={icon} size={14} />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
 
-        {/* Tab Content Body */}
-        <div className="flex-1 overflow-y-auto px-8 py-5">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5">
           {activeTab === 'assurance' ? (
             <AssuranceView />
           ) : activeTab === 'report' ? (
-            <div>
+            <div className="space-y-3">
+              <span className="inline-block text-xs text-ink/65 font-body bg-ink/5 px-2 py-0.5 rounded">
+                {t('common:originalLanguage')}
+              </span>
               <Md text={report.report_markdown} />
               {report.sources.length > 0 && (
                 <>
-                  <h3 className="font-heading font-bold text-base mt-6 mb-2">Sources & References</h3>
+                  <h3 className="font-heading font-bold text-base mt-6 mb-2">{t('result:sourcesTitle')}</h3>
                   <div className="space-y-1.5">
                     {report.sources.map((s) => (
-                      <div key={s.url} className="flex items-center gap-2 text-sm font-body">
-                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${s.verified ? 'bg-[#2f9e6e]/15 text-[#20714f]' : 'bg-ink/8 text-ink/50'}`}>
-                          {s.verified ? 'verified' : 'unverified'}
+                      <div key={s.url} className="flex flex-wrap items-center gap-2 text-sm font-body">
+                        <span className={`text-xs font-mono px-2 py-0.5 rounded ${s.verified ? 'bg-[#2f9e6e]/15 text-[#1a5c40]' : 'bg-ink/8 text-ink/70'}`}>
+                          {s.verified ? t('result:verified') : t('result:unverified')}
                         </span>
-                        <a href={s.url} target="_blank" rel="noreferrer" className="underline decoration-dotted text-ink/80">{s.title}</a>
+                        <a href={s.url} target="_blank" rel="noreferrer" className="underline decoration-dotted text-ink/85 rg-wrap">
+                          {s.title}
+                        </a>
                       </div>
                     ))}
                   </div>
@@ -306,24 +321,21 @@ export function ReportView() {
               )}
             </div>
           ) : fileKeys.length === 0 ? (
-            <div className="h-[240px] flex flex-col items-center justify-center text-center border border-dashed border-ink/15 rounded-xl bg-ink/2 px-6">
-              <p className="font-heading font-semibold text-sm text-ink/75">No files produced in this run</p>
-              <p className="font-body text-xs text-ink/50 mt-1 max-w-md">
-                Deliverables appear here only when the control plane produces real verified workspace files.
-              </p>
+            <div className="min-h-[220px] flex flex-col items-center justify-center text-center border border-dashed border-ink/25 rounded-xl bg-ink/2 px-4 py-8">
+              <p className="font-heading font-semibold text-sm text-ink/85">{t('result:noFilesTitle')}</p>
+              <p className="font-body text-xs text-ink/70 mt-1 max-w-md">{t('result:noFilesBody')}</p>
             </div>
           ) : (
-            /* Deliverables / Source Code Tab */
-            <div className="grid grid-cols-12 gap-4 h-[440px]">
-              {/* File list sidebar */}
-              <div className="col-span-4 border border-ink/10 rounded-xl bg-ink/2 p-2 overflow-y-auto space-y-1">
-                <div className="text-[10px] font-mono uppercase tracking-wider text-ink/40 px-2 py-1">Generated Files</div>
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:h-[440px]">
+              <div className="md:col-span-4 border border-ink/15 rounded-xl bg-ink/2 p-2 overflow-y-auto space-y-1 max-h-48 md:max-h-none">
+                <div className="text-xs font-mono text-ink/65 px-2 py-1">{t('result:generatedFiles')}</div>
                 {fileKeys.map((fk) => (
                   <button
                     key={fk}
+                    type="button"
                     onClick={() => setSelectedFile(fk)}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-mono transition-colors truncate flex items-center gap-2 ${
-                      selectedFile === fk ? 'bg-[var(--accent)] text-white font-bold' : 'text-ink/75 hover:bg-ink/5'
+                    className={`w-full min-h-[40px] text-left px-2.5 py-1.5 rounded-lg text-xs font-mono transition-colors truncate flex items-center gap-2 ${
+                      selectedFile === fk ? 'bg-[var(--accent)] text-white font-bold' : 'text-ink/80 hover:bg-ink/5'
                     }`}
                   >
                     <span>
@@ -341,32 +353,33 @@ export function ReportView() {
                 ))}
               </div>
 
-              {/* Code viewer pane */}
-              <div className="col-span-8 border border-ink/10 rounded-xl bg-ink/5 flex flex-col overflow-hidden">
-                <div className="px-3 py-2 border-b border-ink/10 flex items-center justify-between bg-ink/3">
-                  <span className="font-mono text-xs text-ink/70 font-semibold">{selectedFile}</span>
+              <div className="md:col-span-8 border border-ink/15 rounded-xl bg-ink/5 flex flex-col overflow-hidden min-h-[260px]">
+                <div className="px-3 py-2 border-b border-ink/15 flex flex-wrap items-center justify-between gap-2 bg-ink/3">
+                  <span lang="en" className="font-mono text-xs text-ink/80 font-semibold rg-wrap">{selectedFile}</span>
                   <div className="flex items-center gap-2">
                     <button
+                      type="button"
                       onClick={() => {
                         navigator.clipboard.writeText(files[selectedFile] || '');
                         setCopied(true);
                         setTimeout(() => setCopied(false), 1500);
                       }}
-                      className="text-[11px] font-mono px-2 py-0.5 rounded bg-paper border border-ink/10 hover:bg-ink/5 text-ink/70"
+                      className="min-h-[36px] text-xs font-mono px-2.5 py-1 rounded-lg bg-paper border border-ink/15 hover:bg-ink/5 text-ink"
                     >
-                      {copied ? 'Copied!' : 'Copy Code'}
+                      {copied ? t('common:actions.copied') : t('result:copyCode')}
                     </button>
                     <button
+                      type="button"
                       onClick={() => downloadSingleFile(selectedFile.split('/').pop() || 'file.txt', files[selectedFile] || '')}
-                      className="text-[11px] font-mono px-2 py-0.5 rounded bg-paper border border-ink/10 hover:bg-ink/5 text-ink/70 flex items-center gap-1"
+                      className="min-h-[36px] text-xs font-mono px-2.5 py-1 rounded-lg bg-paper border border-ink/15 hover:bg-ink/5 text-ink flex items-center gap-1"
                     >
-                      <Icon d={I.download} size={11} />
-                      Save
+                      <Icon d={I.download} size={12} />
+                      <span>{t('common:actions.save')}</span>
                     </button>
                   </div>
                 </div>
-                <pre className="flex-1 p-4 overflow-auto font-mono text-xs leading-relaxed text-ink/90 bg-[#FAF7F2] select-text">
-                  <code>{files[selectedFile] || '// Select a file to view code'}</code>
+                <pre lang="en" tabIndex={0} className="flex-1 p-3 sm:p-4 overflow-auto font-mono text-xs leading-relaxed text-ink bg-[#FAF7F2] select-text">
+                  <code>{files[selectedFile] || t('result:selectFileHint')}</code>
                 </pre>
               </div>
             </div>

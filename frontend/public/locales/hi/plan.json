@@ -1,0 +1,17 @@
+{
+  "_review": "needs native speaker review",
+  "title": "प्लान की समीक्षा करें",
+  "estimate": "{{agents}} एजेंट · ~{{minutes}} मिनट · ${{cost}} · {{departments}} विभाग",
+  "dagHeading": "वर्कफ़्लो (DAG)",
+  "detailsHeading": "प्लान का विवरण",
+  "emptyDetails": "कोई प्लान विवरण नहीं दिया गया।",
+  "teamRoster": "टीम सूची",
+  "deptAssignee": "विभाग: {{dept}} | ज़िम्मेदार: {{assignee}}",
+  "deleteTask": "टास्क {{id}} हटाएं",
+  "deleteConfirmTitle": "निर्भरताओं वाला टास्क हटाएं?",
+  "deleteConfirmBody": "इस टास्क पर दूसरे टास्क निर्भर हैं। फिर भी हटाकर दोबारा जोड़ें?",
+  "feedbackPlaceholder": "स्वार्म को क्या बदलना चाहिए?",
+  "feedbackLabel": "री-प्लान सुझाव",
+  "replan": "सुझाव के साथ री-प्लान करें",
+  "approveStart": "मंज़ूर करके शुरू करें"
+}

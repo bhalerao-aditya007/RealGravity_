@@ -1,16 +1,20 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { motion } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import { useStore } from '@/state/store';
 import { HttpClient } from '@/api/client';
 import { Icon, I } from './Icons';
-import { OfficeCanvas } from '@/three/OfficeCanvas';
-import { SwarmCanvas } from '@/swarm/SwarmCanvas';
 import { GOLDEN_GOAL, engine } from '@/state/engine';
 import { PRODUCT_NAME, USE_MOCK } from '@/config/env';
 import { setAccent, resetAccentBlend } from '@/three/materials';
 import { sfx } from '@/sim/sound';
 import { triage } from '@/mock/triage';
 import VoiceButton from './VoiceButton';
+import { LanguageSwitcher } from './LanguageSwitcher';
+import { useIsMobile } from './useIsMobile';
+
+const OfficeCanvas = lazy(() => import('@/three/OfficeCanvas').then((m) => ({ default: m.OfficeCanvas })));
+const SwarmCanvas = lazy(() => import('@/swarm/SwarmCanvas').then((m) => ({ default: m.SwarmCanvas })));
 
 const CHIPS = [
   'Compare top 3 open-weight coding models and build a tiny CLI that benchmarks one',
@@ -34,13 +38,9 @@ const SIMULATION_ESTIMATES: Record<number, { calls: number; tokens: string; time
   50: { calls: 185, tokens: '460k', time: '5–10 min', warning: 'High token volume: 4+ providers recommended' },
 };
 
-const PROFILES = [
-  { id: 'strict', label: 'Strict', hint: 'Ask before every edit — for new/untrusted repos' },
-  { id: 'assist', label: 'Assist', hint: 'Auto-approve edits, ask for risky shell — recommended' },
-  { id: 'turbo', label: 'Turbo', hint: 'Full auto-pilot — requires a clean git repo' },
-] as const;
-
 export function Landing() {
+  const { t } = useTranslation(['run', 'common', 'onboarding']);
+  const isMobile = useIsMobile();
   const models = useStore((s) => s.models);
   const modelId = useStore((s) => s.modelId);
   const accent = useStore((s) => s.accent);
@@ -53,7 +53,16 @@ export function Landing() {
   const [pastRuns, setPastRuns] = useState<Array<{ run_id: string; mode: string; state: string; task_kind?: string }>>([]);
   const selectedReplayRunId = useStore((s) => s.selectedReplayRunId);
   const triageOverride = useStore((s) => s.triageOverride);
-  const [liveEstimate, setLiveEstimate] = useState<{ calls: number; tokens: string; time: string; warning?: string; source: 'live' | 'simulation' } | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [liveEstimate, setLiveEstimate] = useState<{
+    calls: number; tokens: string; time: string; warning?: string; source: 'live' | 'simulation';
+  } | null>(null);
+
+  const profiles = useMemo(() => ([
+    { id: 'strict', label: t('run:landing.profile.strict'), hint: t('run:landing.profile.strictHint') },
+    { id: 'assist', label: t('run:landing.profile.assist'), hint: t('run:landing.profile.assistHint') },
+    { id: 'turbo', label: t('run:landing.profile.turbo'), hint: t('run:landing.profile.turboHint') },
+  ] as const), [t]);
 
   useEffect(() => {
     if (mode !== 'replay' || USE_MOCK) return;
@@ -75,7 +84,7 @@ export function Landing() {
       .getSwarmEstimate(swarmSize, 'deliberative')
       .then((res) => {
         if (cancelled || !res) return;
-        const tokK = Math.round((Number(res.planned_tokens || 0) / 1000));
+        const tokK = Math.round(Number(res.planned_tokens || 0) / 1000);
         const loMin = Math.max(1, Math.round(Number(res.time_low_s || 60) / 60));
         const hiMin = Math.max(loMin, Math.round(Number(res.time_high_s || 120) / 60));
         const warnings = Array.isArray(res.warnings) ? res.warnings : [];
@@ -100,7 +109,7 @@ export function Landing() {
   const open = () => {
     const g = goal.trim();
     if (mode !== 'replay' && !g) {
-      setGoalError('Enter a task goal above or click one of the example chips.');
+      setGoalError(t('run:landing.goalRequired'));
       document.getElementById('task-input')?.focus();
       return;
     }
@@ -111,84 +120,108 @@ export function Landing() {
   };
 
   const chips = appMode === 'swarm' ? SWARM_CHIPS : CHIPS;
+  const activeProfileHint = profiles.find((p) => p.id === profile)?.hint ?? '';
 
   return (
-    <div className="relative h-full w-full overflow-y-auto overflow-x-hidden">
-      <div className="fixed inset-0 z-0 pointer-events-none">
-        {appMode === 'swarm' ? <SwarmCanvas ambient /> : <OfficeCanvas ambient />}
-      </div>
-      <div className="fixed inset-0 z-0 blueprint-grid pointer-events-none" />
-      <div className="fixed inset-0 z-10 bg-gradient-to-r from-[#FAF7F2]/95 via-[#FAF7F2]/75 to-transparent pointer-events-none" />
-      <div className="relative z-20 min-h-full flex items-center py-2">
-        <div className="max-w-xl px-8 lg:px-14 py-2">
-          <motion.div initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}>
-            <div className="flex items-center gap-2 mb-3">
-              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--accent)' }}>
-                <span className="font-heading font-bold text-white text-sm">R</span>
-              </div>
-              <span className="font-heading font-bold text-xl tracking-tight">{PRODUCT_NAME}</span>
-              <span className="ml-2 text-[10px] font-mono uppercase tracking-wider rounded-full border border-ink/20 px-2 py-0.5">
-                {mode === 'replay' ? 'REPLAY' : USE_MOCK ? 'SIMULATION' : 'LIVE'}
-              </span>
-            </div>
-            <h1 className="font-heading font-bold text-3xl lg:text-4xl leading-tight tracking-tight mb-2.5">
+    <div className="relative min-h-[100dvh] h-full w-full overflow-y-auto">
+      {/* Skip heavy ambient 3D canvas on small/mobile screens to save battery, data & FPS */}
+      {!isMobile && (
+        <div aria-hidden="true" className="fixed inset-0 z-0 pointer-events-none">
+          <Suspense fallback={null}>
+            {appMode === 'swarm' ? <SwarmCanvas ambient /> : <OfficeCanvas ambient />}
+          </Suspense>
+        </div>
+      )}
+      <div aria-hidden="true" className="fixed inset-0 z-0 blueprint-grid pointer-events-none" />
+      <div aria-hidden="true" className="fixed inset-0 z-10 bg-gradient-to-r from-[#FAF7F2]/96 via-[#FAF7F2]/85 to-[#FAF7F2]/40 pointer-events-none" />
+
+      <header className="relative z-20 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-8 pt-3 pb-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--accent)' }}>
+            <span aria-hidden="true" className="font-heading font-bold text-white text-sm">R</span>
+          </div>
+          <span className="font-heading font-bold text-lg sm:text-xl tracking-tight text-ink truncate">{PRODUCT_NAME}</span>
+          <span className="text-xs font-mono rounded-full border border-ink/25 bg-white/80 px-2 py-0.5 text-ink">
+            {mode === 'replay' ? t('common:modes.replay') : USE_MOCK ? t('common:modes.simulation') : t('common:modes.live')}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <LanguageSwitcher compact={isMobile} />
+          <button
+            type="button"
+            onClick={() => useStore.setState({ onboardingOpen: true } as any)}
+            aria-label={t('onboarding:replay')}
+            title={t('onboarding:replay')}
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-ink/20 bg-white/90 px-2.5 text-xs font-heading text-ink hover:bg-white shadow-sm"
+          >
+            <Icon d={I.help} size={16} />
+            <span className="hidden sm:inline">{t('onboarding:replay')}</span>
+          </button>
+        </div>
+      </header>
+
+      <main id="main-content" className="relative z-20 flex items-center py-4 sm:py-8">
+        <div className="w-full max-w-xl px-4 sm:px-8 lg:px-14">
+          <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
+            <h1 className="font-heading font-bold text-2xl sm:text-3xl lg:text-4xl leading-snug tracking-tight mb-3 text-ink">
               {appMode === 'swarm' ? (
                 <>
-                  Convene {swarmSize} agents at the round table.<br />
-                  <span style={{ color: 'var(--accent)' }}>Watch them debate</span>, vote, and build consensus.
+                  {t('run:landing.swarmHeadline1', { count: swarmSize })}{' '}
+                  <span style={{ color: '#c2410c' }}>{t('run:landing.swarmHeadline2')}</span>
+                  {t('run:landing.swarmHeadline3')}
                 </>
               ) : (
                 <>
-                  Hand one manager a task.<br />
-                  <span style={{ color: 'var(--accent)' }}>Watch a whole team</span> sit down, argue, grab coffee, and ship it.
+                  {t('run:landing.officeHeadline1')}{' '}
+                  <span style={{ color: '#c2410c' }}>{t('run:landing.officeHeadline2')}</span>{' '}
+                  {t('run:landing.officeHeadline3')}
                 </>
               )}
             </h1>
-            <p className="font-body text-sm text-ink/70 mb-3 max-w-md">
-              {appMode === 'swarm'
-                ? 'Structured six-round deliberation protocol: Frame → Diverge → Cluster → Critique → Vote → Synthesize with diversity preservation.'
-                : 'The manager triages your task herself — a quick summary gets done solo before the coffee cools; a full build hires a team for a whole workday, breaks and all.'}
+            <p className="font-body text-sm sm:text-base text-ink/80 mb-4 leading-relaxed">
+              {appMode === 'swarm' ? t('run:landing.swarmSubtitle') : t('run:landing.officeSubtitle')}
             </p>
 
             {/* Mode toggle */}
-            <div className="flex items-center justify-between mb-4 pb-3 border-b border-ink/10">
-              <div className="flex rounded-xl border border-ink/15 p-0.5 bg-paper">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-ink/15">
+              <div className="flex rounded-xl border border-ink/20 p-0.5 bg-paper">
                 <button
                   type="button"
                   onClick={() => useStore.setState({ appMode: 'office' })}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-heading transition-all ${
-                    appMode === 'office' ? 'text-white shadow-xs' : 'text-ink/60 hover:text-ink'
+                  className={`min-h-[44px] rounded-lg px-3 py-1.5 text-xs sm:text-sm font-heading transition-all ${
+                    appMode === 'office' ? 'text-white font-semibold' : 'text-ink/80 hover:text-ink'
                   }`}
-                  style={appMode === 'office' ? { background: 'var(--accent)' } : {}}
+                  style={appMode === 'office' ? { background: 'var(--accent)' } : undefined}
                 >
-                  Office mode
+                  {t('common:modes.officeMode')}
                 </button>
                 <button
                   type="button"
                   onClick={() => useStore.setState({ appMode: 'swarm' })}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-heading transition-all ${
-                    appMode === 'swarm' ? 'text-white shadow-xs' : 'text-ink/60 hover:text-ink'
+                  className={`min-h-[44px] rounded-lg px-3 py-1.5 text-xs sm:text-sm font-heading transition-all ${
+                    appMode === 'swarm' ? 'text-white font-semibold' : 'text-ink/80 hover:text-ink'
                   }`}
-                  style={appMode === 'swarm' ? { background: 'var(--accent)' } : {}}
+                  style={appMode === 'swarm' ? { background: 'var(--accent)' } : undefined}
                 >
-                  Swarm mode
+                  {t('common:modes.swarmMode')}
                 </button>
               </div>
 
               {appMode === 'swarm' && (
-                <div className="flex items-center gap-1">
-                  <span className="text-[11px] font-mono text-ink/50 mr-1">Agents:</span>
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-xs font-mono text-ink/75 mr-1">{t('run:landing.agentsLabel')}</span>
                   {([10, 20, 30, 40, 50] as const).map((n) => (
                     <button
                       key={n}
                       type="button"
                       onClick={() => useStore.setState({ swarmSize: n })}
-                      className={`rounded-md px-2 py-1 text-xs font-mono border transition-all ${
+                      className={`min-h-[44px] min-w-[44px] rounded-lg px-2 py-1 text-xs font-mono border transition-all ${
                         swarmSize === n
                           ? 'border-transparent text-white font-bold'
-                          : 'border-ink/15 text-ink/70 hover:border-ink/40'
+                          : 'border-ink/20 text-ink/80 hover:border-ink/50 bg-white/80'
                       }`}
-                      style={swarmSize === n ? { background: 'var(--accent)' } : {}}
+                      style={swarmSize === n ? { background: 'var(--accent)' } : undefined}
                     >
                       {n}
                     </button>
@@ -197,63 +230,78 @@ export function Landing() {
               )}
             </div>
 
-            <div className="flex gap-2 mb-1">
-              <input
-                id="task-input" name="goal" aria-label="Task goal" value={goal}
-                onChange={(e) => { setGoal(e.target.value); if (goalError) setGoalError(''); }}
-                onKeyDown={(e) => e.key === 'Enter' && open()}
-                placeholder={appMode === 'swarm' ? 'Topic for the swarm to deliberate…' : 'Describe a task for the manager…'}
-                className="flex-1 rounded-xl border border-ink/15 bg-white/90 px-4 py-3 font-body text-sm outline-none focus:border-ink/40 shadow-sm"
-              />
-              <VoiceButton onTranscript={(t: string) => { setGoal((prev: string) => prev ? prev + ' ' + t : t); if (goalError) setGoalError(''); }} />
-              <button type="button" onClick={open}
-                className="rounded-xl px-5 py-3 font-heading font-semibold text-sm text-white shadow-md transition-transform hover:scale-[1.02]"
-                style={{ background: 'var(--accent)' }}>
-                {appMode === 'swarm' ? 'Convene swarm' : 'Open the office'}
+            {/* Task input — thumb-reachable single column on mobile */}
+            <div className="space-y-2 mb-2" data-tour="task-input">
+              <label htmlFor="task-input" className="block text-sm font-heading font-semibold text-ink">
+                {t('run:landing.taskLabel')}
+              </label>
+              <div className="flex gap-2 items-center">
+                <input
+                  id="task-input"
+                  name="goal"
+                  value={goal}
+                  enterKeyHint="go"
+                  aria-invalid={Boolean(goalError)}
+                  aria-describedby={goalError ? 'task-input-error' : undefined}
+                  onChange={(e) => { setGoal(e.target.value); if (goalError) setGoalError(''); }}
+                  onKeyDown={(e) => e.key === 'Enter' && open()}
+                  placeholder={appMode === 'swarm' ? t('run:landing.swarmPlaceholder') : t('run:landing.officePlaceholder')}
+                  className="flex-1 min-w-0 min-h-[48px] rounded-xl border border-ink/25 bg-white px-4 py-3 font-body text-base outline-none focus:border-ink/60 shadow-sm"
+                />
+                <VoiceButton onTranscript={(tr) => { setGoal((prev) => (prev ? prev + ' ' + tr : tr)); if (goalError) setGoalError(''); }} />
+              </div>
+              <button
+                type="button"
+                onClick={open}
+                className="w-full sm:w-auto min-h-[48px] rounded-xl px-6 py-3 font-heading font-semibold text-sm sm:text-base text-white shadow-md transition-transform hover:scale-[1.01]"
+                style={{ background: 'var(--accent)' }}
+              >
+                {appMode === 'swarm' ? t('run:landing.conveneSwarm') : t('run:landing.openOffice')}
               </button>
             </div>
             {goalError && (
-              <p className="text-xs font-body text-rose-600 mb-1.5" role="alert">{goalError}</p>
+              <p id="task-input-error" className="text-sm font-body text-red-700 mb-2" role="alert">
+                {goalError}
+              </p>
             )}
 
-            {/* live preview or swarm estimate + triage.override */}
             {preview && (
-              <div className="mt-1.5 text-[11px] font-body text-ink/60 space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-mono">≈</span>
-                  <span className="capitalize font-medium">{preview.task_class.replace(/_/g, ' ')} · {triageOverride?.intensity ?? preview.intensity}</span>
-                  {(triageOverride?.intensity ?? preview.intensity) === 'light' && <span className="text-ink/40">· sprint, no coffee breaks</span>}
-                  {preview.departments.length > 0 && (
-                    <span className="text-ink/40">· {(triageOverride?.departments ?? preview.departments.map((d) => d.id)).join(', ')}</span>
-                  )}
-                  <span className="text-ink/35">(override:)</span>
-                  {(['light', 'standard', 'heavy'] as const).map((lvl) => {
-                    const active = (triageOverride?.intensity ?? preview.intensity) === lvl;
-                    return (
-                      <button
-                        key={lvl}
-                        type="button"
-                        onClick={() => useStore.setState({ triageOverride: { ...triageOverride, intensity: lvl } })}
-                        className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${active ? 'text-white border-transparent' : 'border-ink/15 text-ink/60 hover:border-ink/35'}`}
-                        style={active ? { background: 'var(--accent)' } : {}}
-                      >
-                        {lvl}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="mt-2 text-xs font-body text-ink/75 flex items-center gap-2 flex-wrap">
+                <span className="font-mono">≈</span>
+                <span className="font-medium">{preview.task_class.replace(/_/g, ' ')} · {triageOverride?.intensity ?? preview.intensity}</span>
+                {(triageOverride?.intensity ?? preview.intensity) === 'light' && <span>· {t('run:landing.sprintNote')}</span>}
+                {preview.departments.length > 0 && (
+                  <span>· {(triageOverride?.departments ?? preview.departments.map((d) => d.id)).join(', ')}</span>
+                )}
+                <span className="text-ink/70">({t('run:landing.overrideLabel')})</span>
+                {(['light', 'standard', 'heavy'] as const).map((lvl) => {
+                  const active = (triageOverride?.intensity ?? preview.intensity) === lvl;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => useStore.setState({ triageOverride: { ...triageOverride, intensity: lvl } })}
+                      className={`min-h-[36px] px-2.5 py-1 rounded border text-xs font-mono ${
+                        active ? 'text-white border-transparent' : 'border-ink/20 text-ink/80 bg-white/80'
+                      }`}
+                      style={active ? { background: 'var(--accent)' } : undefined}
+                    >
+                      {t(`run:landing.intensity.${lvl}`)}
+                    </button>
+                  );
+                })}
               </div>
             )}
 
             {mode === 'replay' && !USE_MOCK && pastRuns.length > 0 && (
-              <div className="mt-2 flex items-center gap-2 text-xs font-body text-ink/70">
-                <span className="font-mono text-[11px]">Replay run:</span>
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-body text-ink/80">
+                <label htmlFor="replay-run-select" className="font-mono text-xs">{t('run:landing.replayRunLabel')}</label>
                 <select
                   id="replay-run-select"
                   name="replay-run"
                   value={selectedReplayRunId ?? pastRuns[0]?.run_id ?? ''}
                   onChange={(e) => useStore.setState({ selectedReplayRunId: e.target.value })}
-                  className="rounded-lg border border-ink/15 bg-white/90 px-2 py-1 text-xs font-mono max-w-[260px]"
+                  className="min-h-[44px] w-full sm:w-auto rounded-lg border border-ink/25 bg-white px-2.5 py-1.5 text-sm font-mono max-w-full"
                 >
                   {pastRuns.map((r) => (
                     <option key={r.run_id} value={r.run_id}>
@@ -265,75 +313,120 @@ export function Landing() {
             )}
 
             {appMode === 'swarm' && liveEstimate && (
-              <div className="rounded-xl border border-ink/10 p-2.5 my-2.5 bg-white/60 font-mono text-xs flex items-center justify-between">
-                <div className="flex gap-3 text-ink/70 items-center">
-                  <span>~{liveEstimate.calls} calls</span>
-                  <span>~{liveEstimate.tokens} tokens</span>
-                  <span>~{liveEstimate.time}</span>
-                  <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-ink/8 text-ink/55">
-                    {liveEstimate.source}
+              <div className="rounded-xl border border-ink/15 p-3 my-3 bg-white/80 font-mono text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-3 text-ink/80 items-center">
+                  <span>{t('run:landing.callsEst', { calls: liveEstimate.calls })}</span>
+                  <span>{t('run:landing.tokensEst', { tokens: liveEstimate.tokens })}</span>
+                  <span>{t('run:landing.timeEst', { time: liveEstimate.time })}</span>
+                  <span className="text-xs px-1.5 py-0.5 rounded bg-ink/8 text-ink/75">
+                    {liveEstimate.source === 'live' ? t('run:landing.estSourceLive') : t('run:landing.estSourceSim')}
                   </span>
                 </div>
                 {liveEstimate.warning && (
-                  <span className="text-[10px] text-[#e0a13a] font-semibold">{liveEstimate.warning}</span>
+                  <span lang="en" className="text-xs text-amber-800 font-semibold rg-wrap">{liveEstimate.warning}</span>
                 )}
               </div>
             )}
 
-            <div className="flex flex-wrap gap-1.5 mb-3 mt-2">
+            {/* Example chips */}
+            <div className="flex flex-wrap gap-2 mb-3 mt-3">
               {chips.map((c) => (
-                <button key={c} onClick={() => setGoal(c)}
-                  className="rounded-full border border-ink/15 bg-white/70 px-3 py-1 text-xs font-body hover:border-ink/40 transition-colors">
-                  {c.length > 44 ? c.slice(0, 43) + '…' : c}
+                <button
+                  key={c}
+                  type="button"
+                  lang="en"
+                  dir="auto"
+                  onClick={() => { setGoal(c); if (goalError) setGoalError(''); }}
+                  className="min-h-[44px] rounded-xl border border-ink/20 bg-white/85 px-3 py-2 text-xs font-body text-left text-ink hover:border-ink/50 transition-colors max-w-full rg-wrap"
+                >
+                  {c.length > 52 ? c.slice(0, 51) + '…' : c}
                 </button>
               ))}
             </div>
 
-            <div className="flex items-center gap-4 flex-wrap">
-              <label className="flex items-center gap-2 text-xs font-body text-ink/70">
-                Model
-                <select id="model-select" name="model" value={modelId} onChange={(e) => useStore.setState({ modelId: e.target.value })}
-                  className="rounded-lg border border-ink/15 bg-white/90 px-2 py-1 text-xs max-w-[170px]">
-                  {models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-                </select>
-              </label>
-              <div className="flex rounded-lg border border-ink/15 overflow-hidden text-xs font-heading">
-                {PROFILES.map((p) => (
-                  <button key={p.id} title={p.hint} onClick={() => useStore.setState({ profile: p.id })}
-                    className={`px-3 py-1 ${profile === p.id ? 'text-white' : 'text-ink/70'}`}
-                    style={profile === p.id ? { background: 'var(--accent)' } : {}}>
-                    {p.label}
-                  </button>
-                ))}
+            {/* Collapsible advanced options on mobile (expanded on desktop) */}
+            <details
+              open={!isMobile || advancedOpen}
+              onToggle={(e) => setAdvancedOpen((e.target as HTMLDetailsElement).open)}
+              className="rounded-xl border border-ink/15 bg-white/75 px-3 py-2 mt-2"
+            >
+              <summary className="min-h-[44px] flex items-center cursor-pointer text-sm font-heading font-semibold text-ink select-none">
+                {t('run:landing.advancedOptions')}
+              </summary>
+              <div className="flex flex-wrap items-center gap-3 pt-2 pb-1">
+                <label htmlFor="model-select" className="flex flex-wrap items-center gap-2 text-xs font-body text-ink/80 w-full sm:w-auto">
+                  <span>{t('run:landing.modelLabel')}</span>
+                  <select
+                    id="model-select"
+                    name="model"
+                    value={modelId}
+                    onChange={(e) => useStore.setState({ modelId: e.target.value })}
+                    className="min-h-[44px] flex-1 sm:flex-none rounded-lg border border-ink/25 bg-white px-2 py-1 text-sm max-w-full"
+                  >
+                    {models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                  </select>
+                </label>
+
+                <div className="flex rounded-lg border border-ink/20 overflow-hidden text-xs font-heading bg-white" role="group" aria-label={t('run:landing.profileHintPrefix')}>
+                  {profiles.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      title={p.hint}
+                      aria-pressed={profile === p.id}
+                      onClick={() => useStore.setState({ profile: p.id })}
+                      className={`min-h-[44px] px-3 py-1 ${profile === p.id ? 'text-white font-semibold' : 'text-ink/80'}`}
+                      style={profile === p.id ? { background: 'var(--accent)' } : undefined}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex rounded-lg border border-ink/20 overflow-hidden text-xs font-heading bg-white">
+                  {(['live', 'replay'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={mode === m}
+                      onClick={() => setMode(m)}
+                      className={`min-h-[44px] px-3 py-1 ${mode === m ? 'text-white font-semibold' : 'text-ink/80'}`}
+                      style={mode === m ? { background: 'var(--accent)' } : undefined}
+                    >
+                      {m === 'live' ? t('run:landing.liveLabel') : t('run:landing.replayLabel')}
+                    </button>
+                  ))}
+                </div>
+
+                <label htmlFor="company-color-input" className="flex items-center gap-2 text-xs font-body text-ink/80 min-h-[44px]">
+                  <span>{t('run:landing.companyColor')}</span>
+                  <input
+                    id="company-color-input"
+                    name="accent"
+                    type="color"
+                    value={accent}
+                    onChange={(e) => {
+                      useStore.setState({ accent: e.target.value });
+                      document.documentElement.style.setProperty('--accent', e.target.value);
+                      setAccent(e.target.value);
+                      resetAccentBlend();
+                    }}
+                    className="w-11 h-11 rounded-lg cursor-pointer"
+                  />
+                </label>
               </div>
-              <div className="flex rounded-lg border border-ink/15 overflow-hidden text-xs font-heading">
-                {(['live', 'replay'] as const).map((m) => (
-                  <button key={m} onClick={() => setMode(m)}
-                    className={`px-3 py-1 ${mode === m ? 'text-white' : 'text-ink/70'}`}
-                    style={mode === m ? { background: 'var(--accent)' } : {}}>
-                    {m === 'live' ? 'Live' : 'Replay'}
-                  </button>
-                ))}
-              </div>
-              <label className="flex items-center gap-2 text-xs font-body text-ink/70">
-                Company color
-                <input id="company-color-input" name="accent" type="color" value={accent} onChange={(e) => {
-                  useStore.setState({ accent: e.target.value });
-                  document.documentElement.style.setProperty('--accent', e.target.value);
-                  setAccent(e.target.value); resetAccentBlend();
-                }} className="w-7 h-7 rounded-lg" />
-              </label>
+              <p className="mt-2 pb-1 text-xs font-body text-ink/70">
+                {t('run:landing.profileHintPrefix')} {activeProfileHint}
+              </p>
+            </details>
+
+            <div className="mt-4 flex items-center gap-2 text-xs font-mono text-ink/70">
+              <Icon d={I.cube} size={14} />
+              <span>{t('run:landing.footer', { source: USE_MOCK ? t('run:landing.sourceMock') : t('run:landing.sourceLive') })}</span>
             </div>
-            <p className="mt-3 text-[10px] font-body text-ink/45">
-              Profile: {PROFILES.find((p) => p.id === profile)!.hint}
-            </p>
           </motion.div>
         </div>
-      </div>
-      <div className="absolute bottom-4 right-6 flex items-center gap-3 text-[11px] font-mono text-ink/50">
-        <Icon d={I.cube} size={13} /> triage → org → RealGravity workers · {USE_MOCK ? 'mock event stream' : 'live bridge'}
-      </div>
+      </main>
     </div>
   );
 }
-

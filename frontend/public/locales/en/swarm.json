@@ -1,0 +1,50 @@
+{
+  "title": "Swarm",
+  "roster": "Roster",
+  "moderator": "Moderator",
+  "hallEmpty": "The hall is empty…",
+  "sceneFailed": "The swarm hall failed to render",
+  "retryScene": "Retry scene",
+  "round": "Round {{round}}",
+  "roundComplete": "Round {{round}} · complete",
+  "phases": {
+    "frame": "Frame",
+    "premortem": "Pre-mortem",
+    "diverge": "Diverge",
+    "cluster": "Cluster",
+    "critique": "Critique",
+    "vote": "Vote",
+    "synthesize": "Synthesize",
+    "build": "Build",
+    "done": "Done"
+  },
+  "stats": {
+    "ideas": "Ideas",
+    "critiques": "Critiques",
+    "votes": "Votes",
+    "llmActive": "LLM active",
+    "queue": "Queue",
+    "agents": "Agents"
+  },
+  "agreement": "Agreement",
+  "agreementHelp": "How much the votes agree",
+  "dissent": "Dissent",
+  "leaderboard": "Leaderboard",
+  "transcript": "Transcript",
+  "waitingProposals": "Waiting for the first proposals…",
+  "finalAnswer": "Final answer",
+  "perspective": "Perspective",
+  "proposals": "Proposals",
+  "noProposals": "No proposals yet",
+  "seatLabel": "{{role}} · seat {{seat}}",
+  "premortem": {
+    "imagining": "Swarm is imagining failure…",
+    "imaginingBody": "Agents are generating pessimistic outcomes.",
+    "clustering": "Clustering similar failures…",
+    "title": "Why This Failed (in 3 months)",
+    "subtitle": "The swarm imagined failure. Here is what they found.",
+    "agentsCount": "{{count}} agents",
+    "skip": "Skip pre-mortem",
+    "fix": "Fix these in the plan"
+  }
+}

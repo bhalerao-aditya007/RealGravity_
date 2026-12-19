@@ -1,0 +1,90 @@
+{
+  "severity": {
+    "info": "Info",
+    "success": "Success",
+    "warning": "Warning",
+    "danger": "Danger",
+    "critical": "Critical"
+  },
+  "risk": {
+    "low": "Low risk",
+    "medium": "Medium risk",
+    "high": "High risk",
+    "critical": "Dangerous action"
+  },
+  "permission": {
+    "title": "Approval needed",
+    "waiting": "{{agent}} is waiting for your approval",
+    "commandLabel": "Command",
+    "resourceLabel": "Resource",
+    "agentSays": "Agent says",
+    "riskFactors": "Risk factors",
+    "heuristic": "Heuristic risk assessment",
+    "approveOnce": "Approve once",
+    "approveAlways": "Always (project)",
+    "alwaysDisabledCritical": "Disabled for critical actions",
+    "rejectAll": "Reject",
+    "holdToApprove": "Tap again to confirm risky action",
+    "confirmApprove": "Confirm approval",
+    "resolved": "Approval decision recorded"
+  },
+  "error": {
+    "title": "Something went wrong",
+    "body": "An agent run encountered an error. Check details below."
+  },
+  "tests": {
+    "failed": "Tests failed",
+    "failedBody": "Validation failed for {{taskId}}. The team may retry.",
+    "passed": "Tests passed",
+    "passedBody": "Validation passed for {{taskId}}."
+  },
+  "rework": {
+    "title": "Rework started",
+    "body": "Fixing {{taskId}} after feedback."
+  },
+  "watchdog": {
+    "title": "Safety check triggered",
+    "privacyBody": "A privacy incident was flagged. Review immediately.",
+    "protocolBody": "A protocol check failed. Review details."
+  },
+  "rateLimit": {
+    "title": "Waiting briefly (rate limit)",
+    "body": "Waiting for provider capacity — your run is not stuck."
+  },
+  "break": {
+    "title": "Agent taking a short break",
+    "body": "{{agent}} stepped away to compact context."
+  },
+  "plan": {
+    "title": "Plan ready for review",
+    "body": "Please approve, edit, or replan before execution starts."
+  },
+  "assurance": {
+    "passed": "Assurance checks passed",
+    "failed": "Assurance checks blocked",
+    "bodyPassed": "All verified claims passed with a signed case.",
+    "bodyFailed": "Some assurance checks need review before shipping."
+  },
+  "done": {
+    "title": "Your task is ready",
+    "warningTitle": "Task finished with warnings",
+    "body": "The final report and deliverables are ready to review."
+  },
+  "generic": {
+    "title": "Update received",
+    "body": "New event from the run: {{type}}"
+  },
+  "center": {
+    "openHistory": "Alert history ({{count}})",
+    "empty": "No alerts yet",
+    "clearAll": "Clear dismissed",
+    "acknowledge": "Acknowledge",
+    "moreCount": "+{{count}} more alerts"
+  },
+  "soundMode": {
+    "on": "Sound + voice",
+    "voice": "Voice only",
+    "buzzer": "Buzzer only",
+    "off": "Muted"
+  }
+}

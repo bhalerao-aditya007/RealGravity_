@@ -1,8 +1,10 @@
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useStore } from '@/state/store';
 import { Landing } from '@/ui/Landing';
 import { Workspace } from '@/ui/Workspace';
 import { AuthGate } from '@/auth/AuthGate';
+import { LiveAnnouncer } from '@/ui/LiveAnnouncer';
 import { MODELS } from '@/mock/data';
 import { USE_MOCK } from '@/api/client';
 import { setAccent, resetAccentBlend } from '@/three/materials';
@@ -13,6 +15,7 @@ import { buildHallLayout } from '@/swarm/hallLayout';
 import { validateHall } from '@/swarm/validateHall';
 
 function AppShell() {
+  const { t } = useTranslation('common');
   const phase = useStore((s) => s.phase);
   const appMode = useStore((s) => s.appMode);
   const swarmSize = useStore((s) => s.swarmSize);
@@ -53,6 +56,19 @@ function AppShell() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const deepRunId = params.get('run_id');
+    const viewParam = params.get('view');
+    if (viewParam === 'swarm') {
+      useStore.setState({ appMode: 'swarm', phase: 'workspace' });
+    } else if (viewParam === 'office') {
+      useStore.setState({ appMode: 'office', phase: 'workspace' });
+    } else if (viewParam === 'settings') {
+      useStore.setState({ phase: 'workspace', settingsOpen: true });
+    } else if (viewParam === 'report' && useStore.getState().report) {
+      useStore.setState({ phase: 'workspace', reportOpen: true });
+    }
+    if (params.get('tour') === '1') {
+      useStore.setState({ onboardingOpen: true });
+    }
     if (deepRunId && typeof (engine as any).attachToRun === 'function') {
       (engine as any).attachToRun(deepRunId);
     }
@@ -69,7 +85,11 @@ function AppShell() {
   }, [phase, appMode]);
 
   return (
-    <div className="h-full w-full relative">
+    <div className="min-h-[100dvh] h-full w-full relative">
+      <a href="#main-content" className="rg-skip-link">
+        {t('skipToContent')}
+      </a>
+      <LiveAnnouncer />
       {phase === 'landing' ? <Landing /> : <Workspace />}
     </div>
   );

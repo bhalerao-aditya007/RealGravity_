@@ -1,0 +1,51 @@
+{
+  "_review": "needs native speaker review",
+  "title": "స్వార్మ్",
+  "roster": "సభ్యుల జాబితా",
+  "moderator": "మోడరేటర్",
+  "hallEmpty": "హాల్ ఖాళీగా ఉంది…",
+  "sceneFailed": "స్వార్మ్ హాల్ లోడ్ కాలేదు",
+  "retryScene": "మళ్లీ ప్రయత్నించు",
+  "round": "రౌండ్ {{round}}",
+  "roundComplete": "రౌండ్ {{round}} · పూర్తయింది",
+  "phases": {
+    "frame": "ఫ్రేమ్",
+    "premortem": "ప్రీ-మార్టమ్",
+    "diverge": "డైవర్జ్",
+    "cluster": "క్లస్టర్",
+    "critique": "క్రిటిక్",
+    "vote": "ఓటు",
+    "synthesize": "సింథసైజ్",
+    "build": "బిల్డ్",
+    "done": "పూర్తయింది"
+  },
+  "stats": {
+    "ideas": "ఆలోచనలు",
+    "critiques": "సమీక్షలు",
+    "votes": "ఓట్లు",
+    "llmActive": "LLM యాక్టివ్",
+    "queue": "క్యూ",
+    "agents": "ఏజెంట్లు"
+  },
+  "agreement": "ఏకాభిప్రాయం",
+  "agreementHelp": "ఓట్లు ఎంత వరకు ఏకీభవిస్తున్నాయి",
+  "dissent": "భిన్నాభిప్రాయం",
+  "leaderboard": "లీడర్‌బోర్డ్",
+  "transcript": "సంభాషణ",
+  "waitingProposals": "మొదటి ఆలోచనల కోసం వేచి ఉంది…",
+  "finalAnswer": "తుది సమాధానం",
+  "perspective": "దృక్పథం",
+  "proposals": "ప్రతిపాదనలు",
+  "noProposals": "ఇంకా ప్రతిపాదనలు లేవు",
+  "seatLabel": "{{role}} · సీటు {{seat}}",
+  "premortem": {
+    "imagining": "స్వార్మ్ వైఫల్యాలను ఊహిస్తోంది…",
+    "imaginingBody": "ఏజెంట్లు ఎదురయ్యే సమస్యలను ఆలోచిస్తున్నాయి.",
+    "clustering": "ఒకేలాంటి సమస్యలను గుంపుగా చేస్తోంది…",
+    "title": "ఇది ఎందుకు విఫలం కావచ్చు (3 నెలల్లో)",
+    "subtitle": "స్వార్మ్ గుర్తించిన ప్రమాదాలు ఇక్కడ ఉన్నాయి.",
+    "agentsCount": "{{count}} ఏజెంట్లు",
+    "skip": "ప్రీ-మార్టమ్ దాటవేయి",
+    "fix": "వీటిని ప్లాన్‌లో సరిచేయి"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "_review": "needs native speaker review",
+  "title": "स्वार्म",
+  "roster": "सदस्यों की सूची",
+  "moderator": "मॉडरेटर",
+  "hallEmpty": "हॉल खाली है…",
+  "sceneFailed": "स्वार्म हॉल लोड नहीं हो सका",
+  "retryScene": "फिर कोशिश करें",
+  "round": "राउंड {{round}}",
+  "roundComplete": "राउंड {{round}} · पूरा हुआ",
+  "phases": {
+    "frame": "फ्रेम",
+    "premortem": "प्री-मॉर्टम",
+    "diverge": "डायवर्ज",
+    "cluster": "क्लस्टर",
+    "critique": "क्रिटिक",
+    "vote": "वोट",
+    "synthesize": "सिंथेसाइज़",
+    "build": "बिल्ड",
+    "done": "पूरा हुआ"
+  },
+  "stats": {
+    "ideas": "विचार",
+    "critiques": "समीक्षाएं",
+    "votes": "वोट",
+    "llmActive": "LLM सक्रिय",
+    "queue": "कतार",
+    "agents": "एजेंट"
+  },
+  "agreement": "सहमति",
+  "agreementHelp": "वोट कितने आपस में मेल खाते हैं",
+  "dissent": "असहमति",
+  "leaderboard": "लीडरबोर्ड",
+  "transcript": "बातचीत",
+  "waitingProposals": "पहले सुझावों का इंतज़ार है…",
+  "finalAnswer": "अंतिम जवाब",
+  "perspective": "दृष्टिकोण",
+  "proposals": "सुझाव",
+  "noProposals": "अभी कोई सुझाव नहीं",
+  "seatLabel": "{{role}} · सीट {{seat}}",
+  "premortem": {
+    "imagining": "स्वार्म संभावित विफलता सोच रहा है…",
+    "imaginingBody": "एजेंट जोखिम भरे नतीजों का अनुमान लगा रहे हैं।",
+    "clustering": "एक जैसी समस्याओं को समूहित कर रहे हैं…",
+    "title": "यह क्यों फेल हो सकता है (3 महीने में)",
+    "subtitle": "स्वार्म को ये संभावित समस्याएं मिलीं।",
+    "agentsCount": "{{count}} एजेंट",
+    "skip": "प्री-मॉर्टम छोड़ें",
+    "fix": "इन्हें प्लान में ठीक करें"
+  }
+}

@@ -38,5 +38,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install frontend deps
         run: npm --prefix frontend ci --no-audit --no-fund
+      - name: Check i18n parity
+        run: npm --prefix frontend run i18n:check
       - name: Typecheck and Vitest
         run: npm --prefix frontend run check

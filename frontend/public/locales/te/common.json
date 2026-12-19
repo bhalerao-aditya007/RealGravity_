@@ -1,0 +1,87 @@
+{
+  "_review": "needs native speaker review",
+  "meta": {
+    "title": "RealGravity — వెరిఫికేషన్ స్వార్మ్ & మిషన్ కంట్రోల్"
+  },
+  "skipToContent": "ప్రధాన విషయానికి వెళ్లండి",
+  "language": {
+    "label": "భాష",
+    "changed": "భాష {{language}}కి మార్చబడింది"
+  },
+  "actions": {
+    "start": "ప్రారంభించు",
+    "next": "తరువాత",
+    "back": "వెనక్కి",
+    "skip": "దాటవేయి",
+    "done": "పూర్తయింది",
+    "cancel": "రద్దు చేయి",
+    "confirm": "నిర్ధారించు",
+    "close": "మూసివేయి",
+    "dismiss": "తొలగించు",
+    "approve": "ఆమోదించు",
+    "reject": "తిరస్కరించు",
+    "submit": "పంపించు",
+    "save": "సేవ్ చేయి",
+    "copy": "కాపీ చేయి",
+    "copied": "కాపీ అయింది!",
+    "retry": "మళ్లీ ప్రయత్నించు",
+    "refresh": "రిఫ్రెష్ చేయి",
+    "send": "పంపు",
+    "reset": "రీసెట్ చేయి",
+    "remove": "తొలగించు",
+    "ok": "సరే",
+    "details": "వివరాలు",
+    "mute": "శబ్దం ఆపు",
+    "unmute": "శబ్దం ఆన్ చేయి",
+    "help": "సహాయం",
+    "signIn": "సైన్ ఇన్",
+    "signUp": "ఖాతా సృష్టించు",
+    "signOut": "సైన్ అవుట్",
+    "replayTour": "టూర్ మళ్లీ చూడు",
+    "enableSound": "శబ్దం ఆన్ చేయడానికి నొక్కండి",
+    "view3d": "3D చూడు",
+    "view2d": "2D జాబితాకు తిరిగి వెళ్లు"
+  },
+  "nav": {
+    "newTask": "కొత్త టాస్క్",
+    "runs": "నా రన్‌లు",
+    "team": "బృందం",
+    "alerts": "హెచ్చరికలు",
+    "settings": "సెట్టింగ్‌లు",
+    "help": "సహాయం",
+    "mainNav": "ప్రధాన నావిగేషన్"
+  },
+  "modes": {
+    "live": "లైవ్",
+    "replay": "రీప్లే",
+    "simulation": "సిమ్యులేషన్",
+    "office": "ఆఫీస్",
+    "swarm": "స్వార్మ్",
+    "officeMode": "ఆఫీస్ మోడ్",
+    "swarmMode": "స్వార్మ్ మోడ్"
+  },
+  "originalLanguage": "అసలు భాషలో చూపించబడుతోంది",
+  "auth": {
+    "verifying": "సెషన్ తనిఖీ చేస్తోంది…",
+    "title": "RealGravity కంట్రోల్ ప్లేన్",
+    "subtitle": "రన్‌లు, పుల్ రిక్వెస్ట్‌లు, ఆడిట్ నియంత్రణలను యాక్సెస్ చేయడానికి Firebase Authతో సైన్ ఇన్ అవ్వండి. RealGravity పాస్‌వర్డ్‌లను నిల్వ చేయదు; రోల్స్ సర్వర్‌లో నియంత్రించబడతాయి.",
+    "continueGoogle": "Googleతో కొనసాగండి",
+    "orEmail": "లేదా ఇమెయిల్",
+    "emailLabel": "ఇమెయిల్ చిరునామా",
+    "emailPlaceholder": "you@example.com",
+    "passwordLabel": "పాస్‌వర్డ్",
+    "passwordPlaceholder": "పాస్‌వర్డ్",
+    "signingIn": "సైన్ ఇన్ అవుతోంది…",
+    "haveAccount": "ఇప్పటికే ఖాతా ఉందా? సైన్ ఇన్",
+    "needAccount": "కొత్త ఖాతా కావాలా? సైన్ అప్",
+    "signInFailed": "సైన్ ఇన్ విఫలమైంది",
+    "googleFailed": "Google సైన్ ఇన్ విఫలమైంది"
+  },
+  "voice": {
+    "unsupported": "ఈ బ్రౌజర్‌లో వాయిస్ ఇన్‌పుట్ అందుబాటులో లేదు",
+    "startListening": "వాయిస్ ఇన్‌పుట్ ప్రారంభించు",
+    "stopListening": "వాయిస్ ఇన్‌పుట్ ఆపు",
+    "speak": "వినిపించు",
+    "replay": "మళ్లీ వినిపించు"
+  }
+}

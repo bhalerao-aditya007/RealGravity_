@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import dagre from '@dagrejs/dagre';
 import { useStore } from '@/state/store';
 import { TASK_STATUS_COLORS } from '@/config/office';
@@ -6,6 +7,7 @@ import { cameraCtl } from '@/three/cameraCtl';
 import { director } from '@/sim/director';
 
 export function DagView() {
+  const { t } = useTranslation('office');
   const tasks = useStore((s) => s.tasks);
   const edges = useStore((s) => s.edges);
   const agents = useStore((s) => s.agents);
@@ -39,9 +41,9 @@ export function DagView() {
 
   if (!layout) {
     return (
-      <div className="p-8 text-center text-xs font-body text-ink/50 flex flex-col items-center justify-center gap-2">
-        <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-        <span>Waiting for manager to decompose goal into task DAG...</span>
+      <div className="p-8 text-center text-sm font-body text-ink/70 flex flex-col items-center justify-center gap-2">
+        <span aria-hidden="true" className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
+        <span>{t('dag.waiting')}</span>
       </div>
     );
   }

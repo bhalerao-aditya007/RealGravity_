@@ -1,0 +1,46 @@
+{
+  "replay": "Replay tour",
+  "title": "Welcome to RealGravity",
+  "progress": "Step {{step}} of {{total}}",
+  "skipConfirmTitle": "Skip the tour?",
+  "skipConfirmBody": "You can replay this guide anytime from Help or Settings.",
+  "stay": "Stay",
+  "readStep": "Read step aloud",
+  "startFirstTask": "Start my first task",
+  "replayNote": "You can replay this tour anytime from the Help button.",
+  "steps": {
+    "1": {
+      "title": "Choose language & sound",
+      "body": "Pick English, తెలుగు, or हिन्दी. Sound and voice alerts help you catch approvals and errors even without looking at the screen."
+    },
+    "2": {
+      "title": "Describe your task",
+      "body": "Write what you want built in plain words — or tap the mic button to speak it. One goal starts your whole AI team."
+    },
+    "3": {
+      "title": "Watch your AI team",
+      "body": "On phones, a clean 2D list shows each agent's status icon and progress. In Swarm mode, follow the deliberation phases step by step."
+    },
+    "4": {
+      "title": "Alerts and approvals",
+      "body": "Every alert uses an icon, shape, color, and sound — tap each example below to preview its sound. Dangerous actions always ask you first."
+    },
+    "5": {
+      "title": "Review the result",
+      "body": "See test results, the assurance verdict, and deliverables. Tap Speak result to hear a quick summary."
+    }
+  },
+  "legend": {
+    "working": "Working",
+    "waiting": "Waiting",
+    "done": "Done",
+    "failed": "Failed"
+  },
+  "voice": {
+    "testButton": "Test voice",
+    "sample": "Hello! RealGravity voice alerts are ready.",
+    "available": "{{language}} voice is available on this device.",
+    "missingTitle": "{{language}} voice is not installed on this device",
+    "missingBody": "Alerts will still use buzzer sounds, icons, and text. To add a voice: Android → Settings → System → Languages → Text-to-speech output. Windows → Settings → Time & language → Speech → Add voices."
+  }
+}

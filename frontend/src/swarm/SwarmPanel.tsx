@@ -1,13 +1,16 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useStore } from '@/state/store';
 import { Icon, I } from '@/ui/Icons';
 import { roleDef, roleCss } from './roles';
 import { swarmDirector } from './directorRef';
+import { formatNumber } from '@/i18n/format';
 
-const PHASES = ['frame', 'diverge', 'cluster', 'critique', 'vote', 'synthesize'] as const;
+export const SWARM_PHASES = ['frame', 'premortem', 'diverge', 'cluster', 'critique', 'vote', 'synthesize', 'build'] as const;
 
 export function SwarmPanel() {
+  const { t } = useTranslation(['swarm', 'common']);
   const sw = useStore((st) => st.swarm);
   const open = useStore((st) => st.drawerOpen);
   const gate = useStore((st) => st.gate);
@@ -25,76 +28,121 @@ export function SwarmPanel() {
     return items.slice(-120).reverse();
   }, [ideas, sw.critiques, sw.agents]);
   const agreement = sw.tally?.agreement ?? 0;
-  const phaseIdx = PHASES.indexOf(sw.phase as any);
+  const phaseIdx = SWARM_PHASES.indexOf(sw.phase as any);
 
   return (
     <AnimatePresence>
       {open && (
-        <motion.div initial={{ x: 340 }} animate={{ x: 0 }} exit={{ x: 340 }}
+        <motion.aside
+          aria-label={t('swarm:title')}
+          initial={{ x: 340 }}
+          animate={{ x: 0 }}
+          exit={{ x: 340 }}
           transition={{ type: 'spring', damping: 26, stiffness: 240 }}
-          className="absolute top-0 right-0 bottom-0 w-80 bg-paper/97 backdrop-blur border-l border-ink/10 z-30 flex flex-col">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-ink/10">
-            <h3 className="font-heading font-semibold flex items-center gap-2"><Icon d={I.users} size={15} /> Swarm</h3>
-            <button onClick={() => useStore.setState({ drawerOpen: false })} className="text-ink/40"><Icon d={I.x} size={15} /></button>
+          className="fixed md:absolute top-0 right-0 bottom-0 w-full sm:w-80 bg-paper/98 backdrop-blur border-l border-ink/15 z-30 flex flex-col shadow-2xl"
+        >
+          <div className="flex items-center justify-between px-4 py-3 border-b border-ink/15">
+            <h3 className="font-heading font-semibold text-base flex items-center gap-2">
+              <Icon d={I.users} size={16} /> {t('swarm:title')}
+            </h3>
+            <button
+              type="button"
+              onClick={() => useStore.setState({ drawerOpen: false })}
+              aria-label={t('common:actions.close')}
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-ink/70 hover:bg-ink/5"
+            >
+              <Icon d={I.x} size={18} />
+            </button>
           </div>
 
-          {/* phase stepper */}
-          <div className="px-4 py-3 border-b border-ink/10">
-            <div className="flex items-center gap-1">
-              {PHASES.map((p, i) => (
-                <div key={p} className="flex-1">
-                  <div className={`h-1.5 rounded-full ${i < phaseIdx || sw.phase === 'done' ? 'bg-[#2f9e6e]' : i === phaseIdx ? '' : 'bg-ink/10'}`}
-                    style={i === phaseIdx && sw.phase !== 'done' ? { background: 'var(--accent)' } : {}} />
-                  <div className={`text-[8px] font-mono uppercase mt-1 ${i === phaseIdx ? 'text-ink' : 'text-ink/40'}`}>{p}</div>
-                </div>
-              ))}
+          <div className="px-4 py-3 border-b border-ink/15">
+            <div className="flex flex-wrap gap-1.5" role="list" aria-label={t('swarm:title')}>
+              {SWARM_PHASES.map((p, i) => {
+                const done = i < phaseIdx || sw.phase === 'done';
+                const current = i === phaseIdx && sw.phase !== 'done';
+                return (
+                  <span
+                    key={p}
+                    role="listitem"
+                    className={`text-xs px-2 py-1 rounded-full border font-medium ${
+                      done
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : current
+                        ? 'text-white border-transparent'
+                        : 'bg-white text-ink/75 border-ink/20'
+                    }`}
+                    style={current ? { background: 'var(--accent)' } : undefined}
+                  >
+                    {t(`swarm:phases.${p}`)}
+                  </span>
+                );
+              })}
             </div>
-            <div className="text-[10px] font-mono text-ink/50 mt-1">round {sw.round} {sw.phase === 'done' && '· complete ✓'}</div>
+            <div className="text-xs font-mono text-ink/70 mt-2">
+              {sw.phase === 'done'
+                ? t('swarm:roundComplete', { round: formatNumber(sw.round) })
+                : t('swarm:round', { round: formatNumber(sw.round) })}
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
             <div className="grid grid-cols-3 gap-2">
-              <Stat label="Ideas" value={ideas.length} />
-              <Stat label="Critiques" value={sw.critiques.length} />
-              <Stat label="Votes" value={sw.votes.length} />
-              <Stat label="LLM active" value={gate.in_flight} />
-              <Stat label="Queue" value={gate.queue_depth} />
-              <Stat label="Agents" value={Object.keys(sw.agents).length} />
+              <Stat label={t('swarm:stats.ideas')} value={ideas.length} />
+              <Stat label={t('swarm:stats.critiques')} value={sw.critiques.length} />
+              <Stat label={t('swarm:stats.votes')} value={sw.votes.length} />
+              <Stat label={t('swarm:stats.llmActive')} value={gate.in_flight} />
+              <Stat label={t('swarm:stats.queue')} value={gate.queue_depth} />
+              <Stat label={t('swarm:stats.agents')} value={Object.keys(sw.agents).length} />
             </div>
 
             {sw.tally && (
               <div>
-                <div className="flex justify-between text-[10px] font-mono text-ink/50 mb-1">
-                  <span>Agreement</span><span>{agreement}%</span>
+                <div className="flex justify-between text-xs font-mono text-ink/75 mb-1">
+                  <span>{t('swarm:agreement')}</span>
+                  <span>{formatNumber(agreement)}%</span>
                 </div>
-                <div className="h-2 rounded-full bg-ink/10 overflow-hidden">
-                  <div className="h-full rounded-full transition-all" style={{ width: `${agreement}%`, background: agreement < 50 ? '#e0a13a' : 'var(--accent)' }} />
+                <div className="h-2.5 rounded-full bg-ink/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{ width: `${agreement}%`, background: agreement < 50 ? '#b45309' : 'var(--accent)' }}
+                  />
                 </div>
-                <div className="text-[9px] font-body text-ink/45 mt-0.5">how much the votes agree</div>
-                {agreement < 50 && <span className="inline-block mt-1 text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#e0a13a]/20 text-[#8a6210]">Dissent</span>}
+                <div className="text-xs font-body text-ink/70 mt-1">{t('swarm:agreementHelp')}</div>
+                {agreement < 50 && (
+                  <span className="inline-block mt-1 text-xs font-mono px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
+                    {t('swarm:dissent')}
+                  </span>
+                )}
               </div>
             )}
 
             {leaderboard.length > 0 && (
               <div>
-                <div className="text-[10px] font-mono uppercase text-ink/45 mb-1.5">Leaderboard</div>
+                <div className="text-xs font-mono text-ink/75 mb-1.5">{t('swarm:leaderboard')}</div>
                 <div className="space-y-1.5">
                   {leaderboard.map((sc, i) => {
                     const idea = sw.ideas[sc.idea_id];
                     const maxV = Math.max(1, ...leaderboard.map((x) => x.votes));
                     return (
-                      <button key={sc.idea_id}
+                      <button
+                        key={sc.idea_id}
+                        type="button"
                         onClick={() => {
                           setHighlightIdea(sc.idea_id);
-                          if (idea && swarmDirector.rt(idea.agent_id)) useStore.setState({ selected: idea.agent_id, inspectorOpen: true, drawerOpen: false } as any);
+                          if (idea && swarmDirector.rt(idea.agent_id)) {
+                            useStore.setState({ selected: idea.agent_id, inspectorOpen: true, drawerOpen: false } as any);
+                          }
                         }}
-                        className={`w-full text-left rounded-lg border px-2 py-1.5 ${highlightIdea === sc.idea_id ? 'border-ink/40' : 'border-ink/10'} hover:border-ink/30`}>
+                        className={`w-full min-h-[44px] text-left rounded-lg border px-2.5 py-2 ${
+                          highlightIdea === sc.idea_id ? 'border-ink/50 bg-white' : 'border-ink/15 bg-white/60'
+                        } hover:border-ink/40`}
+                      >
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[9px] text-ink/40">#{i + 1}</span>
-                          <span className="text-[10px] font-body truncate flex-1">{idea?.text.slice(0, 42) ?? sc.idea_id}…</span>
-                          <span className="font-mono text-[10px] tabular">{sc.score.toFixed(1)}·{sc.votes}✓</span>
+                          <span className="font-mono text-xs text-ink/65">#{i + 1}</span>
+                          <span lang="en" dir="auto" className="text-xs font-body truncate flex-1">{idea?.text.slice(0, 42) ?? sc.idea_id}</span>
+                          <span className="font-mono text-xs tabular">{sc.score.toFixed(1)}·{sc.votes}✓</span>
                         </div>
-                        <div className="h-1 rounded bg-ink/8 mt-1 overflow-hidden">
+                        <div className="h-1.5 rounded bg-ink/10 mt-1 overflow-hidden">
                           <div className="h-full rounded" style={{ width: `${(sc.votes / maxV) * 100}%`, background: 'var(--accent)' }} />
                         </div>
                       </button>
@@ -105,48 +153,78 @@ export function SwarmPanel() {
             )}
 
             <div>
-              <div className="text-[10px] font-mono uppercase text-ink/45 mb-1.5">Transcript</div>
+              <div className="text-xs font-mono text-ink/75 mb-1.5">{t('swarm:transcript')}</div>
               <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
-                {transcript.map((t, i) => (
-                  <button key={i} onClick={() => {
-                    if (swarmDirector.rt(t.agent)) useStore.setState({ selected: t.agent, inspectorOpen: true, drawerOpen: false } as any);
-                  }} className="w-full text-left rounded-lg px-2 py-1.5 hover:bg-ink/5">
+                {transcript.map((item, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => {
+                      if (swarmDirector.rt(item.agent)) {
+                        useStore.setState({ selected: item.agent, inspectorOpen: true, drawerOpen: false } as any);
+                      }
+                    }}
+                    className="w-full text-left rounded-lg px-2 py-2 hover:bg-ink/5 min-h-[44px]"
+                  >
                     <div className="flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: roleCss(t.roleId) }} />
-                      <span className="text-[10px] font-heading">{sw.agents[t.agent]?.name ?? t.agent}</span>
-                      <span className="text-[8px] font-mono uppercase text-ink/40">{t.kind}</span>
+                      <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ background: roleCss(item.roleId) }} />
+                      <span className="text-xs font-heading">{sw.agents[item.agent]?.name ?? item.agent}</span>
+                      <span className="text-[11px] font-mono text-ink/65">{item.kind}</span>
                     </div>
-                    <div className="text-[10px] font-body text-ink/70 leading-snug mt-0.5">{t.text.slice(0, 110)}</div>
+                    <div lang="en" dir="auto" className="text-xs font-body text-ink/80 leading-snug mt-0.5 rg-wrap">
+                      {item.text.slice(0, 120)}
+                    </div>
                   </button>
                 ))}
-                {!transcript.length && <div className="text-[11px] font-body text-ink/40 p-2">Waiting for the first proposals…</div>}
+                {!transcript.length && (
+                  <div className="text-xs font-body text-ink/70 p-2">{t('swarm:waitingProposals')}</div>
+                )}
               </div>
             </div>
 
             <AnimatePresence>
               {sw.synthesis && (
-                <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-                  className="rounded-xl border p-3" style={{ borderColor: 'var(--accent)' }}>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="font-heading font-semibold text-sm">Final answer</span>
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="rounded-xl border p-3 bg-white"
+                  style={{ borderColor: 'var(--accent)' }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <span className="font-heading font-semibold text-sm">{t('swarm:finalAnswer')}</span>
                     <div className="flex gap-1.5">
-                      <button onClick={() => navigator.clipboard?.writeText(sw.synthesis!.text)}
-                        className="text-[10px] font-heading rounded-md px-2 py-1 border border-ink/15">Copy</button>
-                      <button onClick={() => useStore.setState({ reportOpen: true } as any)}
-                        className="text-[10px] font-heading rounded-md px-2 py-1 text-white" style={{ background: 'var(--accent)' }}>PDF</button>
+                      <button
+                        type="button"
+                        onClick={() => navigator.clipboard?.writeText(sw.synthesis!.text)}
+                        className="min-h-[36px] text-xs font-heading rounded-lg px-2.5 py-1 border border-ink/20"
+                      >
+                        {t('common:actions.copy')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => useStore.setState({ reportOpen: true } as any)}
+                        className="min-h-[36px] text-xs font-heading rounded-lg px-2.5 py-1 text-white"
+                        style={{ background: 'var(--accent)' }}
+                      >
+                        PDF
+                      </button>
                     </div>
                   </div>
                   <div className="flex gap-1 flex-wrap mb-2">
                     {sw.synthesis.source_idea_ids.map((iid) => (
-                      <span key={iid} className="text-[9px] font-mono px-1.5 py-0.5 rounded" style={{ background: 'var(--accent-soft)' }}>{iid}</span>
+                      <span key={iid} className="text-[11px] font-mono px-1.5 py-0.5 rounded" style={{ background: 'var(--accent-soft)' }}>
+                        {iid}
+                      </span>
                     ))}
                   </div>
-                  <p className="text-[11px] font-body leading-relaxed text-ink/80 whitespace-pre-line line-clamp-[12]">{sw.synthesis.text}</p>
+                  <p lang="en" dir="auto" className="text-xs font-body leading-relaxed text-ink/85 whitespace-pre-line line-clamp-[12] rg-wrap">
+                    {sw.synthesis.text}
+                  </p>
                 </motion.div>
               )}
             </AnimatePresence>
           </div>
-        </motion.div>
+        </motion.aside>
       )}
     </AnimatePresence>
   );
@@ -154,6 +232,7 @@ export function SwarmPanel() {
 
 /** Left roster: collapsible, grouped by role. */
 export function SwarmRoster() {
+  const { t } = useTranslation('swarm');
   const sw = useStore((s) => s.swarm);
   const [open, setOpen] = useState(true);
   const groups = useMemo(() => {
@@ -165,42 +244,53 @@ export function SwarmRoster() {
     return [...g.entries()];
   }, [sw.agents]);
   return (
-    <div className="w-56 shrink-0 border-r border-ink/10 bg-paper blueprint-grid flex flex-col relative z-10">
-      <button onClick={() => setOpen(!open)} className="flex items-center gap-1 px-3 py-2.5 text-xs font-heading border-b border-ink/10">
-        <Icon d={I.chevron} size={13} className={open ? '' : '-rotate-90'} /> Roster
-        <span className="font-mono text-[10px] text-ink/40 ml-auto">{Object.keys(sw.agents).length}</span>
+    <aside className="hidden md:flex w-56 shrink-0 border-r border-ink/10 bg-paper blueprint-grid flex-col relative z-10">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="min-h-[44px] flex items-center gap-1.5 px-3 py-2.5 text-xs font-heading border-b border-ink/10"
+      >
+        <Icon d={I.chevron} size={14} className={open ? '' : '-rotate-90'} />
+        <span>{t('roster')}</span>
+        <span className="font-mono text-xs text-ink/65 ml-auto">{formatNumber(Object.keys(sw.agents).length)}</span>
       </button>
       {open && (
         <div className="flex-1 overflow-auto p-2 space-y-2">
           {groups.map(([role, ids]) => (
             <div key={role}>
               <div className="flex items-center gap-1.5 px-1 mb-0.5">
-                <span className="w-2 h-2 rounded-full" style={{ background: roleCss(role) }} />
-                <span className="text-[10px] font-mono uppercase text-ink/50">{role === 'moderator' ? 'Moderator' : roleDef(role).label}</span>
+                <span aria-hidden="true" className="w-2 h-2 rounded-full" style={{ background: roleCss(role) }} />
+                <span className="text-xs font-mono text-ink/70">
+                  {role === 'moderator' ? t('moderator') : roleDef(role).label}
+                </span>
               </div>
               {ids.map((id) => {
                 const a = sw.agents[id];
                 const rt = swarmDirector.rt(id);
                 return (
-                  <button key={id} onClick={() => useStore.setState({ selected: id, inspectorOpen: true, drawerOpen: false } as any)}
-                    className="w-full flex items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-ink/5">
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: rt?.think ? '#7c5cd6' : '#8a8a8f' }} />
-                    <span className="text-[11px] font-body truncate">{a.name}</span>
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => useStore.setState({ selected: id, inspectorOpen: true, drawerOpen: false } as any)}
+                    className="w-full min-h-[36px] flex items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-ink/5"
+                  >
+                    <span aria-hidden="true" className="w-2 h-2 rounded-full" style={{ background: rt?.think ? '#7c5cd6' : '#737373' }} />
+                    <span className="text-xs font-body truncate">{a.name}</span>
                   </button>
                 );
               })}
             </div>
           ))}
-          {!groups.length && <div className="text-[11px] font-body text-ink/40 p-2">The hall is empty…</div>}
+          {!groups.length && <div className="text-xs font-body text-ink/70 p-2">{t('hallEmpty')}</div>}
         </div>
       )}
-    </div>
+    </aside>
   );
 }
 
 const Stat = ({ label, value }: { label: string; value: number }) => (
-  <div className="rounded-xl border border-ink/10 bg-white/60 p-2">
-    <div className="text-[9px] font-mono uppercase text-ink/45">{label}</div>
-    <div className="font-mono text-base tabular">{value}</div>
+  <div className="rounded-xl border border-ink/15 bg-white/70 p-2">
+    <div className="text-[11px] font-mono text-ink/70">{label}</div>
+    <div className="font-mono text-base tabular">{formatNumber(value)}</div>
   </div>
 );

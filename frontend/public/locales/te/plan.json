@@ -1,0 +1,17 @@
+{
+  "_review": "needs native speaker review",
+  "title": "ప్లాన్‌ను సమీక్షించండి",
+  "estimate": "{{agents}} ఏజెంట్లు · ~{{minutes}} నిమి · ${{cost}} · {{departments}} విభాగాలు",
+  "dagHeading": "వర్క్‌ఫ్లో (DAG)",
+  "detailsHeading": "ప్లాన్ వివరాలు",
+  "emptyDetails": "ప్లాన్ వివరాలు ఇవ్వబడలేదు.",
+  "teamRoster": "బృందం జాబితా",
+  "deptAssignee": "విభాగం: {{dept}} | బాధ్యులు: {{assignee}}",
+  "deleteTask": "టాస్క్ {{id}} తొలగించు",
+  "deleteConfirmTitle": "ఆధారిత టాస్కులు ఉన్న టాస్క్‌ను తొలగించాలా?",
+  "deleteConfirmBody": "ఈ టాస్క్‌పై ఇతర టాస్కులు ఆధారపడి ఉన్నాయి. అయినా తొలగించి మార్చాలా?",
+  "feedbackPlaceholder": "స్వార్మ్ ఏమి మార్చాలి?",
+  "feedbackLabel": "రీ-ప్లాన్ సూచన",
+  "replan": "సూచనతో రీ-ప్లాన్ చేయి",
+  "approveStart": "ఆమోదించి ప్రారంభించు"
+}

@@ -18,3 +18,14 @@
 ## Honest Framing
 
 The prior reference run (`bridge/data/eval_stage1_live.json`) showed Arm A 10/10 (4,130 tokens, 10 calls), Arm B 9/10 (5,119 tokens, 20 calls), and Arm E 10/10 (125,065 tokens, 170 calls) — roughly ~30× tokens at equal accuracy. That is a **ceiling effect** on memorized easy tasks, not evidence that swarm helps. The Hard suite (H01–H12) and Decision suite (D01–D05) remove that ceiling. Whether RealGravity wins under matched budgets is what this experiment measures.
+
+---
+
+## Addendum v5 (Post-Diagnosis, Pre-`bench-sut-v5` Run)
+
+- **Primary metric (unchanged):** exact task-level `pass@1`.
+- **Exploratory secondary metrics (labeled post-hoc):** total failed hidden tests, mean partial credit, tokens per verified pass (`CPVC`), verifier balanced accuracy `(recall + specificity) / 2`, and blind-agreement rate (`sycophancy.py`).
+- **Statistics:** exact two-sided **Clopper–Pearson 95% CIs** for per-arm rates (replacing bootstrap intervals that collapse to `[1,1]` / `[0,0]` at small `n`); paired per-task exact sign test and sign-flip permutation test on differences.
+- **INFRA errors:** reported both separately and excluded from a sensitivity denominator (`pass / non-INFRA`).
+- **Execution mode:** native host Python (`use_docker=False`, **unsandboxed L2**) because WSL2 Ubuntu has `0` pulled Docker images and no external image downloads are permitted.
+- **Scope cut (free-tier quota):** Hard suite reported as a floor result (`A0`/`A1 = 1/12 = 8.3%`); `A2x3` arm implemented in `bench/adapters/arms.py` but deferred from live runs to stay within free-tier quotas.

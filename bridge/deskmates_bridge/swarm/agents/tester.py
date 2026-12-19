@@ -1,11 +1,27 @@
 """Tester Agent: Authors real acceptance tests via LLM and emits verified evidence (H3 fix)."""
 from __future__ import annotations
+import ast
 import json
 import re
 from typing import Any, Dict, List
 from .base import BaseAgent
 from ..bus import SwarmMessage
 from ...gateway.schema_guard import TesterTestsSchema, call_with_schema
+
+
+def _filter_valid_tests(raw_tests: List[str]) -> List[str]:
+    """Keep only syntactically valid Python test snippets (avoid failing coder on tester typos)."""
+    valid: List[str] = []
+    for t in raw_tests:
+        src = str(t).strip()
+        if not src or "assert True" in src and src.count("assert ") == 1:
+            continue
+        try:
+            ast.parse(src)
+        except SyntaxError:
+            continue
+        valid.append(src)
+    return valid
 
 
 class TesterAgent(BaseAgent):
@@ -15,7 +31,14 @@ class TesterAgent(BaseAgent):
         contract_spec: Dict[str, Any],
         round_no: int = 1,
         run_id: str = "run_0",
+        existing_code: str = "",
+        goal: str = "",
     ) -> List[str]:
+        ctx_parts = [f"Author acceptance tests for cell {cell_id}: {json.dumps(contract_spec)}"]
+        if goal:
+            ctx_parts.append(f"Goal:\n{goal[:3000]}")
+        if existing_code:
+            ctx_parts.append(f"Target module API / existing source:\n```python\n{existing_code[:8000]}\n```")
         prompt = {
             "alias": "qa",
             "role": "tester",
@@ -23,14 +46,16 @@ class TesterAgent(BaseAgent):
                 {
                     "role": "system",
                     "content": (
-                        "ROLE: tester. Write concrete, non-trivial pytest assertions testing edge cases. "
+                        "ROLE: tester. Write 2-4 concise, syntactically valid pytest functions testing real behavior and edge cases. "
+                        "Use the exact class/function names from the target module source. "
                         "Assume target module symbols are ALREADY imported in scope (never import target file by filename). "
-                        "Never emit `assert True`. Respond as JSON: {\"tests\": [\"def test_...(): ...\"]}"
+                        "Never emit bare `assert True`. "
+                        'Respond ONLY as JSON: {"tests": ["def test_...():\\n    ..."]}'
                     ),
                 },
-                {"role": "user", "content": f"Author acceptance tests for cell {cell_id}: {json.dumps(contract_spec)}"},
+                {"role": "user", "content": "\n\n".join(ctx_parts)},
             ],
-            "max_tokens": 900,
+            "max_tokens": 2400,
         }
         tests: List[str] = []
         try:
@@ -40,7 +65,7 @@ class TesterAgent(BaseAgent):
                 TesterTestsSchema,
                 max_repairs=1,
             )
-            tests = [str(t) for t in parsed.tests if str(t).strip()]
+            tests = _filter_valid_tests([str(t) for t in parsed.tests if str(t).strip()])
         except Exception:
             tests = []
 

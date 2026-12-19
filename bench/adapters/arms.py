@@ -472,91 +472,105 @@ async def run_arm_on_task(
                     if ok_l0:
                         break
 
-            elif arm == "A2":
-                # Budget-matched monolithic iterative loop with local visible-test feedback + self-review
+            elif arm in ("A2", "A2x3"):
+                # A2: Budget-matched monolithic iterative loop with local visible-test feedback + self-review
+                # A2x3: Best-of-3 independent monolithic trajectories (stress baseline matching E3 token cost)
+                n_restarts = 3 if arm == "A2x3" else 1
                 verifier = VerificationPipeline(test_runner=SandboxedTestRunner(use_docker=False))
-                feedback = ""
                 best_files: Dict[str, str] = {}
-                for rnd in range(a2_max_rounds):
-                    if caller.tokens_total >= int(token_cap * 0.92) or caller.calls_used >= call_cap - 1:
-                        break
-                    rep = await caller({
-                        "alias": "code",
-                        "role": "monolithic_iter",
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": (
-                                    "You are a senior software engineer solving a repository task iteratively. "
-                                    "Edit only the files required. "
-                                    'Respond ONLY as JSON: {"files": {"path.py": "full updated source"}, "notes": "..."}'
-                                ),
-                            },
-                            {
-                                "role": "user",
-                                "content": (
-                                    f"Round {rnd + 1}/{a2_max_rounds}\nTask:\n{task.prompt}\n\n"
-                                    f"Repository snapshot:\n{json.dumps(snap)}\n\n"
-                                    f"Previous test/syntax feedback:\n{feedback or 'None (initial attempt)'}"
-                                ),
-                            },
-                        ],
-                        "max_tokens": 8192,
-                    })
-                    parsed = _extract_json(rep["content"]) or {}
-                    cand = parsed.get("files") if isinstance(parsed.get("files"), dict) else {}
-                    if cand:
-                        cand_map = {str(k): str(v) for k, v in cand.items()}
-                        if time_to_first_patch_s is None:
-                            time_to_first_patch_s = round(time.monotonic() - t_wall0, 3)
-                        best_files = cand_map
-                        with tempfile.TemporaryDirectory(prefix="rg_a2_") as tmp:
-                            work = Path(tmp)
-                            shutil.copytree(task.repo_dir, work, dirs_exist_ok=True)
-                            l0_errs = []
-                            for fn, src in cand_map.items():
-                                dest = assert_path_in_scope(work, fn)
-                                dest.parent.mkdir(parents=True, exist_ok=True)
-                                dest.write_text(src, encoding="utf-8")
-                                ok_i, err_i = verifier.verify_l0("", [fn], list(cand_map.keys()), patch_code=src)
-                                if not ok_i:
-                                    l0_errs.append(f"{fn}: {err_i}")
-                            if l0_errs:
-                                feedback = "Syntax/L0 failed:\n" + "\n".join(l0_errs)
-                                continue
-                            vis_ok, vis_out = _run_visible_tests_only(work, timeout_s=min(task.timeout_s, 20.0))
-                            if not vis_ok:
-                                feedback = f"Visible tests failed:\n{vis_out}"
-                                continue
-                        # Self-review step within budget (also gives honest verdict/confidence for H2!)
-                        if caller.calls_used < call_cap and caller.tokens_total < token_cap:
-                            rev = await caller({
-                                "alias": "qa",
-                                "role": "monolithic_self_review",
-                                "messages": [
-                                    {
-                                        "role": "system",
-                                        "content": (
-                                            "Critically review your proposed patch against EVERY requirement and edge case in the task. "
-                                            'Respond ONLY as JSON: {"verdict": "PASS"|"FAIL", "confidence": 0.0-1.0, "issues": ["..."]}'
-                                        ),
-                                    },
-                                    {
-                                        "role": "user",
-                                        "content": f"Task:\n{task.prompt}\nPatch diff:\n{files_to_unified_diff(snap, cand_map)[:16000]}",
-                                    },
-                                ],
-                                "max_tokens": 900,
-                            })
-                            rev_p = _extract_json(rev["content"]) or {}
-                            if rev_p.get("confidence") is not None:
-                                self_confidence = float(rev_p["confidence"])
-                            if rev_p.get("verdict") in ("PASS", "FAIL"):
-                                self_verdict = str(rev_p["verdict"])
-                            issues = rev_p.get("issues") or []
-                            if self_verdict == "PASS" or not issues:
-                                break
-                            feedback = "Self-review found issues:\n" + "\n".join(str(x) for x in issues[:8])
+                best_score = -1
+                for restart_idx in range(n_restarts):
+                    feedback = ""
+                    cand_best: Dict[str, str] = {}
+                    cand_score = 0
+                    for rnd in range(a2_max_rounds):
+                        if caller.tokens_total >= int(token_cap * 0.92) or caller.calls_used >= call_cap - 1:
+                            break
+                        rep = await caller({
+                            "alias": "code",
+                            "role": "monolithic_iter",
+                            "messages": [
+                                {
+                                    "role": "system",
+                                    "content": (
+                                        "You are a senior software engineer solving a repository task iteratively. "
+                                        "Edit only the files required. "
+                                        'Respond ONLY as JSON: {"files": {"path.py": "full updated source"}, "notes": "..."}'
+                                    ),
+                                },
+                                {
+                                    "role": "user",
+                                    "content": (
+                                        f"Attempt {restart_idx + 1}/{n_restarts}, Round {rnd + 1}/{a2_max_rounds}\nTask:\n{task.prompt}\n\n"
+                                        f"Repository snapshot:\n{json.dumps(snap)}\n\n"
+                                        f"Previous test/syntax feedback:\n{feedback or 'None (initial attempt)'}"
+                                    ),
+                                },
+                            ],
+                            "max_tokens": 8192,
+                            "temperature": 0.4 if n_restarts > 1 else temperature,
+                        })
+                        parsed = _extract_json(rep["content"]) or {}
+                        cand = parsed.get("files") if isinstance(parsed.get("files"), dict) else {}
+                        if cand:
+                            cand_map = {str(k): str(v) for k, v in cand.items()}
+                            if time_to_first_patch_s is None:
+                                time_to_first_patch_s = round(time.monotonic() - t_wall0, 3)
+                            cand_best = cand_map
+                            with tempfile.TemporaryDirectory(prefix="rg_a2_") as tmp:
+                                work = Path(tmp)
+                                shutil.copytree(task.repo_dir, work, dirs_exist_ok=True)
+                                l0_errs = []
+                                for fn, src in cand_map.items():
+                                    dest = assert_path_in_scope(work, fn)
+                                    dest.parent.mkdir(parents=True, exist_ok=True)
+                                    dest.write_text(src, encoding="utf-8")
+                                    ok_i, err_i = verifier.verify_l0("", [fn], list(cand_map.keys()), patch_code=src)
+                                    if not ok_i:
+                                        l0_errs.append(f"{fn}: {err_i}")
+                                if l0_errs:
+                                    cand_score = max(cand_score, 1)
+                                    feedback = "Syntax/L0 failed:\n" + "\n".join(l0_errs)
+                                    continue
+                                cand_score = max(cand_score, 2)
+                                vis_ok, vis_out = _run_visible_tests_only(work, timeout_s=min(task.timeout_s, 20.0))
+                                if not vis_ok:
+                                    feedback = f"Visible tests failed:\n{vis_out}"
+                                    continue
+                                cand_score = max(cand_score, 3)
+                            # Self-review step within budget
+                            if caller.calls_used < call_cap and caller.tokens_total < token_cap:
+                                rev = await caller({
+                                    "alias": "qa",
+                                    "role": "monolithic_self_review",
+                                    "messages": [
+                                        {
+                                            "role": "system",
+                                            "content": (
+                                                "Critically review your proposed patch against EVERY requirement and edge case in the task. "
+                                                'Respond ONLY as JSON: {"verdict": "PASS"|"FAIL", "confidence": 0.0-1.0, "issues": ["..."]}'
+                                            ),
+                                        },
+                                        {
+                                            "role": "user",
+                                            "content": f"Task:\n{task.prompt}\nPatch diff:\n{files_to_unified_diff(snap, cand_map)[:16000]}",
+                                        },
+                                    ],
+                                    "max_tokens": 900,
+                                })
+                                rev_p = _extract_json(rev["content"]) or {}
+                                if rev_p.get("confidence") is not None:
+                                    self_confidence = float(rev_p["confidence"])
+                                if rev_p.get("verdict") in ("PASS", "FAIL"):
+                                    self_verdict = str(rev_p["verdict"])
+                                issues = rev_p.get("issues") or []
+                                if self_verdict == "PASS" or not issues:
+                                    cand_score = max(cand_score, 4)
+                                    break
+                                feedback = "Self-review found issues:\n" + "\n".join(str(x) for x in issues[:8])
+                    if cand_best and cand_score > best_score:
+                        best_score = cand_score
+                        best_files = cand_best
                 updated_files = best_files
 
             elif arm == "F":

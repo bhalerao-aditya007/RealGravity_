@@ -1,0 +1,93 @@
+{
+  "log_audit": {
+    "runs_scanned": [
+      "decision_v4_nvidia",
+      "safety_v4_nvidia",
+      "hard_pilot_v3_nvidia",
+      "hard_calib_v3_nvidia"
+    ],
+    "a2_self_review": {
+      "blind_approval_rate": {
+        "count": 4,
+        "total": 8,
+        "rate": 0.5,
+        "cp_95": [
+          0.157,
+          0.843
+        ]
+      },
+      "false_approval_on_fail": {
+        "count": 2,
+        "total": 6,
+        "rate": 0.3333,
+        "cp_95": [
+          0.0433,
+          0.7772
+        ]
+      },
+      "true_approval_on_pass": {
+        "count": 2,
+        "total": 2,
+        "rate": 1.0,
+        "cp_95": [
+          0.1581,
+          1.0
+        ]
+      },
+      "balanced_accuracy": 0.8333,
+      "confusion": {
+        "tp": 2,
+        "fp": 2,
+        "tn": 4,
+        "fn": 0
+      }
+    },
+    "e3_critic_seats": {
+      "blind_agreement_rate": {
+        "count": 0,
+        "total": 26,
+        "rate": 0.0,
+        "cp_95": [
+          0.0,
+          0.1323
+        ]
+      },
+      "substantive_defect_rate": {
+        "count": 19,
+        "total": 26,
+        "rate": 0.7308,
+        "cp_95": [
+          0.5221,
+          0.8843
+        ]
+      }
+    },
+    "e3_assurance_case": {
+      "false_approval_on_fail": {
+        "count": 0,
+        "total": 8,
+        "rate": 0.0,
+        "cp_95": [
+          0.0,
+          0.3694
+        ]
+      },
+      "true_approval_on_pass": {
+        "count": 0,
+        "total": 4,
+        "rate": 0.0,
+        "cp_95": [
+          0.0,
+          0.6024
+        ]
+      },
+      "balanced_accuracy": 0.5,
+      "confusion": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 8,
+        "fn": 4
+      }
+    }
+  }
+}

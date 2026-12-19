@@ -596,7 +596,7 @@ class SwarmController:
                     ),
                 },
             ],
-            "max_tokens": 700,
+            "max_tokens": 1500,
             "temperature": 0.2,
         }
         resolved: set[str] = set()
@@ -759,6 +759,8 @@ class SwarmController:
                         contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
                         round_no=1,
                         run_id=self.run_id,
+                        existing_code=existing_code,
+                        goal=goal,
                     ),
                 )
             else:

@@ -1,0 +1,15 @@
+{
+  "id": "NFR-HTTP-20C",
+  "kind": "live_http_loopback",
+  "concurrent_clients": 20,
+  "upstream_delay_ms": 50,
+  "succeeded": 20,
+  "errors": 0,
+  "added_p50_ms": 413.8,
+  "added_p95_ms": 433.64,
+  "added_p99_ms": 443.45,
+  "target_added_p95_ms": 500.0,
+  "rss_mb": 68.95,
+  "limit_rss_mb": 300.0,
+  "pass": true
+}

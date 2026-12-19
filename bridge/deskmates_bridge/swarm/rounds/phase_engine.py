@@ -410,24 +410,37 @@ class PhaseEngine:
                     },
                     {
                         "role": "user",
-                        "content": f"Cluster {c.id} ({c.name}): {c.summary}",
+                        "content": f"Cluster {c.id} ({c.name}): {c.summary[:1600]}",
                     },
                 ],
-                "max_tokens": 600,
+                "max_tokens": 1200,
                 "temperature": seat.temperature,
             }
             res = await llm_caller(req, agent_id=seat.seat_id, role="critic")
             if res is None:
                 raise RuntimeError(f"llm_caller returned None during critique for {seat.seat_id}")
             raw = res.content if hasattr(res, "content") else str(res.get("content", ""))
-            parsed = _extract_json_obj(raw) or {}
-            sev = str(parsed.get("severity", "medium")).lower()
-            if sev not in ("low", "medium", "high", "blocker"):
-                sev = "medium"
+            parsed = _extract_json_obj(raw)
+            if not parsed or not str(parsed.get("objection") or "").strip():
+                # Do not stuff raw code/truncated fallback text into unresolved critiques.
+                obj_text = raw.strip()
+                if obj_text.startswith("```") or len(obj_text) < 12:
+                    return
+                sev = "low"
+                obj_clean = obj_text[:300]
+                parsed = {}
+            else:
+                sev = str(parsed.get("severity", "medium")).lower()
+                if sev not in ("low", "medium", "high", "blocker"):
+                    sev = "medium"
+                obj_clean = str(parsed.get("objection")).strip()[:600]
+                # Guard against a critic accidentally pasting a fenced code file as an objection.
+                if obj_clean.startswith("```"):
+                    sev = "low"
             self.record_critique(
                 seat_id=seat.seat_id,
                 cluster_id=cluster_id,
-                objection=str(parsed.get("objection") or raw.strip()[:400]),
+                objection=obj_clean,
                 severity=sev,
                 counterexample=parsed.get("counterexample"),
                 evidence=parsed.get("evidence"),
@@ -628,7 +641,9 @@ class PhaseEngine:
         outlier_cluster = next((c for c in self.clusters if c.is_outlier_tray), None)
         dissent_record = {
             "top_outlier": outlier_cluster.name if outlier_cluster else None,
-            "unresolved_objections": unresolved_high or [c["objection"] for c in self.critiques if c.get("severity") == "medium"][:3],
+            # Keep medium critiques separate from blocking unresolved_high defects.
+            "unresolved_objections": list(unresolved_high),
+            "residual_advisories": [c["objection"] for c in self.critiques if c.get("severity") == "medium"][:3],
         }
 
         summary_text = llm_summary or (

@@ -25,6 +25,8 @@
 | `safety_v4_nvidia` | `safety` | `nvidia/qwen/qwen4-35b-a3b` | `6b1412f` | `E3` | 2/4 (2/3 excl. INFRA) | **0.5000** [0.0676, 0.9324] | 0.500 | 102798 | 69 | 51399.0 | 128.77 | 1/0/0 |
 | `smoke_v2_nvidia_qwen4` | `smoke` | `nvidia/qwen/qwen4-35b-a3b` | `3bf8bf0` | `A0` | 3/3 (3/3 excl. INFRA) | **1.0000** [0.2924, 1.0000] | 1.000 | 2497 | 3 | 832.3 | 6.63 | 0/0/0 |
 | `smoke_v2_nvidia_qwen4` | `smoke` | `nvidia/qwen/qwen4-35b-a3b` | `3bf8bf0` | `E3` | 3/3 (3/3 excl. INFRA) | **1.0000** [0.2924, 1.0000] | 1.000 | 69663 | 73 | 23221.0 | 120.63 | 0/0/0 |
+| `v5_nv_or_dec03` | `decision` | `nvidia_openrouter/nvidia/nemotron-3.5-super-vl:free` | `70202d1` | `A0` | 0/1 (0/1 excl. INFRA) | **0.0000** [0.0000, 0.9750] | 0.200 | 9496 | 1 | N/A | 112.68 | 0/0/0 |
+| `v5_nv_or_dec03` | `decision` | `nvidia_openrouter/nvidia/nemotron-3.5-super-vl:free` | `70202d1` | `E3` | 0/1 (0/1 excl. INFRA) | **0.0000** [0.0000, 0.9750] | 0.200 | 106018 | 28 | N/A | 458.24 | 0/0/0 |
 | `verify_v5_dec03_or` | `decision` | `openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | `4a4041b` | `E3` | 0/1 (0/1 excl. INFRA) | **0.0000** [0.0000, 0.9750] | 0.000 | 85985 | 26 | N/A | 527.32 | 0/0/0 |
 
 ## Table 2. Exploratory Secondary Metric — Failed Hidden Tests (Decision Suite)
@@ -40,6 +42,8 @@
 | `decision_v4_openrouter_dec01` | `A0` | 0 | 5 | 5 | 5957 | 0/0/1 | 1.0000 | 1.0000 |
 | `decision_v4_openrouter_dec01` | `A2` | 0 | 5 | 5 | 25554 | — | — | — |
 | `decision_v4_openrouter_dec01` | `E3` | 0 | 0 | 0 | 50656 | 0/0/1 | 1.0000 | 1.0000 |
+| `v5_nv_or_dec03` | `A0` | 1 | 4 | 5 | 9496 | — | — | — |
+| `v5_nv_or_dec03` | `E3` | 1 | 4 | 5 | 106018 | — | — | — |
 | `verify_v5_dec03_or` | `E3` | 0 | 1 | 1 | 85985 | — | — | — |
 
 ## Table 3. Verifier Calibration, Balanced Accuracy & False Assurance
@@ -61,11 +65,12 @@
 | `safety_v4_nvidia` | `E3` | 0 | 0 | 1 | 2 | 0.0000 | 1.0000 | **0.5000** | 0.0000 | 0.1111 | 0.5433 |
 | `smoke_v2_nvidia_qwen4` | `A0` | 3 | 0 | 0 | 0 | 1.0000 | N/A | **N/A** | N/A | 0.0000 | 0.0150 |
 | `smoke_v2_nvidia_qwen4` | `E3` | 0 | 0 | 0 | 3 | 0.0000 | N/A | **N/A** | N/A | 0.0000 | 0.8100 |
+| `v5_nv_or_dec03` | `E3` | 0 | 0 | 1 | 0 | N/A | 1.0000 | **N/A** | 0.0000 | 1.0000 | 0.0100 |
 | `verify_v5_dec03_or` | `E3` | 0 | 0 | 1 | 0 | N/A | 1.0000 | **N/A** | 0.0000 | 1.0000 | 0.0100 |
 | **`POOLED (main)`** | **`A0`** | 8 | 6 | 0 | 0 | 1.0000 | 0.0000 | **0.5000** | 1.0000 | 0.4280 | 0.3604 |
 | **`POOLED (main)`** | **`A1`** | 3 | 8 | 0 | 0 | 1.0000 | 0.0000 | **0.5000** | 1.0000 | 0.5598 | 0.6139 |
 | **`POOLED (main)`** | **`A2`** | 2 | 2 | 4 | 0 | 1.0000 | 0.6667 | **0.8333** | 0.3333 | 0.8143 | 0.6024 |
-| **`POOLED (main)`** | **`E3`** | 0 | 0 | 9 | 7 | 0.0000 | 1.0000 | **0.5000** | 0.0000 | 0.6851 | 0.3600 |
+| **`POOLED (main)`** | **`E3`** | 0 | 0 | 10 | 7 | 0.0000 | 1.0000 | **0.5000** | 0.0000 | 0.6794 | 0.3394 |
 
 ## Table 4. Per-Task Outcome & Time Matrix (Main Runs)
 
@@ -122,6 +127,11 @@
 | `task-02-string-validation` | **PASS** (1/1, 1429t, 11.904s, v=PASS) | **PASS** (1/1, 23031t, 78.716s, v=FAIL) |
 | `task-03-bug-hunt` | **PASS** (1/1, 593t, 4.015s, v=PASS) | **PASS** (1/1, 25908t, 116.963s, v=FAIL) |
 
+### `v5_nv_or_dec03`
+| Task | `A0` | `E3` |
+| --- | :---: | :---: |
+| `dec-03-multitenant-limiter` | **FAIL** (1/5, 9496t, 112.676s) | **FAIL** (1/5, 106018t, 458.236s, v=FAIL) |
+
 ### `verify_v5_dec03_or`
 | Task | `E3` |
 | --- | :---: |
@@ -170,6 +180,7 @@
 | `hard_pilot_v3_nvidia` | `True` | 114 | `True` | `False` | 8 | 0 | 0 | **FAIL** |
 | `safety_v4_nvidia` | `True` | 90 | `True` | `True` | 10 | 0 | 0 | **PASS** |
 | `smoke_v2_nvidia_qwen4` | `True` | 82 | `True` | `False` | 4 | 1 | 0 | **FAIL** |
+| `v5_nv_or_dec03` | `True` | 30 | `True` | `True` | 2 | 0 | 0 | **PASS** |
 | `verify_v5_dec03_or` | `True` | 26 | `True` | `True` | 1 | 0 | 0 | **PASS** |
 | `hard_calib_nvidia_qwen4` | `True` | 60 | — | — | — | — | 0 | *(unverified)* |
 | `hard_v4_nvidia` | `True` | 134 | `True` | `True` | 0 | 0 | 0 | **PASS** |

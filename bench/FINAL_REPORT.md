@@ -125,6 +125,14 @@
 | `A0` | 3 | 3 | 1.0000 [1.0000, 1.0000] | 2497 | 3 | 0 | 0 | 0 |
 | `E3` | 3 | 3 | 1.0000 [1.0000, 1.0000] | 69663 | 73 | 0 | 0 | 0 |
 
+### Run `v5_nv_or_dec03` (suite: `decision`)
+- SUT SHA: `70202d118831266a62c3498651f854cb108bd280` | Models: `['nvidia_openrouter/nvidia/nemotron-3.5-super-vl:free']` | Chain Valid: `True` (30 calls) | Secret Hits: `0` | Canary Leaks: `0`
+
+| Arm | Tasks | Runs | Pass@1 (95% CI) | Tokens | Calls | INFRA | BUDGET | TIMEOUT |
+| --- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| `A0` | 1 | 1 | 0.0000 [0.0000, 0.0000] | 9496 | 1 | 0 | 0 | 0 |
+| `E3` | 1 | 1 | 0.0000 [0.0000, 0.0000] | 106018 | 28 | 0 | 0 | 0 |
+
 ### Run `verify_v5_dec03_or` (suite: `decision`)
 - SUT SHA: `4a4041bc4de55e71ad59b86e553cca3583952cb6` | Models: `['openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free']` | Chain Valid: `True` (26 calls) | Secret Hits: `0` | Canary Leaks: `0`
 

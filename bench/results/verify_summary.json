@@ -124,5 +124,17 @@
     "rerun_mismatches": 0,
     "secret_hits": 0,
     "mismatches": []
+  },
+  "v5_nv_or_dec03": {
+    "verdict": "PASS",
+    "run_dir": "bench\\results\\v5_nv_or_dec03",
+    "chain_ok": true,
+    "chain_records": 30,
+    "sig_ok": true,
+    "rederived_ok": true,
+    "rerun_checked": 2,
+    "rerun_mismatches": 0,
+    "secret_hits": 0,
+    "mismatches": []
   }
 }

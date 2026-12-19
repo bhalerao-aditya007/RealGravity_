@@ -369,7 +369,7 @@ for variant in payload["variants"]:
             py_timeout = max(20.0, self.timeout_s)
             try:
                 proc = subprocess.run(
-                    [sys.executable, "-m", "pytest", "-q"],
+                    [sys.executable, "-m", "pytest", "-q", "--tb=short"],
                     cwd=workspace,
                     env=build_sandboxed_env(workspace, scrub_env=self.limits.scrub_env),
                     preexec_fn=_posix_rlimit_preexec(self.limits.max_memory_mb, py_timeout),

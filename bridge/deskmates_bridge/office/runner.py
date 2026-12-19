@@ -1566,6 +1566,22 @@ class OfficeRunner:
                 )
                 only_tests_need_rework = app_clean_now and not app_truncated and (not valid_tests_now or is_test_mismatch)
                 test_feedback = (local_err or failure_reason)[:800] if only_tests_need_rework else ""
+                def _compact_err(text: str, limit: int = 1600) -> str:
+                    raw = (text or "").strip()
+                    if len(raw) <= limit:
+                        return raw
+                    key_lines = [
+                        ln for ln in raw.splitlines()
+                        if ln.startswith(("E ", "ERROR", "FAILED", "SyntaxError", "ImportError", "ModuleNotFoundError"))
+                        or "short test summary info" in ln
+                    ]
+                    if key_lines:
+                        joined = "\n".join(key_lines[:40])
+                        if len(joined) <= limit:
+                            return joined + "\n---\n" + raw[-(limit - len(joined) - 5):]
+                        return joined[:limit]
+                    return raw[: limit // 3] + "\n...\n" + raw[-(limit - (limit // 3) - 5):]
+
                 if attempt < self.max_rework:
                     rework_tid = "T2" if only_tests_need_rework else "T1"
                     if rework_tid == "T1":
@@ -1581,8 +1597,8 @@ class OfficeRunner:
                         task_id=rework_tid,
                     )
                     feedback_context = (
-                        f"Local syntax/test errors:\n{(local_err or 'None')[:800]}\n\n"
-                        f"pytest output:\n{pytest_summary[:1000]}\n\n"
+                        f"Local syntax/test errors:\n{_compact_err(local_err or 'None', 1400)}\n\n"
+                        f"pytest output:\n{_compact_err(pytest_summary, 1600)}\n\n"
                         f"QA feedback:\n{qa_out[:900]}"
                     )
 

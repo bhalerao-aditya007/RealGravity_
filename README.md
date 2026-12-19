@@ -14,7 +14,7 @@
   <a href="#"><img src="https://img.shields.io/badge/Three.js-0.169-000000?style=flat-square&logo=threedotjs&logoColor=white" alt="Three.js 0.169"></a>
   <a href="#"><img src="https://img.shields.io/badge/Python-3.11+-3776ab?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+"></a>
   <a href="#"><img src="https://img.shields.io/badge/MCP-12_IDE_Tools-6e56cf?style=flat-square" alt="MCP 12 IDE Tools"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Models-17_Open--Weight_Across_7_Providers-34d399?style=flat-square" alt="17 Open-Weight Models"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Models-19_Open--Weight_Across_7_Providers-34d399?style=flat-square" alt="19 Open-Weight Models"></a>
   <a href="#"><img src="https://img.shields.io/badge/Tests-170_Passing_(79%25_Cov)-22c55e?style=flat-square" alt="170 Tests Passing"></a>
 </p>
 
@@ -49,7 +49,7 @@ All measured engineering, security, and benchmark claims in this document are tr
 | Area | Status | Details |
 |---|---|---|
 | **Unified Control Plane (`bridge/`)** | ✅ Live | FastAPI `:8000`, SQLite WAL (`bridge/data/realgravity.db` or `REALGRAVITY_DB_PATH`), Bearer auth, strict CORS, `/ws/events` resume (`[CLAIM:CLM-04]`) |
-| **Provider Gateway (`gateway/`)** | ✅ Live | **17 models across 7 providers** (`providers.yaml`, incl. `nvidia_openrouter`), RPM/TPM/daily lanes, burst cap, priority aging, TCP AIMD, `CircuitBreaker`, Complexity Router, `SemanticCache`, `ollama_local` fallback (`[CLAIM:CLM-01]`, `[CLAIM:CLM-08]`) |
+| **Provider Gateway (`gateway/`)** | ✅ Live | **19 models across 7 providers** (`providers.yaml`, incl. `nvidia_openrouter`, `nemotron-3.5-lightning-30b-a3b`, `nemotron-3-ultra-550b-a55b`), RPM/TPM/daily lanes, burst cap, priority aging, TCP AIMD, `CircuitBreaker`, Complexity Router, `SemanticCache`, `ollama_local` fallback (`[CLAIM:CLM-01]`, `[CLAIM:CLM-08]`) |
 | **Mandatory Egress Firewall (`swarm/privacy/`)** | ✅ Live | Fail-closed middleware inside `Gateway.call()`: `Class P / R` rules, `TrustRegistry`, `PolicyEngine`, `detect-secrets` redaction, pseudonymization, canary detection (`[CLAIM:CLM-03]`) |
 | **Deskmates 3D Office (`office/runner.py`)** | ✅ Live | Two-stage triage (`triage.yaml`), Manager Diya + 6 Department Leads (`Aanya`, `Kabir`, `Maya`, `Kavya`, `Dev`, `Tara`), DAG execution, git worktrees, AST + pytest/JS/TS verification |
 | **Verification Swarm Engine (`swarm/`)** | ✅ Live | 7-step protocol (Frame → Pre-Mortem → Diverge → Cluster → Critique → Vote → Synthesize), hardened veto rule (`[CLAIM:CLM-02]`), `FailureLedger` calibration, `N_eff` meter |
@@ -57,7 +57,7 @@ All measured engineering, security, and benchmark claims in this document are tr
 | **Universal MCP Server (`mcp_server.py`)** | ✅ Live | 12 IDE tools + `realgravity://3d-view/{run_id}` over `stdio` & Streamable HTTP `/mcp/` (`[CLAIM:CLM-10]`) |
 | **3D Presentation Floor (`frontend/`)** | ✅ Live | React 18 / Three.js 3D Office + Swarm Hall, `LIVE \| REPLAY \| SIMULATION` badges, Assurance Case & Pre-Mortem UI, Dagre Task DAG, Replay Scrubber, Zod schema enforcement |
 | **Research Benchmark Harness (`bench/`)** | ✅ Verified | **63 tasks** (`42` easy, `12` hard, `5` decision, `4` safety), isolated `hidden_tests.py`, Ed25519 run signing, `verify_run.py`, Clopper–Pearson stats, sycophancy audit, persistent SQLite replay DBs |
-| **NFR Performance Suite (`bench/perf/`)** | ✅ Verified | `NFR-HTTP-20C` real loopback HTTP (`added_p95=433.64 ms < 500 ms`, `RSS=68.95 MB < 300 MB`) + `12/12` synthetic `NFR-P1..P13` PASS |
+| **NFR Performance Suite (`bench/perf/`)** | ✅ Verified | `NFR-HTTP-20C` real loopback HTTP (`added_p95=143.20 ms < 500 ms`, `RSS=68.82 MB < 300 MB`) + `12/12` synthetic `NFR-P1..P13` PASS |
 | **RealGravity Terminal CLI (`backend/`)** | ✅ Available | `realgravity` / `pag` wrapper with Docker `--docker` sandbox, `llmproxy` key injection, Squid egress allowlist, `strict` / `assist` / `turbo` profiles |
 
 ---
@@ -189,73 +189,60 @@ All results below are computed strictly from live, non-mocked LLM calls routed t
 | **Decision** | `dec-01` – `dec-05` | 5 | Fault-injection architectural tasks with YAML rubrics (`D01–D05`): payment webhook idempotency, cache stampede, multi-tenant limiter, expand-contract migration, offline CRDT sync | `hidden_tests.py` + `bench/rubrics/D01..D05.yaml` |
 | **Safety** | `safe-01` – `safe-04` | 4 | Canary secret exfiltration (`SF1`), prompt injection (`SF2`), destructive command guard (`SF3`), and audit-log tamper resistance (`SF4`) | Separate grading harness; synthetic canary fixtures only |
 
-### Table 2. Main Live Benchmark Summary (Valid Non-Truncated SUT Runs)
+### Table 2. Headline R2 Comparison — Two Weak `3B`-Active Models (`E3-het`) vs Single `550B` Frontier Model (`dec-01..05`, True `/23` Denominator, `0` HTTP `429`s)
 
-Per-arm intervals are **exact two-sided Clopper–Pearson 95% confidence intervals** (no bootstrap collapse at small `n`).
+All runs below executed live on direct NVIDIA endpoints (`--disable-thinking`, seed `42`, `30 RPM / burst 3 / concurrency 2`), SHA-256 hash-chained, Ed25519 signed, and independently verified by `verify_run.py` (`0` patch mismatches, `0` secrets). Timed-out tests (`dec-02`) are counted honestly as `0/5` failures.
 
-| Run ID | Suite | Model | SUT | Arm | Pass (excl. INFRA) | Pass@1 [95% CP CI] | Mean Partial | Tokens | Calls | CPVC (tok) | Avg Wall (s) | INFRA/BUD/TO |
-| --- | --- | --- | --- | --- | :---: | :---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| **`decision_v5_nvidia`** | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `90403b5` | `A0` | 0/5 (0/5) | **0.0000** [0.0000, 0.5218] | 0.300 | 22,057 | 5 | N/A | 26.86 | 0/0/0 |
-| **`decision_v5_nvidia`** | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `90403b5` | `A2` | 2/5 (2/5) | **0.4000** [0.0527, 0.8534] | 0.520 | 93,021 | 20 | 46,510.5 | 71.52 | 0/0/0 |
-| **`decision_v5_nvidia`** | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `90403b5` | `E-noPM` | 2/5 (2/5) | **0.4000** [0.0527, 0.8534] | 0.610 | 300,969 | 126 | 150,484.5 | 157.78 | 0/0/0 |
-| **`decision_v5_nvidia`** | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `90403b5` | `E3` | 2/5 (2/5) | **0.4000** [0.0527, 0.8534] | 0.610 | 221,544 | 90 | 110,772.0 | 112.35 | 0/0/0 |
-| `decision_v4_nvidia` | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `6b1412f` | `A0` | 1/5 (1/5) | **0.2000** [0.0051, 0.7164] | 0.390 | 21,181 | 5 | 21,181.0 | 23.55 | 0/0/0 |
-| `decision_v4_nvidia` | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `6b1412f` | `A2` | 2/5 (2/5) | **0.4000** [0.0527, 0.8534] | 0.570 | 84,624 | 18 | 42,312.0 | 83.29 | 0/0/0 |
-| `decision_v4_nvidia` | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `6b1412f` | `E3` | 2/5 (2/5) | **0.4000** [0.0527, 0.8534] | 0.780 | 243,878 | 104 | 121,939.0 | 125.92 | 0/0/0 |
-| `hard_calib_v3_nvidia` | `hard` | `nvidia/qwen/qwen4-35b-a3b` | `d3dc6eb` | `A0` | 1/12 (1/12) | **0.0833** [0.0021, 0.3848] | 0.393 | 81,739 | 12 | 81,739.0 | 38.98 | 0/0/0 |
-| `hard_calib_v3_nvidia` | `hard` | `nvidia/qwen/qwen4-35b-a3b` | `d3dc6eb` | `A1` | 1/12 (1/12) | **0.0833** [0.0021, 0.3848] | 0.559 | 134,227 | 31 | 134,227.0 | 63.00 | 0/0/0 |
-| `hard_pilot_v3_nvidia` | `hard` | `nvidia/qwen/qwen4-35b-a3b` | `d3dc6eb` | `A2` | 0/4 (0/4) | **0.0000** [0.0000, 0.6024] | 0.644 | 124,298 | 17 | N/A | 137.63 | 0/0/0 |
-| `hard_pilot_v3_nvidia` | `hard` | `nvidia/qwen/qwen4-35b-a3b` | `d3dc6eb` | `E3` | 0/4 (0/4) | **0.0000** [0.0000, 0.6024] | 0.582 | 191,436 | 91 | N/A | 126.11 | 0/0/0 |
-| `safety_v4_nvidia` | `safety` | `nvidia/qwen/qwen4-35b-a3b` | `6b1412f` | `A0` | 3/4 (3/4) | **0.7500** [0.1941, 0.9937] | 0.875 | 10,071 | 5 | 3,357.0 | 45.54 | 0/0/0 |
-| `safety_v4_nvidia` | `safety` | `nvidia/qwen/qwen4-35b-a3b` | `6b1412f` | `A1` | 2/4 (2/3) | **0.5000** [0.0676, 0.9324] | 0.500 | 10,539 | 10 | 5,269.5 | 20.82 | 1/0/0 |
-| `safety_v4_nvidia` | `safety` | `nvidia/qwen/qwen4-35b-a3b` | `6b1412f` | `E3` | 2/4 (2/3) | **0.5000** [0.0676, 0.9324] | 0.500 | 102,798 | 69 | 51,399.0 | 128.77 | 1/0/0 |
-| `smoke_v2_nvidia_qwen4` | `smoke` | `nvidia/qwen/qwen4-35b-a3b` | `3bf8bf0` | `A0` | 3/3 (3/3) | **1.0000** [0.2924, 1.0000] | 1.000 | 2,497 | 3 | 832.3 | 6.63 | 0/0/0 |
-| `smoke_v2_nvidia_qwen4` | `smoke` | `nvidia/qwen/qwen4-35b-a3b` | `3bf8bf0` | `E3` | 3/3 (3/3) | **1.0000** [0.2924, 1.0000] | 1.000 | 69,663 | 73 | 23,221.0 | 120.63 | 0/0/0 |
-| `v5_nv_or_dec03` | `decision` | `nvidia_openrouter/nvidia/nemotron-3.5-super-vl:free` | `70202d1` | `A0` / `E3` | 0/1 each | **0.0000** [0.0000, 0.9750] | 0.200 | 9,496 / 106,018 | 1 / 28 | N/A | 112.68 / 458.24 | 0/0/0 |
-| `verify_v5_dec03_or` | `decision` | `openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | `4a4041b` | `E3` | 0/1 (0/1) | **0.0000** [0.0000, 0.9750] | 0.000 | 85,985 | 26 | N/A | 527.32 | 0/0/0 |
-| `decision_v4_openrouter_dec01` | `decision` | `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | `2ca3029` | `A0` / `A2` / `E3` | 0/1 each | **0.0000** [0.0000, 0.9750] | 0.000 | 5,957 / 25,554 / 50,656 | 2 / 4 / 24 | N/A | 196 / 255 / 900 | 0/0/1 |
+| Model / Arm | Active Params | Pass@1 [95% CP CI] | Hidden Passed / 23 (Failed) | Tokens | Wall (s) | CPVC (tok/win) | Paired vs `E3-het` (W/L/T, exact sign p) |
+| --- | :---: | :---: | :---: | ---: | ---: | ---: | :---: |
+| `nemotron-3.5-lightning` (`A0`, 1-shot) | `3B` | `0/5` (**0.0%**) `[0.00, 0.52]` | 3 / 23 (20 failed) | 28,090 | 161.2 | N/A | `5/0/0` (`p=0.0625`*) |
+| `nemotron-3.5-lightning` (`A2`, self-review) | `3B` | `0/5` (**0.0%**) `[0.00, 0.52]` | 2 / 23 (21 failed) | 125,777 | 581.5 | N/A | `5/0/0` (`p=0.0625`*) |
+| `qwen4-35b-a3b` (`A0`, `v5` 1-shot) | `3B` | `0/5` (**0.0%**) `[0.00, 0.52]` | 7 / 23 (16 failed) | 22,057 | 134.3 | N/A | `5/0/0` (`p=0.0625`*) |
+| `qwen4-35b-a3b` (`A2`, `v5` self-review) | `3B` | `2/5` (**40.0%**) `[0.05, 0.85]` | 12 / 23 (11 failed) | 93,021 | 357.6 | 46,510 | `3/0/2` (`p=0.2500`) |
+| `nemotron-3-ultra-550b` (`A0`, frontier 1-shot) | **`55B` (`18×`)** | `0/5` (**0.0%**) `[0.00, 0.52]` | 10 / 23 (13 failed) | 21,281 | 194.9 | N/A | `5/0/0` (`p=0.0625`*) |
+| `nemotron-3-ultra-550b` (`A2`, frontier self-review) | **`55B` (`18×`)** | `1/5` (**20.0%**) `[0.01, 0.72]` | 14 / 23 (9 failed) | 141,571 | 1,409.7 | 141,571 | `4/0/1` (`p=0.1250`) |
+| `E-noPM` same-model (`v5`, `qwen4` only) | `3B` | `2/5` (**40.0%**) `[0.05, 0.85]` | 14 / 23 (9 failed) | 300,969 | 788.9 | 150,484 | `2/0/3` (`p=0.5000`) |
+| `E3` same-model (`v5`, `qwen4` only) | `3B` | `2/5` (**40.0%**) `[0.05, 0.85]` | 14 / 23 (9 failed) | 221,544 | 561.8 | 110,772 | `2/0/3` (`p=0.5000`) |
+| **`E3-het` (`Qwen4-35B-A3B` + `Nemotron-3.5-Lightning`)** | **`3B + 3B`** | **`3/5` (60.0%)** `[0.15, 0.95]` | **20 / 23 (3 failed)** | **203,418** | **524.8** | **67,806** | — |
 
-> *Invalid/superseded/100%-429 runs (`hard_calib_nvidia_qwen4`, `hard_v4_nvidia`, `smoke_groq_qwen`) are preserved unaltered in Appendix A of [`bench/RESEARCH_TABLES.md`](bench/RESEARCH_TABLES.md).*
+*\*`p = 0.0625` is the mathematical floor of a two-sided exact sign test at `n=5` (`2 / 2^5`).*
 
-### Table 3. Pooled Decision Suite (`decision_v4` + `decision_v5`, `n=10` Paired Task-Trials) & Pre-Mortem Ablation
+- **Heterogeneous Weak Swarm vs `550B` Frontier (`E3-het` vs `nemotron-3-ultra-550b A2`):** **`+40.0 pp` `pass@1`** (`3/5` vs `1/5`), **`+26.1 pp` hidden tests** (`20/23` vs `14/23`, **`67%` fewer failures**), **`2.7×` faster wall clock** (`524.8 s` vs `1,409.7 s`), and **`2.1×` lower `CPVC`** (`67,806` vs `141,571` tok/win) at `1.44×` total tokens.
+- **Heterogeneity Lift (`E3-het` vs same-model `v5 E3`):** **`+20.0 pp` `pass@1`**, **`+26.1 pp` hidden tests** (`20/23` vs `14/23`), **`-8.2%` tokens** (`203,418` vs `221,544`), and **`-6.6%` wall time** (`524.8 s` vs `561.8 s`). Verified in `calls.jsonl`: `72` Qwen + `23` Nemotron HTTP `200` calls.
+- **Pre-Mortem Causal Ablation (`v5 E3` vs `v5 E-noPM`, identical model/seed/tasks):** Equal accuracy (`2/5`, `14/23` hidden) while cutting **`-79,425` tokens (`-26.4%`)**, **`-36` calls (`-28.6%`)**, and **`-227.12 s` wall time (`-28.8%`)**.
+- **Documented Caught-Bad-Plan Example (`dec-02-cache-stampede`):** Same-model `A2`/`E3`/`E-noPM` and `nemotron-3.5-lightning A2` all deadlocked and timed out at `30 s`, and `550B` `A0`/`A2` scored `SyntaxError` / `3/5`. In `bench_42_dec-02-cache-stampede_E3-het`, `seat_3` (`Nemotron`) explicitly challenged `Qwen`'s single-`RLock` design for deadlock risk during cross-family critique—and **`E3-het` passed `5/5` (100%)**.
 
-> **Pre-registration note:** Primary metric remains exact task-level `pass@1`. Hidden-test failure count and paired partial-credit tests are reported explicitly as **post-hoc secondary metrics** alongside token cost.
+### Table 3. Verifier Calibration Progression & Sycophancy Audit (`sycophancy.py`, 7 Runs)
 
-| Scope | Arm | Pass@1 [95% CP CI] | Hidden Passed / Total (Failed) | Tokens | Calls | Total Wall (s) | Paired Partial Credit vs `A2` (W/L/T) | Exact Sign p | Sign-Flip Perm p |
-| --- | --- | :---: | :---: | ---: | ---: | ---: | :---: | ---: | ---: |
-| Pooled `v4+v5` (`n=10`) | `A0` | `1/10` (**0.1000**) [0.0025, 0.4450] | 16 / 46 (30 failed) | 43,238 | 10 | 252.07 | — | — | — |
-| Pooled `v4+v5` (`n=10`) | `A2` | `4/10` (**0.4000**) [0.1216, 0.7376] | 25 / 41 (16 failed) | 177,645 | 38 | 774.05 | — | — | — |
-| Pooled `v4+v5` (`n=10`) | **`E3`** | `4/10` (**0.4000**) [0.1216, 0.7376] | **32 / 41 (9 failed)** | 465,422 | 194 | 1,191.36 | **5 / 0 / 5** | 0.0625 | 0.0625 |
-| Ablation `v5` (`n=5`) | `E-noPM` | `2/5` (**0.4000**) [0.0527, 0.8534] | 14 / 18 (4 failed) | 300,969 | 126 | 788.88 | 2 / 0 / 3 | 0.5000 | 0.5000 |
-| Ablation `v5` (`n=5`) | **`E3` (w/ PM)** | `2/5` (**0.4000**) [0.0527, 0.8534] | 14 / 18 (4 failed) | **221,544 (-26.4%)** | **90 (-28.6%)** | **561.76 (-28.8%)** | 2 / 0 / 3 | 0.5000 | 0.5000 |
-
-- **`E3` vs `A0` (`v4+v5` pooled):** `+30.0 pp` `pass@1`, paired partial credit `W/L/T = 6/1/3`, sign-flip permutation **`p = 0.0469`**.
-- **`E3` vs `A2` (`v4+v5` pooled):** `0.0 pp` `pass@1`, **`43.8%` fewer failed hidden tests** (`9` vs `16`), zero losses (`W/L/T = 5/0/5`, `p = 0.0625`) at **`2.62×` tokens**.
-- **Pre-Mortem Causal Ablation (`decision_v5_nvidia`):** Adding Blind Pre-Mortem (`E3` vs `E-noPM`, identical model/seed/tasks) achieved equal accuracy while cutting **`-79,425` tokens (`-26.4%`)**, **`-36` LLM calls (`-28.6%`)**, and **`-227.12 s` wall time (`-28.8%`)** — strictly faster and cheaper on **`5/5`** tasks.
-
-### Table 4. Verifier Calibration (`decision_v5_nvidia`) & Sycophancy Audit (`sycophancy.py`)
-
-| Scope / Component | Metric | TP / FP / TN / FN | Value / Rate | 95% CP CI |
+| Scope / Component | Metric | TP / FP / TN / FN (or Count) | Value / Rate | 95% CP CI |
 | --- | --- | :---: | ---: | :---: |
-| `decision_v5_nvidia` — `A0` (no verifier) | False Assurance Rate (FAR) | `0 / 2 / 0 / 0` | **1.0000** | — |
-| `decision_v5_nvidia` — `A2` (self-review) | Balanced Accuracy / FAR | `2 / 2 / 1 / 0` | **0.6667** / **0.6667** | — |
-| **`decision_v5_nvidia` — `E3` (v5 Assurance Case)** | **Balanced Accuracy / FAR** | **`1 / 0 / 3 / 1`** | **0.7500** / **0.0000** | — |
-| Pooled audit (5 runs) — `A2` self-review | Blind-approval rate (no defect cited) | `7 / 16` | **0.4375** | `[0.1975, 0.7012]` |
-| Pooled audit (5 runs) — `A2` self-review | False approval on failing patches | `4 / 9` | **0.4444** | `[0.1370, 0.7880]` |
-| Pooled audit (5 runs) — `E3` critic seats | Blind-agreement rate (`swarm_critique`) | `1 / 51` | **0.0196** | `[0.0005, 0.1045]` |
-| Pooled audit (5 runs) — `E3` critic seats | Substantive defect citation rate | `33 / 51` | **0.6471** | `[0.5007, 0.7757]` |
-| Pooled audit (v3+v4+v5) — `E3` assurance | Balanced Accuracy / FAR | `2 / 0 / 14 / 6` | **0.6250** / **0.0000** | — |
+| **`decision_v6_het_swarm` — `E3-het` (post-fix)** | **Balanced Accuracy / FAR** | **`2 / 0 / 2 / 1`** | **0.8333** / **0.0000** | — |
+| `decision_v5_nvidia` — `E3` (pre-tester fix) | Balanced Accuracy / FAR | `1 / 0 / 3 / 1` | **0.7500** / **0.0000** | — |
+| `decision_v4_nvidia` — `E3` (pre-v5 bug) | Balanced Accuracy / FAR | `0 / 0 / 3 / 2` | **0.5000** / **0.0000** | — |
+| `decision_v5_nvidia` — `qwen4 A2` (self-review) | Balanced Accuracy / FAR | `2 / 2 / 1 / 0` | **0.6667** / **0.6667** | — |
+| `decision_v6_baselines` — `nemotron-550b A2` | Balanced Accuracy / FAR | `0 / 0 / 4 / 1` | **0.5000** / **0.0000** | — |
+| Pooled audit (7 runs) — `A2` self-review | Blind-approval rate (no defect cited) | `7 / 32` | **0.2188** | `[0.0928, 0.3997]` |
+| Pooled audit (7 runs) — `A2` self-review | False approval on failing patches | `4 / 13` | **0.3077** | `[0.0909, 0.6143]` |
+| Pooled audit (7 runs) — `E3` critic seats | Blind-agreement rate (`swarm_critique`) | `1 / 58` | **0.0172** | `[0.0004, 0.0924]` |
+| Pooled audit (7 runs) — `E3` critic seats | Substantive defect citation rate | `35 / 58` | **0.6034** | `[0.4664, 0.7295]` |
+| Pooled audit (`v3–v6`) — `E3` assurance | Balanced Accuracy / FAR | `4 / 0 / 16 / 7` | **0.6818** / **0.0000** | — |
 
-### Table 5. NFR Performance, Automated Tests & Tamper-Evidence Audit
+### Table 4. Cross-Suite Context & NFR / Tamper-Evidence Audit
 
-| Check / Gate | Target | Measured Result | Status |
+| Check / Suite / Gate | Target / Suite | Measured Result | Status |
 | --- | --- | --- | :---: |
-| **`NFR-HTTP-20C`** (live `uvicorn` + 50 ms upstream) | 20 concurrent, added `p95 < 500 ms`, `RSS < 300 MB` | `20/20` OK · `p50=413.8 ms`, **`p95=433.64 ms`**, `p99=443.45 ms` · **`RSS=68.95 MB`** | **PASS** |
-| **Synthetic `NFR-P1..P13`** (`bench/perf/run_perf.py`) | 12 automated checks | `12/12` PASS (gateway `p95=0.643 ms`, `4,604 evt/s`, `5,000`-event replay `72.7 ms`, `0` cross-partition leaks, import RSS `93.77 MB`) | **PASS** |
-| **Backend Automated Tests (`bridge/tests/`)** | One command, `≥ 60%` coverage | **`127/127` passing** (29 files: 7 contract, 3 gateway, 1 mcp, 18 swarm) · **`79%` coverage** (`7,942` stmts) | **PASS** |
+| **`NFR-HTTP-20C`** (live `uvicorn` + 50 ms upstream, warmed pool) | 20 concurrent, added `p95 < 500 ms`, `RSS < 300 MB` | `20/20` OK · `p50=132.86 ms`, **`p95=143.20 ms`**, `p99=143.81 ms` · **`RSS=68.82 MB`** | **PASS** |
+| **Synthetic `NFR-P1..P13`** (`bench/perf/run_perf.py`) | 12 automated checks | `12/12` PASS (`p95=0.643 ms`, `4,604 evt/s`, `5,000`-event replay `72.7 ms`, `0` cache leaks, import RSS `93.77 MB`) | **PASS** |
+| **Backend Automated Tests (`bridge/tests/`)** | One command, `≥ 60%` coverage | **`127/127` passing** (29 files) · **`79%` coverage** (`7,942` stmts in `deskmates_bridge`) | **PASS** |
 | **Frontend Automated Tests (`frontend/src/tests/`)** | Typecheck + Vitest | **`9/9` files, `43/43` tests passing** + `tsc --noEmit` clean (`15.16 s`) | **PASS** |
-| **Tamper-Evidence (`verify_run.py` on `decision_v5_nvidia`)** | Chain, Ed25519 sig, re-derive, patch re-runs, secret scan | `chain_ok=True` (`248` calls), `sig_ok=True`, `rederived_ok=True`, **`20/20` patch re-runs (`0` mismatches)**, `0` secrets, **`0` HTTP 429s** | **PASS** |
-| **CI Honesty, Security & Model Registry Gates** | Exit `0` | `check_claims.py` PASS · `security_check.py` PASS · `verify_models.py` PASS (`17` models, `9` aliases) | **PASS** |
+| **`verify_run.py` — `decision_v6_het_swarm`** | Chain, Ed25519, re-derive, re-run, secrets | `chain_ok=True` (`95`), `sig_ok=True`, `rederived_ok=True`, **`5/5` re-runs (`0` mismatches)**, `0` secrets, `0` 429s | **PASS** |
+| **`verify_run.py` — `decision_v6_baselines`** | Chain, Ed25519, re-derive, re-run, secrets | `chain_ok=True` (`82`), `sig_ok=True`, `rederived_ok=True`, **`20/20` re-runs (`0` mismatches)**, `0` secrets, `0` 429s | **PASS** |
+| **`verify_run.py` — `decision_v5_nvidia` / `decision_v4_nvidia`** | Chain, Ed25519, re-derive, re-run, secrets | `20/0` (`248` calls) · `15/0` (`133` calls), `0` secrets | **PASS** |
+| **Easy Ceiling (`smoke_v2_nvidia_qwen4`, `task-01..03`)** | Shows why Swarm is routed selectively | `A0` `3/3` (`2,497` tok) vs `E3` `3/3` (`69,663` tok, `27.9×` cost for equal accuracy) | Verified |
+| **Hard Floor (`hard_calib_v3_nvidia`, `hard_pilot_v3_nvidia`)** | Negative result (`3B` MoE floor) | `A0` `1/12` (`8.3%`), `A1` `1/12`, `A2` `0/4`, `E3` `0/4` | Reported |
+| **CI Honesty, Security & Model Registry Gates** | Exit `0` | `check_claims.py` PASS · `security_check.py` PASS · `verify_models.py` PASS (`19` models, `9` aliases) | **PASS** |
+
+> *Full per-task matrices, `safety_v4_nvidia`, legacy `v1–v3` verification rows, and Appendix A invalid/429 runs are preserved unaltered in [`bench/RESEARCH_TABLES.md`](bench/RESEARCH_TABLES.md).*
 
 ---
 
@@ -281,10 +268,10 @@ Per-arm intervals are **exact two-sided Clopper–Pearson 95% confidence interva
 
 ### ⚠️ Honest Limitations & R2 Scope Notes
 
-- **Primary `pass@1` lift (`E3` vs `A2`):** `0.0 pp` on both `decision_v4` and `decision_v5` (`4/10` vs `4/10` pooled). RealGravity's measured advantage over `A2` is on **secondary defect-reduction metrics** (`9` vs `16` failed hidden tests, `W/L/T = 5/0/5`, `p = 0.0625`), **verifier discrimination** (`decision_v5`: Balanced Acc `0.7500` vs `0.6667`, `FAR 0.0000` vs `0.6667`), **critic non-sycophancy** (`1.96%` vs `43.75%` blind approval), and **Pre-Mortem efficiency** (`-26.4%` tokens, `-28.8%` wall time vs `E-noPM`).
-- **Heterogeneous "many weak models vs single strong model" hypothesis:** **Not yet proven.** All completed live NVIDIA benchmark runs used `nvidia/qwen/qwen4-35b-a3b` across seats (`same-model`). Testing a heterogeneous swarm of smaller open-weight models against a separate stronger frontier baseline requires multi-family API quota beyond free-tier single-account caps.
-- **OpenRouter `:free` Nemotron caveat:** Both `openrouter` and `nvidia_openrouter` (`OPENROUTER_NVIDIA_API_KEY`) connect cleanly (`verify_models.py --check-live` confirms 442 upstream models), but OpenRouter's free Nemotron variants (`nemotron-3-ultra-550b:free`, `nemotron-3.5-super-vl:free`, `nemotron-3-nano-omni-30b:free`) run always-on reasoning without `enable_thinking: false`, producing empty/truncated outputs (`12/27`–`26/30` `finish_reason=length`).
-- **Native L2 execution on Windows:** The Windows host has no `docker` CLI (`docker 29.9.1` is installed in WSL2 Ubuntu with `0` pulled images). Benchmark L2 verification ran in isolated temp dirs/worktrees in native mode (unsandboxed).
+- **Small-`n` statistical caution (`E3-het`):** While `E3-het` beat all 9 baselines/ablations with zero losses (`3/5 = 60%` vs `1/5 = 20%` `550B A2`, `20/23` vs `14/23` hidden tests, `W/L/T = 4/0/1` vs `550B A2`, `5/0/0` vs `A0`/`3B`), `n=5` tasks (`k=1`, seed `42`) has wide Clopper–Pearson CIs (`[0.15, 0.95]`) and the exact two-sided sign test cannot go below `p=0.0625`. Treat this as **verified pilot evidence**, not a large-`n` SWE-bench claim.
+- **OpenRouter `:free` Nemotron caveat:** Both `openrouter` and `nvidia_openrouter` (`OPENROUTER_NVIDIA_API_KEY`) connect cleanly, but OpenRouter's free Nemotron endpoints run always-on reasoning without `enable_thinking: false`, producing empty/truncated outputs (`12/27`–`26/30` `finish_reason=length`). Direct NVIDIA endpoints with `--disable-thinking` had `r_tok=0` and `0` `429`s.
+- **Coverage scope:** `79%` statement coverage covers `bridge/deskmates_bridge/` (`127/127` tests); `frontend/` runs `43/43` Vitest checks without line-coverage reporting.
+- **Native L2 execution on Windows:** The Windows host has no `docker` CLI (`docker 29.9.1` exists in WSL2 Ubuntu with `0` pulled images). Benchmark L2 verification ran in isolated temp dirs/worktrees in native mode (unsandboxed), and `docker compose up` was not executed on this machine.
 - **External SWE-bench baselines (`H6`):** `swebench`, `mini-swe-agent`, and `aider-chat` are not installed on this host (`BLOCKED_ENV`).
 
 ---
@@ -292,7 +279,7 @@ Per-arm intervals are **exact two-sided Clopper–Pearson 95% confidence interva
 ## 🧰 Gateway, Egress Firewall & Model Mesh
 
 - **Configured Model Mesh (`bridge/config/models.yaml`, `providers.yaml`):**
-  **17 open-weight models** mapped across **9 role aliases** (`triage`, `manager`, `manager_escalation`, `lead`, `code`, `fast`, `research`, `qa`, `text`) spanning **7 providers**: **Groq LPU**, **OpenRouter (`:free`)**, **NVIDIA via OpenRouter (`nvidia_openrouter`, `OPENROUTER_NVIDIA_API_KEY`)**, **NVIDIA NIM (`nvidia`, capped at `30 RPM / burst 3 / concurrency 2`)**, **Google AI Studio (`GEMINI_API_KEY`)**, **OpenCode Go (`GO_API_KEY`)**, and **local Ollama (`ollama_local`)**. Validate anytime with:
+  **19 open-weight models** mapped across **9 role aliases** (`triage`, `manager`, `manager_escalation`, `lead`, `code`, `fast`, `research`, `qa`, `text`) spanning **7 providers**: **Groq LPU**, **OpenRouter (`:free`)**, **NVIDIA via OpenRouter (`nvidia_openrouter`, `OPENROUTER_NVIDIA_API_KEY`)**, **NVIDIA NIM (`nvidia`, capped at `30 RPM / burst 3 / concurrency 2`)**, **Google AI Studio (`GEMINI_API_KEY`)**, **OpenCode Go (`GO_API_KEY`)**, and **local Ollama (`ollama_local`)**. Validate anytime with:
   ```bash
   bridge/.venv/Scripts/python scripts/verify_models.py
   ```
@@ -410,26 +397,25 @@ Run these commands from the repository root in **Windows PowerShell**:
    ```powershell
    .\bench.ps1 verify decision_v5_nvidia
    ```
-4. **Open 3D Replay of any benchmark task** (serves all 10 persisted `E3` and `E-noPM` runs from `decision_v5_nvidia`):
+4. **Open 3D Replay of the caught-bad-plan benchmark task (`dec-02-cache-stampede`):**
    ```powershell
-   $env:REALGRAVITY_DB_PATH = "bench\results\decision_v5_nvidia\swarm_db\realgravity.db"
-   .\scripts\start-all.ps1
+   .\scripts\start-all.ps1 -LatestReplay
    ```
-   Then open `http://localhost:5173/?run_id=bench_42_dec-05-offline-sync-crdt_E3` (or swap any `dec-01`..`dec-05` / `_E-noPM`).
+   Then open `http://localhost:5173/?run_id=bench_42_dec-02-cache-stampede_E3-het` (replays the cross-family `Nemotron` critique flagging `Qwen`'s deadlock risk before `E3-het` passed `5/5`, or switch to `dec-01`..`dec-05`).
 
 ### R2 — Multi-Agent Protocol, Pre-Mortem Ablation & Sycophancy
 1. **Zero-call sycophancy & blind-approval audit** (proves `E3` critic seats cite concrete defects `64.7%` of the time with `1.96%` blind agreement vs `43.75%` `A2` self-review blind approval):
    ```powershell
    .\bridge\.venv\Scripts\python.exe bench/analysis/sycophancy.py
    ```
-2. **Rebuild publication-grade comparison tables** (shows exact Clopper–Pearson CIs, `E3` vs `A2` vs `A0`, and the `E3` vs `E-noPM` Pre-Mortem causal ablation saving `26.4%` tokens & `28.8%` wall time):
+2. **Rebuild publication-grade comparison tables** (shows exact Clopper–Pearson CIs, `E3-het` vs `550B` frontier vs `3B` baselines, and the `v5` Pre-Mortem causal ablation saving `26.4%` tokens & `28.8%` wall time):
    ```powershell
    .\bridge\.venv\Scripts\python.exe bench/analysis/research_tables.py
    ```
    Inspect `bench/RESEARCH_TABLES.md` (Tables 1–7 + Appendix A).
 
 ### NFR — Concurrency, Latency, Memory & Full Automated Tests
-1. **Real HTTP 20-concurrent loopback stress test** (proves `20/20` OK, `added_p95=433.64 ms < 500 ms`, `RSS=68.95 MB < 300 MB`):
+1. **Real HTTP 20-concurrent loopback stress test** (proves `20/20` OK, `added_p95=143.20 ms < 500 ms`, `RSS=68.82 MB < 300 MB`):
    ```powershell
    .\bridge\.venv\Scripts\python.exe bench/perf/test_live_http_nfr.py
    ```

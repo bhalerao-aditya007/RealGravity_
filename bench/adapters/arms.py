@@ -132,12 +132,14 @@ class ProxyLLMClient:
         temperature: float = 0.2,
         firewall: Optional[EgressFirewall] = None,
         disable_thinking: bool = False,
+        allowed_models: Optional[List[str]] = None,
     ) -> None:
         self.proxy_url = proxy_url.rstrip("/")
         self.run_id = run_id
         self.arm = arm
         self.task_id = task_id
         self.model = model
+        self.allowed_models = set(allowed_models) if allowed_models else set()
         self.seed = seed
         self.token_cap = token_cap
         self.call_cap = call_cap
@@ -167,12 +169,14 @@ class ProxyLLMClient:
         if self.tokens_total >= self.token_cap:
             raise RuntimeError(f"BUDGET_EXHAUSTED: token cap {self.token_cap} reached")
 
+        req_model = str(req.get("model") or "")
+        effective_model = req_model if (self.allowed_models and req_model in self.allowed_models) else self.model
         messages = list(req.get("messages") or [])
         if self.firewall is not None:
-            provider_hint = self.model.split("/", 1)[0] if "/" in self.model else "unknown"
+            provider_hint = effective_model.split("/", 1)[0] if "/" in effective_model else "unknown"
             messages = self.firewall.filter_payload(
                 provider=provider_hint,
-                model=self.model,
+                model=effective_model,
                 key_id="bench_env",
                 messages=messages,
                 run_id=self.run_id,
@@ -181,7 +185,7 @@ class ProxyLLMClient:
         temp = float(req.get("temperature", self.temperature))
         max_tokens = int(req.get("max_tokens", 2048))
         payload: Dict[str, Any] = {
-            "model": self.model,
+            "model": effective_model,
             "messages": messages,
             "max_tokens": min(max_tokens, 12288),
             "temperature": temp,
@@ -625,8 +629,17 @@ async def run_arm_on_task(
                     time_to_first_patch_s = round(time.monotonic() - t_wall0, 3)
 
             else:
-                n_map = {"E3": 3, "E5": 5, "E10": 10, "E-single": 1}
+                n_map = {"E3": 3, "E3-het": 3, "E5": 5, "E10": 10, "E-single": 1}
                 n_seats = n_map.get(arm, 5)
+                het_models: Optional[List[str]] = None
+                if arm == "E3-het":
+                    # Seat 0 (coder)=Qwen, Seat 1=Qwen, Seat 2 (tester)=Nemotron -> cross-family critique AND testing.
+                    het_models = [
+                        "nvidia/qwen/qwen4-35b-a3b",
+                        "nvidia/qwen/qwen4-35b-a3b",
+                        "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+                    ]
+                    caller.allowed_models.update(het_models)
                 updated_files, assurance_verdict, assurance_passed, swarm_meta = await _run_swarm_arm(
                     arm=arm,
                     n=n_seats,
@@ -639,6 +652,7 @@ async def run_arm_on_task(
                     enable_verify=(arm != "E-noVerify"),
                     enable_mutation=(arm != "E-noMutation"),
                     homog_family=("homog" if arm == "E-homog" else None),
+                    seat_models=het_models,
                     privacy_mode="free_with_redaction",
                 )
                 time_to_first_patch_s = round(time.monotonic() - t_wall0, 3)
@@ -736,6 +750,7 @@ async def _run_swarm_arm(
     enable_verify: bool = True,
     enable_mutation: bool = True,
     homog_family: Optional[str] = None,
+    seat_models: Optional[List[str]] = None,
     privacy_mode: str = "free_with_redaction",
 ) -> Tuple[Dict[str, str], Optional[str], Optional[bool], Dict[str, Any]]:
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -779,6 +794,7 @@ async def _run_swarm_arm(
             enable_mutation=enable_mutation,
             target_files=targets,
             homog_family=homog_family,
+            seat_models=seat_models,
         )
         try:
             rep = await ctrl.run_deliberation(goal=task.prompt)

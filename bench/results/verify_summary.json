@@ -148,5 +148,29 @@
     "rerun_mismatches": 0,
     "secret_hits": 0,
     "mismatches": []
+  },
+  "decision_v6_het_swarm": {
+    "verdict": "PASS",
+    "run_dir": "bench\\results\\decision_v6_het_swarm",
+    "chain_ok": true,
+    "chain_records": 95,
+    "sig_ok": true,
+    "rederived_ok": true,
+    "rerun_checked": 5,
+    "rerun_mismatches": 0,
+    "secret_hits": 0,
+    "mismatches": []
+  },
+  "decision_v6_baselines": {
+    "verdict": "PASS",
+    "run_dir": "bench\\results\\decision_v6_baselines",
+    "chain_ok": true,
+    "chain_records": 82,
+    "sig_ok": true,
+    "rederived_ok": true,
+    "rerun_checked": 20,
+    "rerun_mismatches": 0,
+    "secret_hits": 0,
+    "mismatches": []
   }
 }

@@ -121,12 +121,17 @@ def build_research_tables(verify_results: Dict[str, Dict[str, Any]] | None = Non
         if m.get("suite") != "decision":
             continue
         by_arm_t: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
+        task_true_total: Dict[str, int] = defaultdict(int)
         for r in rows:
             by_arm_t[r["arm"]][r["task_id"]] = r
+            ht_val = int(r.get("hidden_total") or 0)
+            if ht_val > task_true_total[r["task_id"]]:
+                task_true_total[r["task_id"]] = ht_val
         for a in sorted(by_arm_t.keys()):
             items = list(by_arm_t[a].values())
             hp = sum(int(x.get("hidden_passed") or 0) for x in items)
-            ht = sum(int(x.get("hidden_total") or 0) for x in items)
+            # Infer true hidden_total from sibling arms so TIMEOUT (0/0) counts honestly as 0/N.
+            ht = sum(int(x.get("hidden_total") or 0) or task_true_total.get(x["task_id"], 0) for x in items)
             hf = max(0, ht - hp)
             toks = sum(int(x.get("tokens_total") or 0) for x in items)
             wlt = "—"
@@ -254,24 +259,41 @@ def build_research_tables(verify_results: Dict[str, Dict[str, Any]] | None = Non
             brief = {k: v for k, v in item.items() if k not in ("id", "kind", "pass")}
             lines.append(f"| `{item['id']}` | `{item['kind']}` | **{'PASS' if item.get('pass') else 'FAIL'}** | `{json.dumps(brief)}` |")
 
-    # Table 7: Tamper Evidence
+    # Table 7: Tamper Evidence (Current Schema v4+ vs Legacy Schema v1-v3)
+    LEGACY_SCHEMA_RUNS = {"hard_calib_v3_nvidia", "hard_pilot_v3_nvidia", "smoke_v2_nvidia_qwen4", "smoke_groq_qwen"}
     lines += [
         "",
         "## Table 7. Tamper-Evidence & Independent Verification Audit (`verify_run.py`)",
         "",
+        "### 7a. Current Schema (`v4+`)",
+        "",
         "| Run ID | Chain Valid | Calls | Ed25519 Sig | Report Re-derived | Patch Re-runs | Mismatches | Secrets | Verdict |",
         "| --- | :---: | ---: | :---: | :---: | :---: | ---: | ---: | :---: |",
     ]
+    legacy_rows: List[str] = []
     for rname, m, _summ, _rows in main_runs + appendix_runs:
         vr = verify_results.get(rname) or {}
         if vr:
-            lines.append(
+            row_s = (
                 f"| `{rname}` | `{vr.get('chain_ok')}` | {vr.get('chain_records')} | `{vr.get('sig_ok')}` | "
                 f"`{vr.get('rederived_ok')}` | {vr.get('rerun_checked')} | {vr.get('rerun_mismatches')} | "
                 f"{vr.get('secret_hits')} | **{vr.get('verdict')}** |"
             )
         else:
-            lines.append(f"| `{rname}` | `{m.get('calls_chain_valid')}` | {m.get('calls_chain_records')} | — | — | — | — | 0 | *(unverified)* |")
+            row_s = f"| `{rname}` | `{m.get('calls_chain_valid')}` | {m.get('calls_chain_records')} | — | — | — | — | 0 | *(unverified)* |"
+        if rname in LEGACY_SCHEMA_RUNS:
+            legacy_rows.append(row_s)
+        else:
+            lines.append(row_s)
+    if legacy_rows:
+        lines += [
+            "",
+            "### 7b. Legacy Schema (`v1–v3`, Archived — `rederived_ok=False` Reflects Later Summary Keys; Real Mismatches Retained)",
+            "",
+            "| Run ID | Chain Valid | Calls | Ed25519 Sig | Report Re-derived | Patch Re-runs | Mismatches | Secrets | Verdict |",
+            "| --- | :---: | ---: | :---: | :---: | :---: | ---: | ---: | :---: |",
+            *legacy_rows,
+        ]
 
     # Appendix A: Invalid / Superseded / Infra-blocked runs
     lines += [

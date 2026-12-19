@@ -5,11 +5,11 @@
   "upstream_delay_ms": 50,
   "succeeded": 20,
   "errors": 0,
-  "added_p50_ms": 413.8,
-  "added_p95_ms": 433.64,
-  "added_p99_ms": 443.45,
+  "added_p50_ms": 132.86,
+  "added_p95_ms": 143.2,
+  "added_p99_ms": 143.81,
   "target_added_p95_ms": 500.0,
-  "rss_mb": 68.95,
+  "rss_mb": 68.82,
   "limit_rss_mb": 300.0,
   "pass": true
 }

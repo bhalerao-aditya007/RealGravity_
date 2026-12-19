@@ -123,6 +123,13 @@ async def _run_test() -> dict:
 
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
+                # 1 warm-up call to initialize HTTP keep-alive pool (cold-start tracked separately in NFR-P13).
+                await client.post(
+                    f"http://127.0.0.1:{proxy_port}/v1/chat/completions",
+                    headers={"X-RG-Run-Id": "nfr_http", "X-RG-Arm": "warmup", "X-RG-Task-Id": "warmup", "X-RG-Seed": "0"},
+                    json={"model": "nvidia/fake", "messages": [{"role": "user", "content": "warmup"}], "max_tokens": 8},
+                )
+
                 async def _one(i: int) -> tuple[bool, float]:
                     t0 = time.perf_counter()
                     r = await client.post(

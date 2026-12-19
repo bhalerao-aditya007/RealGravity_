@@ -15,6 +15,8 @@ models:
   - { id: "nvidia/stepfun-ai/step-5-preview",                            provider: nvidia,     upstream_id: "stepfun-ai/step-5-preview",                            context: 128000 }
   - { id: "nvidia/thinkingmachines/inkling-2-small",                     provider: nvidia,     upstream_id: "thinkingmachines/inkling-2-small",                     context: 128000 }
   - { id: "nvidia/qwen/qwen4-35b-a3b",                                   provider: nvidia,     upstream_id: "qwen/qwen4-35b-a3b",                                   context: 128000 }
+  - { id: "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",                  provider: nvidia,     upstream_id: "nvidia/nemotron-3.5-lightning-30b-a3b",                  context: 128000 }
+  - { id: "nvidia/nvidia/nemotron-3-ultra-550b-a55b",                      provider: nvidia,     upstream_id: "nvidia/nemotron-3-ultra-550b-a55b",                      context: 128000 }
   - { id: "nvidia/z-ai/glm-5.3-flash",                                   provider: nvidia,     upstream_id: "z-ai/glm-5.3-flash",                                   context: 128000 }
   - { id: "go/deepseek-v4-flash",                                        provider: go,         upstream_id: "deepseek-v4-flash",                                      context: 128000 }
   - { id: "go/deepseek-v4-pro",                                          provider: go,         upstream_id: "deepseek-v4-pro",                                          context: 128000 }

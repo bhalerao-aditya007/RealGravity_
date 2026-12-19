@@ -46,9 +46,11 @@ Reproducible, tamper-evident evaluation harness for **R1**, **R2**, and **NFR** 
 .\bench.ps1 run --suite decision --arms A0 A2 E-noPM E3 --models nvidia/qwen/qwen4-35b-a3b --budget-class B-med --k 1 --base-seed 42 --disable-thinking --run-id decision_v5_nvidia
 .\bench.ps1 run --suite decision --arms A0 A2 E3 --models nvidia/qwen/qwen4-35b-a3b --budget-class B-med --k 2 --base-seed 42 --disable-thinking --run-id decision_v5_k2_nvidia
 ```
-Completed `decision_v5_nvidia` (`20/20`, `chain_ok=True`, `248` calls, `0` HTTP 429s, `20/20` patch re-runs, `0` mismatches):
-- `E3` (with Pre-Mortem) matched `E-noPM` (`2/5` pass, `14/18` hidden) while cutting **`26.4%` tokens** (`221,544` vs `300,969`) and **`28.8%` wall time** (`561.76 s` vs `788.88 s`).
-- `E3` `v5` Assurance Case achieved **`Balanced Acc = 0.7500`, `FAR = 0.0000`** (`TP=1, FP=0, TN=3, FN=1`), beating `A2` self-review (`0.6667`, `FAR = 0.6667`).
-- All 10 Swarm replays (`E3` + `E-noPM`) persist in `bench/results/decision_v5_nvidia/swarm_db/realgravity.db`.
+Completed `decision_v6_het_swarm` (`5/5` verified, `95` calls, `0` HTTP 429s) & `decision_v6_baselines` (`20/20` verified, `82` calls, `0` HTTP 429s):
+- **`E3-het` (`Qwen4-35B-A3B` + `Nemotron-3.5-Lightning-30B-A3B`, `3B+3B`):** **`3/5` (`60.0%`)**, **`20/23` hidden (`87.0%`, `3` failed)**, **`203,418` tok**, **`524.8 s`**, `CPVC = 67,806`, **`Balanced Acc = 0.8333` / `FAR = 0.0000`** (`TP=2, FP=0, TN=2, FN=1`).
+- **`nemotron-3-ultra-550b-a55b` (`55B`-active frontier):** `A0 = 0/5` (`10/23`), `A2 = 1/5` (`20.0%`, `14/23`, `141,571` tok, `1,409.7 s`, `CPVC = 141,571`, `Balanced Acc = 0.5000`).
+- **`nemotron-3.5-lightning-30b-a3b` (`3B`-active):** `A0 = 0/5` (`3/23`), `A2 = 0/5` (`2/23`).
+- **`decision_v5_nvidia` (`qwen4-35b-a3b`):** `E3` matched `E-noPM` (`2/5`, `14/23`) while cutting **`26.4%` tokens** (`221,544` vs `300,969`) and **`28.8%` wall time** (`561.76 s` vs `788.88 s`).
+- One-command 3D Replay: `.\scripts\start-all.ps1 -LatestReplay` (opens `decision_v6_het_swarm` DB; e.g. `?run_id=bench_42_dec-02-cache-stampede_E3-het`).
 
 Note: `nvidia_openrouter` (`OPENROUTER_NVIDIA_API_KEY`) works structurally, but OpenRouter's free Nemotron endpoints (`nemotron-3-ultra-550b:free`, `nemotron-3.5-super-vl:free`, `nemotron-3-nano-omni-30b:free`) run always-on reasoning without `enable_thinking: false`, causing 12/27–26/30 empty truncated outputs on coding tasks.

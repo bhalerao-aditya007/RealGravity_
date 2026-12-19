@@ -1,7 +1,15 @@
 <#
 .SYNOPSIS
     Starts the unified RealGravity Python Control Plane (:8000) and Frontend (:5173).
+.PARAMETER ReplayDb
+    Optional path to a SQLite run_events database (e.g., bench\results\decision_v5_nvidia\swarm_db\realgravity.db).
+.PARAMETER LatestReplay
+    Automatically load the latest verified benchmark Swarm replay database (decision_v5_nvidia).
 #>
+param(
+    [string]$ReplayDb = "",
+    [switch]$LatestReplay
+)
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RootDir = Split-Path -Parent $ScriptDir
@@ -14,12 +22,30 @@ if (-not (Test-Path $VenvPython)) {
     exit 1
 }
 
+if ($LatestReplay -and -not $ReplayDb) {
+    $candidates = @(
+        (Join-Path $RootDir "bench\results\decision_v6_hetero\swarm_db\realgravity.db"),
+        (Join-Path $RootDir "bench\results\decision_v5_nvidia\swarm_db\realgravity.db"),
+        (Join-Path $RootDir "bench\results\decision_v4_nvidia\swarm_db\realgravity.db")
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path $c) { $ReplayDb = $c; break }
+    }
+}
+
+$ResolvedDb = ""
+if ($ReplayDb) {
+    $ResolvedDb = (Resolve-Path $ReplayDb).Path
+    Write-Host "[RealGravity] Replay DB: $ResolvedDb" -ForegroundColor Cyan
+}
+
 Write-Host "[RealGravity] Starting Python Control Plane on http://127.0.0.1:8000..." -ForegroundColor Green
 $bridgeJob = Start-Job -ScriptBlock {
-    param($py, $bdir)
+    param($py, $bdir, $dbPath)
     Set-Location $bdir
+    if ($dbPath) { $env:REALGRAVITY_DB_PATH = $dbPath }
     & $py -m uvicorn deskmates_bridge.main:app --host 127.0.0.1 --port 8000
-} -ArgumentList $VenvPython, $BridgeDir
+} -ArgumentList $VenvPython, $BridgeDir, $ResolvedDb
 
 Start-Sleep -Seconds 2
 

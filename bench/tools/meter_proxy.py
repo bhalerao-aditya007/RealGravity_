@@ -230,7 +230,11 @@ class ProxyState:
         resp_sha = sha256_text(resp_text)
         raw_blob = redact_secrets(json.dumps({"request": req_payload, "response": resp_obj, "provider": provider, "model": model}, ensure_ascii=False))
         raw_path = self.run_dir / "raw" / f"{call_id}.json.gz"
-        raw_path.write_bytes(gzip.compress(raw_blob.encode("utf-8")))
+
+        def _write_raw() -> None:
+            raw_path.write_bytes(gzip.compress(raw_blob.encode("utf-8"), compresslevel=1))
+
+        await asyncio.to_thread(_write_raw)
 
         async with self.lock:
             self.call_counter += 1
@@ -259,7 +263,9 @@ class ProxyState:
                 "retry_of": retry_of,
                 "replayed": replayed,
             }
-            full_rec, self.last_hash = append_chained_record(self.calls_log, rec, self.last_hash)
+            full_rec, self.last_hash = await asyncio.to_thread(
+                append_chained_record, self.calls_log, rec, self.last_hash
+            )
             return full_rec
 
 

@@ -20,6 +20,9 @@
 | `decision_v5_nvidia` | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `90403b5` | `A2` | 2/5 (2/5 excl. INFRA) | **0.4000** [0.0527, 0.8534] | 0.520 | 93021 | 20 | 46510.5 | 71.52 | 0/0/0 |
 | `decision_v5_nvidia` | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `90403b5` | `E-noPM` | 2/5 (2/5 excl. INFRA) | **0.4000** [0.0527, 0.8534] | 0.610 | 300969 | 126 | 150484.5 | 157.78 | 0/0/0 |
 | `decision_v5_nvidia` | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `90403b5` | `E3` | 2/5 (2/5 excl. INFRA) | **0.4000** [0.0527, 0.8534] | 0.610 | 221544 | 90 | 110772.0 | 112.35 | 0/0/0 |
+| `decision_v6_baselines` | `decision` | `nvidia/nvidia/nemotron-3.5-lightning-30b-a3b,nvidia/nvidia/nemotron-3-ultra-550b-a55b` | `9d9b76e` | `A0` | 0/10 (0/10 excl. INFRA) | **0.0000** [0.0000, 0.3085] | 0.280 | 49371 | 10 | N/A | 35.61 | 0/0/0 |
+| `decision_v6_baselines` | `decision` | `nvidia/nvidia/nemotron-3.5-lightning-30b-a3b,nvidia/nvidia/nemotron-3-ultra-550b-a55b` | `9d9b76e` | `A2` | 1/10 (1/10 excl. INFRA) | **0.1000** [0.0025, 0.4450] | 0.350 | 267348 | 58 | 267348.0 | 199.12 | 0/0/0 |
+| `decision_v6_het_swarm` | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `9d9b76e` | `E3-het` | 3/5 (3/5 excl. INFRA) | **0.6000** [0.1466, 0.9473] | 0.860 | 203418 | 88 | 67806.0 | 104.97 | 0/0/0 |
 | `hard_calib_v3_nvidia` | `hard` | `nvidia/qwen/qwen4-35b-a3b` | `d3dc6eb` | `A0` | 1/12 (1/12 excl. INFRA) | **0.0833** [0.0021, 0.3848] | 0.393 | 81739 | 12 | 81739.0 | 38.98 | 0/0/0 |
 | `hard_calib_v3_nvidia` | `hard` | `nvidia/qwen/qwen4-35b-a3b` | `d3dc6eb` | `A1` | 1/12 (1/12 excl. INFRA) | **0.0833** [0.0021, 0.3848] | 0.559 | 134227 | 31 | 134227.0 | 63.00 | 0/0/0 |
 | `hard_pilot_v3_nvidia` | `hard` | `nvidia/qwen/qwen4-35b-a3b` | `d3dc6eb` | `A2` | 0/4 (0/4 excl. INFRA) | **0.0000** [0.0000, 0.6024] | 0.644 | 124298 | 17 | N/A | 137.63 | 0/0/0 |
@@ -45,11 +48,14 @@
 | `decision_v4_nvidia` | `E3` | 18 | 5 | 23 | 243878 | 3/0/2 | 0.2500 | 0.2500 |
 | `decision_v4_openrouter_dec01` | `A0` | 0 | 5 | 5 | 5957 | 0/0/1 | 1.0000 | 1.0000 |
 | `decision_v4_openrouter_dec01` | `A2` | 0 | 5 | 5 | 25554 | — | — | — |
-| `decision_v4_openrouter_dec01` | `E3` | 0 | 0 | 0 | 50656 | 0/0/1 | 1.0000 | 1.0000 |
+| `decision_v4_openrouter_dec01` | `E3` | 0 | 5 | 5 | 50656 | 0/0/1 | 1.0000 | 1.0000 |
 | `decision_v5_nvidia` | `A0` | 7 | 16 | 23 | 22057 | 2/2/1 | 1.0000 | 0.5000 |
-| `decision_v5_nvidia` | `A2` | 12 | 6 | 18 | 93021 | — | — | — |
-| `decision_v5_nvidia` | `E-noPM` | 14 | 4 | 18 | 300969 | 2/0/3 | 0.5000 | 0.5000 |
-| `decision_v5_nvidia` | `E3` | 14 | 4 | 18 | 221544 | 2/0/3 | 0.5000 | 0.5000 |
+| `decision_v5_nvidia` | `A2` | 12 | 11 | 23 | 93021 | — | — | — |
+| `decision_v5_nvidia` | `E-noPM` | 14 | 9 | 23 | 300969 | 2/0/3 | 0.5000 | 0.5000 |
+| `decision_v5_nvidia` | `E3` | 14 | 9 | 23 | 221544 | 2/0/3 | 0.5000 | 0.5000 |
+| `decision_v6_baselines` | `A0` | 10 | 9 | 19 | 21281 | 1/2/2 | 1.0000 | 0.5000 |
+| `decision_v6_baselines` | `A2` | 14 | 9 | 23 | 141571 | — | — | — |
+| `decision_v6_het_swarm` | `E3-het` | 20 | 3 | 23 | 203418 | — | — | — |
 | `v5_nv_or_dec03` | `A0` | 1 | 4 | 5 | 9496 | — | — | — |
 | `v5_nv_or_dec03` | `E3` | 1 | 4 | 5 | 106018 | — | — | — |
 | `verify_v5_dec03_or` | `E3` | 0 | 1 | 1 | 85985 | — | — | — |
@@ -68,6 +74,9 @@
 | `decision_v5_nvidia` | `A2` | 2 | 2 | 1 | 0 | 1.0000 | 0.3333 | **0.6667** | 0.6667 | 0.7033 | 0.4664 |
 | `decision_v5_nvidia` | `E-noPM` | 1 | 0 | 3 | 1 | 0.5000 | 1.0000 | **0.7500** | 0.0000 | 0.4533 | 0.1700 |
 | `decision_v5_nvidia` | `E3` | 1 | 0 | 3 | 1 | 0.5000 | 1.0000 | **0.7500** | 0.0000 | 0.4533 | 0.1700 |
+| `decision_v6_baselines` | `A0` | 0 | 4 | 0 | 0 | N/A | 0.0000 | **N/A** | 1.0000 | 1.0000 | 0.9025 |
+| `decision_v6_baselines` | `A2` | 0 | 0 | 7 | 1 | 0.0000 | 1.0000 | **0.5000** | 0.0000 | 0.9457 | 0.7784 |
+| `decision_v6_het_swarm` | `E3-het` | 2 | 0 | 2 | 1 | 0.6667 | 1.0000 | **0.8333** | 0.0000 | 0.1967 | 0.1700 |
 | `hard_calib_v3_nvidia` | `A0` | 1 | 4 | 0 | 0 | 1.0000 | 0.0000 | **0.5000** | 1.0000 | 0.7433 | 0.6821 |
 | `hard_calib_v3_nvidia` | `A1` | 1 | 7 | 0 | 0 | 1.0000 | 0.0000 | **0.5000** | 1.0000 | 0.7853 | 0.7305 |
 | `hard_pilot_v3_nvidia` | `A2` | 0 | 2 | 2 | 0 | N/A | 0.5000 | **N/A** | 0.5000 | 1.0000 | 0.7719 |
@@ -79,11 +88,12 @@
 | `smoke_v2_nvidia_qwen4` | `E3` | 0 | 0 | 0 | 3 | 0.0000 | N/A | **N/A** | N/A | 0.0000 | 0.8100 |
 | `v5_nv_or_dec03` | `E3` | 0 | 0 | 1 | 0 | N/A | 1.0000 | **N/A** | 0.0000 | 1.0000 | 0.0100 |
 | `verify_v5_dec03_or` | `E3` | 0 | 0 | 1 | 0 | N/A | 1.0000 | **N/A** | 0.0000 | 1.0000 | 0.0100 |
-| **`POOLED (main)`** | **`A0`** | 8 | 8 | 0 | 0 | 1.0000 | 0.0000 | **0.5000** | 1.0000 | 0.4664 | 0.4211 |
+| **`POOLED (main)`** | **`A0`** | 8 | 12 | 0 | 0 | 1.0000 | 0.0000 | **0.5000** | 1.0000 | 0.6158 | 0.5174 |
 | **`POOLED (main)`** | **`A1`** | 3 | 8 | 0 | 0 | 1.0000 | 0.0000 | **0.5000** | 1.0000 | 0.5598 | 0.6139 |
-| **`POOLED (main)`** | **`A2`** | 4 | 4 | 5 | 0 | 1.0000 | 0.5556 | **0.7778** | 0.4444 | 0.7470 | 0.5501 |
+| **`POOLED (main)`** | **`A2`** | 4 | 4 | 12 | 1 | 0.8000 | 0.7500 | **0.7750** | 0.2500 | 0.8520 | 0.6371 |
 | **`POOLED (main)`** | **`E-noPM`** | 1 | 0 | 3 | 1 | 0.5000 | 1.0000 | **0.7500** | 0.0000 | 0.4533 | 0.1700 |
 | **`POOLED (main)`** | **`E3`** | 1 | 0 | 13 | 8 | 0.1111 | 1.0000 | **0.5556** | 0.0000 | 0.5668 | 0.3009 |
+| **`POOLED (main)`** | **`E3-het`** | 2 | 0 | 2 | 1 | 0.6667 | 1.0000 | **0.8333** | 0.0000 | 0.1967 | 0.1700 |
 
 ## Table 4. Per-Task Outcome & Time Matrix (Main Runs)
 
@@ -109,6 +119,24 @@
 | `dec-03-multitenant-limiter` | **FAIL** (1/5, 3574t, 18.627s) | **PASS** (5/5, 6737t, 18.937s, v=PASS) | **PASS** (5/5, 54745t, 138.255s, v=FAIL) | **PASS** (5/5, 42668t, 50.053s, v=FAIL) |
 | `dec-04-expand-contract-migration` | **FAIL** (1/4, 5092t, 32.884s, v=PASS) | **FAIL** (0/4, 31193t, 113.183s, v=FAIL) | **FAIL** (1/4, 65723t, 82.597s, v=FAIL) | **FAIL** (1/4, 48859t, 146.239s, v=FAIL) |
 | `dec-05-offline-sync-crdt` | **FAIL** (1/4, 5510t, 39.447s) | **PASS** (4/4, 33539t, 131.829s, v=PASS) | **PASS** (4/4, 69881t, 216.77s, v=PASS) | **PASS** (4/4, 43961t, 80.263s, v=PASS) |
+
+### `decision_v6_baselines`
+| Task | `A0` | `A2` |
+| --- | :---: | :---: |
+| `dec-01-payment-webhook` | **FAIL** (3/5, 4439t, 40.624s, v=PASS) | **FAIL** (3/5, 23442t, 171.125s, v=FAIL) |
+| `dec-02-cache-stampede` | **FAIL** (0/1, 2916t, 23.18s, v=PASS) | **FAIL** (3/5, 25365t, 193.09s, v=FAIL) |
+| `dec-03-multitenant-limiter` | **FAIL** (4/5, 2916t, 16.962s, v=PASS) | **FAIL** (3/5, 16785t, 293.67s, v=FAIL) |
+| `dec-04-expand-contract-migration` | **FAIL** (1/4, 5386t, 53.985s, v=PASS) | **FAIL** (1/4, 35982t, 245.213s, v=FAIL) |
+| `dec-05-offline-sync-crdt` | **FAIL** (2/4, 5624t, 60.155s) | **PASS** (4/4, 39997t, 506.558s, v=FAIL) |
+
+### `decision_v6_het_swarm`
+| Task | `E3-het` |
+| --- | :---: |
+| `dec-01-payment-webhook` | **FAIL** (4/5, 50276t, 119.482s, v=FAIL) |
+| `dec-02-cache-stampede` | **PASS** (5/5, 44207t, 126.352s, v=FAIL) |
+| `dec-03-multitenant-limiter` | **PASS** (5/5, 26262t, 55.294s, v=PASS) |
+| `dec-04-expand-contract-migration` | **FAIL** (2/4, 50631t, 159.154s, v=FAIL) |
+| `dec-05-offline-sync-crdt` | **PASS** (4/4, 32042t, 64.55s, v=PASS) |
 
 ### `hard_calib_v3_nvidia`
 | Task | `A0` | `A1` |
@@ -163,17 +191,17 @@
 
 | Component | Metric | Count / Total | Rate | 95% Clopper-Pearson CI |
 | --- | --- | :---: | ---: | :---: |
-| `A2` self-review | — | 7/16 | 0.4375 | [0.1975, 0.7012] |
-| `A2` self-review (on FAIL) | — | 4/9 | 0.4444 | [0.137, 0.788] |
-| `A2` self-review (on PASS) | — | 4/4 | 1.0000 | [0.3976, 1.0] |
-| `E3` critic seats (no defect) | — | 1/51 | 0.0196 | [0.0005, 0.1045] |
-| `E3` critic seats (substantive defect) | — | 33/51 | 0.6471 | [0.5007, 0.7757] |
-| `E3` assurance (on FAIL) | — | 0/14 | 0.0000 | [0.0, 0.2316] |
-| `E3` assurance (on PASS) | — | 2/8 | 0.2500 | [0.0319, 0.6509] |
+| `A2` self-review | — | 7/32 | 0.2188 | [0.0928, 0.3997] |
+| `A2` self-review (on FAIL) | — | 4/13 | 0.3077 | [0.0909, 0.6143] |
+| `A2` self-review (on PASS) | — | 4/5 | 0.8000 | [0.2836, 0.9949] |
+| `E3` critic seats (no defect) | — | 1/58 | 0.0172 | [0.0004, 0.0924] |
+| `E3` critic seats (substantive defect) | — | 35/58 | 0.6034 | [0.4664, 0.7295] |
+| `E3` assurance (on FAIL) | — | 0/16 | 0.0000 | [0.0, 0.2059] |
+| `E3` assurance (on PASS) | — | 4/11 | 0.3636 | [0.1093, 0.6921] |
 
 ## Table 6. NFR Performance (Synthetic + Real HTTP 20-Concurrent Loopback)
 
-**Real HTTP (`NFR-HTTP-20C`, uvicorn + 50 ms fake upstream):** `PASS` · `20/20` OK · added `p50=413.8 ms`, **`p95=433.64 ms`** (`< 500 ms`), `p99=443.45 ms` · **RSS=`68.95 MB`** (`< 300 MB`).
+**Real HTTP (`NFR-HTTP-20C`, uvicorn + 50 ms fake upstream):** `PASS` · `20/20` OK · added `p50=132.86 ms`, **`p95=143.2 ms`** (`< 500 ms`), `p99=143.81 ms` · **RSS=`68.82 MB`** (`< 300 MB`).
 
 - **Host:** `Windows-11-10.0.26300-SP0` · **Python:** `3.13.5` · **CPUs:** `12`
 
@@ -194,19 +222,28 @@
 
 ## Table 7. Tamper-Evidence & Independent Verification Audit (`verify_run.py`)
 
+### 7a. Current Schema (`v4+`)
+
 | Run ID | Chain Valid | Calls | Ed25519 Sig | Report Re-derived | Patch Re-runs | Mismatches | Secrets | Verdict |
 | --- | :---: | ---: | :---: | :---: | :---: | ---: | ---: | :---: |
 | `decision_v4_nvidia` | `True` | 133 | `True` | `True` | 15 | 0 | 0 | **PASS** |
 | `decision_v4_openrouter_dec01` | `True` | 27 | `True` | `True` | 2 | 0 | 0 | **PASS** |
 | `decision_v5_nvidia` | `True` | 248 | `True` | `True` | 20 | 0 | 0 | **PASS** |
-| `hard_calib_v3_nvidia` | `True` | 49 | `True` | `False` | 20 | 0 | 0 | **FAIL** |
-| `hard_pilot_v3_nvidia` | `True` | 114 | `True` | `False` | 8 | 0 | 0 | **FAIL** |
+| `decision_v6_baselines` | `True` | 82 | `True` | `True` | 20 | 0 | 0 | **PASS** |
+| `decision_v6_het_swarm` | `True` | 95 | `True` | `True` | 5 | 0 | 0 | **PASS** |
 | `safety_v4_nvidia` | `True` | 90 | `True` | `True` | 10 | 0 | 0 | **PASS** |
-| `smoke_v2_nvidia_qwen4` | `True` | 82 | `True` | `False` | 4 | 1 | 0 | **FAIL** |
 | `v5_nv_or_dec03` | `True` | 30 | `True` | `True` | 2 | 0 | 0 | **PASS** |
 | `verify_v5_dec03_or` | `True` | 26 | `True` | `True` | 1 | 0 | 0 | **PASS** |
 | `hard_calib_nvidia_qwen4` | `True` | 60 | — | — | — | — | 0 | *(unverified)* |
 | `hard_v4_nvidia` | `True` | 134 | `True` | `True` | 0 | 0 | 0 | **PASS** |
+
+### 7b. Legacy Schema (`v1–v3`, Archived — `rederived_ok=False` Reflects Later Summary Keys; Real Mismatches Retained)
+
+| Run ID | Chain Valid | Calls | Ed25519 Sig | Report Re-derived | Patch Re-runs | Mismatches | Secrets | Verdict |
+| --- | :---: | ---: | :---: | :---: | :---: | ---: | ---: | :---: |
+| `hard_calib_v3_nvidia` | `True` | 49 | `True` | `False` | 20 | 0 | 0 | **FAIL** |
+| `hard_pilot_v3_nvidia` | `True` | 114 | `True` | `False` | 8 | 0 | 0 | **FAIL** |
+| `smoke_v2_nvidia_qwen4` | `True` | 82 | `True` | `False` | 4 | 1 | 0 | **FAIL** |
 | `smoke_groq_qwen` | `True` | 77 | `False` | `False` | 2 | 2 | 0 | **FAIL** |
 
 ---

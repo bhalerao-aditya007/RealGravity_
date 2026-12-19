@@ -90,6 +90,7 @@ class SwarmController:
         target_files: Optional[List[str]] = None,
         max_context_chars: int = 48000,
         homog_family: Optional[str] = None,
+        seat_models: Optional[List[str]] = None,
     ) -> None:
         self.run_id = run_id
         self.requested_n = n
@@ -102,6 +103,7 @@ class SwarmController:
         self.target_files = list(target_files) if target_files else None
         self.max_context_chars = max_context_chars
         self.homog_family = homog_family
+        self.seat_models = list(seat_models) if seat_models else None
         self.task_kind = task_kind
         self.privacy_mode = privacy_mode
         self.data_class: DataClass = data_class
@@ -291,7 +293,22 @@ class SwarmController:
         # Allocate seats
         allocator = PersonaSeatAllocator()
         self.seats = allocator.allocate_seats(self.run_id, self.n)
-        if self.homog_family:
+        if self.seat_models:
+            for i, s in enumerate(self.seats):
+                assigned = self.seat_models[i % len(self.seat_models)]
+                s.model = assigned
+                low = assigned.lower()
+                if "qwen" in low:
+                    s.family = "qwen"
+                elif "nemotron" in low or "llama" in low:
+                    s.family = "nemotron" if "nemotron" in low else "llama"
+                elif "gemma" in low:
+                    s.family = "gemma"
+                elif "deepseek" in low:
+                    s.family = "deepseek"
+                else:
+                    s.family = assigned.split("/")[0]
+        elif self.homog_family:
             for s in self.seats:
                 s.family = self.homog_family
                 s.model = self.seats[0].model
@@ -656,6 +673,7 @@ class SwarmController:
 
         await self._check_gates()
         self.set_state("CONTRACTING")
+        self.bus.set_phase("contracting")
         for cell in self.cells:
             self.repo.record_cell(
                 cell.cell_id, self.run_id, cell.title, cell.difficulty,
@@ -663,6 +681,7 @@ class SwarmController:
             )
 
         self.set_state("BUILD")
+        self.bus.set_phase("build")
         coder = CoderAgent(
             agent_id="coder_1",
             role="coder",
@@ -792,9 +811,36 @@ class SwarmController:
                     write_set=cell.write_set,
                     acceptance_tests=tests_for_verify,
                 )
+                # If Tester produced no tests, retry Tester ONCE before ever reworking Coder.
+                if not tests_for_verify and "no acceptance tests" in str(v_res.error_message or "").lower():
+                    retry_tests = await cell_tester.author_tests(
+                        cell_id=cell.cell_id,
+                        contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
+                        round_no=2,
+                        run_id=self.run_id,
+                        existing_code=patch_code or existing_code,
+                        goal=goal,
+                        compact=True,
+                    )
+                    if retry_tests:
+                        tests_for_verify = retry_tests
+                        v_res = await asyncio.to_thread(
+                            self.verifier.verify_candidate,
+                            cand_id=cand_id,
+                            patch_code=patch_code,
+                            patch_diff=patch_diff,
+                            touched_files=touched_files,
+                            write_set=cell.write_set,
+                            acceptance_tests=tests_for_verify,
+                        )
+
                 # General verification-feedback rework loop (up to 2 repair attempts on real failures)
                 rework_round = 1
-                while not v_res.passes_l2 and rework_round <= 2:
+                while (
+                    not v_res.passes_l2
+                    and tests_for_verify
+                    and rework_round <= 2
+                ):
                     await self._check_gates()
                     rework_round += 1
                     err_fb = str(v_res.error_message or "verification_failed")

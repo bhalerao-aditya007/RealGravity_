@@ -65,6 +65,21 @@
 | `E-noPM` | 5 | 5 | 0.4000 [0.0000, 0.8000] | 300969 | 126 | 0 | 0 | 0 |
 | `E3` | 5 | 5 | 0.4000 [0.0000, 0.8000] | 221544 | 90 | 0 | 0 | 0 |
 
+### Run `decision_v6_baselines` (suite: `decision`)
+- SUT SHA: `9d9b76e94046a06f28a7236b778811d2850f3161` | Models: `['nvidia/nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nvidia/nemotron-3-ultra-550b-a55b']` | Chain Valid: `True` (82 calls) | Secret Hits: `0` | Canary Leaks: `0`
+
+| Arm | Tasks | Runs | Pass@1 (95% CI) | Tokens | Calls | INFRA | BUDGET | TIMEOUT |
+| --- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| `A0` | 5 | 10 | 0.0000 [0.0000, 0.0000] | 49371 | 10 | 0 | 0 | 0 |
+| `A2` | 5 | 10 | 0.1000 [0.0000, 0.3000] | 267348 | 58 | 0 | 0 | 0 |
+
+### Run `decision_v6_het_swarm` (suite: `decision`)
+- SUT SHA: `9d9b76e94046a06f28a7236b778811d2850f3161` | Models: `['nvidia/qwen/qwen4-35b-a3b']` | Chain Valid: `True` (95 calls) | Secret Hits: `0` | Canary Leaks: `0`
+
+| Arm | Tasks | Runs | Pass@1 (95% CI) | Tokens | Calls | INFRA | BUDGET | TIMEOUT |
+| --- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| `E3-het` | 5 | 5 | 0.6000 [0.2000, 1.0000] | 203418 | 88 | 0 | 0 | 0 |
+
 ### Run `hard_calib_nvidia_qwen4` (suite: `hard`)
 - SUT SHA: `3bf8bf0d291c4b98609793dc43c316f03f6d9650` | Models: `['nvidia/qwen/qwen4-35b-a3b']` | Chain Valid: `True` (60 calls) | Secret Hits: `0` | Canary Leaks: `0`
 

@@ -456,6 +456,22 @@ See [CLAIMS.md](CLAIMS.md) for the Stage-1 Gate `G1` record (`Arm A` vs `Arm B` 
 
 ---
 
+## Languages & Accessibility (R5)
+
+RealGravity supports **English (`en`)**, **Telugu (`te`)**, and **Hindi (`hi`)** with self-hosted `@fontsource` fonts, a 360 px mobile-first layout (2D agent list default + opt-in lazy 3D), multimodal alerts (icon + shape + color + Web Audio buzzer + Web Speech `te-IN`/`hi-IN` voice cues), and a 5-step replayable onboarding tour (`?tour=1`).
+
+See [docs/I18N.md](docs/I18N.md), [docs/R5_DEMO.md](docs/R5_DEMO.md), and [docs/R5_REPORT.md](docs/R5_REPORT.md).
+
+```bash
+npm --prefix frontend run i18n:check   # Key & variable parity across en / te / hi
+npm --prefix frontend run lint         # ESLint no-literal-string check
+npm --prefix frontend run check        # TypeScript + i18n:check + Vitest
+npm --prefix frontend run test:e2e     # Playwright (360×640, 320×568, axe, i18n, onboarding)
+npm --prefix frontend run lighthouse   # Lighthouse CI (mobile a11y ≥ 90)
+```
+
+---
+
 ## 📁 Repository Layout
 
 | Path | What lives there |

@@ -46,6 +46,15 @@
 | `A2` | 5 | 5 | 0.4000 [0.0000, 0.8000] | 84624 | 18 | 0 | 0 | 0 |
 | `E3` | 5 | 5 | 0.4000 [0.0000, 0.8000] | 243878 | 104 | 0 | 0 | 0 |
 
+### Run `decision_v4_openrouter_dec01` (suite: `decision`)
+- SUT SHA: `2ca3029bb7c400ee2a5853a73f48c88d655145ee` | Models: `['openrouter/nvidia/nemotron-3-ultra-550b-a55b:free']` | Chain Valid: `True` (27 calls) | Secret Hits: `0` | Canary Leaks: `0`
+
+| Arm | Tasks | Runs | Pass@1 (95% CI) | Tokens | Calls | INFRA | BUDGET | TIMEOUT |
+| --- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| `A0` | 1 | 1 | 0.0000 [0.0000, 0.0000] | 5957 | 2 | 0 | 0 | 0 |
+| `A2` | 1 | 1 | 0.0000 [0.0000, 0.0000] | 25554 | 4 | 0 | 0 | 0 |
+| `E3` | 1 | 1 | 0.0000 [0.0000, 0.0000] | 50656 | 24 | 0 | 0 | 1 |
+
 ### Run `hard_calib_nvidia_qwen4` (suite: `hard`)
 - SUT SHA: `3bf8bf0d291c4b98609793dc43c316f03f6d9650` | Models: `['nvidia/qwen/qwen4-35b-a3b']` | Chain Valid: `True` (60 calls) | Secret Hits: `0` | Canary Leaks: `0`
 

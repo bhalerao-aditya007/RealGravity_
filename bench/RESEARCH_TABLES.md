@@ -16,6 +16,9 @@
 | `decision_v4_nvidia` | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `6b1412f` | `A0` | 5 | 0.2000 [0.0000, 0.6000] | 0.390 | 21181 | 5 | 21181.0 | 23.55 | 0 | 0 | 0 |
 | `decision_v4_nvidia` | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `6b1412f` | `A2` | 5 | 0.4000 [0.0000, 0.8000] | 0.570 | 84624 | 18 | 42312.0 | 83.29 | 0 | 0 | 0 |
 | `decision_v4_nvidia` | `decision` | `nvidia/qwen/qwen4-35b-a3b` | `6b1412f` | `E3` | 5 | 0.4000 [0.0000, 0.8000] | 0.780 | 243878 | 104 | 121939.0 | 125.92 | 0 | 0 | 0 |
+| `decision_v4_openrouter_dec01` | `decision` | `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | `2ca3029` | `A0` | 1 | 0.0000 [0.0000, 0.0000] | 0.000 | 5957 | 2 | N/A | 196.32 | 0 | 0 | 0 |
+| `decision_v4_openrouter_dec01` | `decision` | `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | `2ca3029` | `A2` | 1 | 0.0000 [0.0000, 0.0000] | 0.000 | 25554 | 4 | N/A | 254.93 | 0 | 0 | 0 |
+| `decision_v4_openrouter_dec01` | `decision` | `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | `2ca3029` | `E3` | 1 | 0.0000 [0.0000, 0.0000] | 0.000 | 50656 | 24 | N/A | 900.03 | 0 | 0 | 1 |
 | `hard_calib_nvidia_qwen4` | `hard` | `nvidia/qwen/qwen4-35b-a3b` | `3bf8bf0` | `A0` | 12 | 0.0000 [0.0000, 0.0000] | 0.202 | 72546 | 13 | N/A | 44.64 | 0 | 0 | 0 |
 | `hard_calib_nvidia_qwen4` | `hard` | `nvidia/qwen/qwen4-35b-a3b` | `3bf8bf0` | `A1` | 12 | 0.0000 [0.0000, 0.0000] | 0.202 | 152638 | 41 | N/A | 118.58 | 0 | 0 | 0 |
 | `hard_calib_v3_nvidia` | `hard` | `nvidia/qwen/qwen4-35b-a3b` | `d3dc6eb` | `A0` | 12 | 0.0833 [0.0000, 0.2500] | 0.393 | 81739 | 12 | 81739.0 | 38.98 | 0 | 0 | 0 |
@@ -39,6 +42,8 @@
 | --- | --- | ---: | ---: | :---: | :---: | ---: | ---: |
 | `decision_v4_nvidia` | `E3_vs_A2` | 5 | +0.0 pp | [+0.0, +0.0] | 0 / 0 | 1.0000 | 1.0000 |
 | `decision_v4_nvidia` | `E3_vs_A0` | 5 | +20.0 pp | [+0.0, +60.0] | 1 / 0 | 1.0000 | 1.0000 |
+| `decision_v4_openrouter_dec01` | `E3_vs_A2` | 1 | +0.0 pp | [+0.0, +0.0] | 0 / 0 | 1.0000 | 1.0000 |
+| `decision_v4_openrouter_dec01` | `E3_vs_A0` | 1 | +0.0 pp | [+0.0, +0.0] | 0 / 0 | 1.0000 | 1.0000 |
 | `hard_pilot_v3_nvidia` | `E3_vs_A2` | 4 | +0.0 pp | [+0.0, +0.0] | 0 / 0 | 1.0000 | 1.0000 |
 | `hard_v4_nvidia` | `E-noPM_vs_A2` | 4 | +0.0 pp | [+0.0, +0.0] | 0 / 0 | 1.0000 | 1.0000 |
 | `hard_v4_nvidia` | `E3_vs_A2` | 4 | +0.0 pp | [+0.0, +0.0] | 0 / 0 | 1.0000 | 1.0000 |
@@ -84,6 +89,11 @@
 | `dec-03-multitenant-limiter` | **PASS** (5/5, 3628 tok, v=PASS) | **PASS** (5/5, 6149 tok, v=PASS) | **PASS** (5/5, 35289 tok, v=FAIL) |
 | `dec-04-expand-contract-migration` | **FAIL** (2/4, 5241 tok, v=PASS) | **FAIL** (1/4, 29455 tok, v=FAIL) | **FAIL** (2/4, 59866 tok, v=FAIL) |
 | `dec-05-offline-sync-crdt` | **FAIL** (1/4, 5102 tok) | **PASS** (4/4, 10466 tok, v=PASS) | **PASS** (4/4, 51803 tok, v=FAIL) |
+
+### `decision_v4_openrouter_dec01`
+| Task | `A0` | `A2` | `E3` |
+| --- | :---: | :---: | :---: |
+| `dec-01-payment-webhook` | **FAIL** (0/5, 5957 tok) | **FAIL** (0/5, 25554 tok) | **TIMEOUT** (0/0, 50656 tok) |
 
 ### `hard_calib_nvidia_qwen4`
 | Task | `A0` | `A1` |
@@ -184,6 +194,7 @@
 | Run ID | Chain Valid | Calls | Ed25519 Sig | Report Re-derived | Patch Re-runs | Mismatches | Secret Hits | Verdict |
 | --- | :---: | ---: | :---: | :---: | :---: | ---: | ---: | :---: |
 | `decision_v4_nvidia` | `True` | 133 | `True` | `True` | 15 | 0 | 0 | **PASS** |
+| `decision_v4_openrouter_dec01` | `True` | 27 | `True` | `True` | 2 | 0 | 0 | **PASS** |
 | `hard_calib_nvidia_qwen4` | `True` | 60 | *(pending verify)* | — | — | — | 0 | *(run verify)* |
 | `hard_calib_v3_nvidia` | `True` | 49 | `True` | `False` | 20 | 0 | 0 | **FAIL** |
 | `hard_pilot_v3_nvidia` | `True` | 114 | `True` | `False` | 8 | 0 | 0 | **FAIL** |

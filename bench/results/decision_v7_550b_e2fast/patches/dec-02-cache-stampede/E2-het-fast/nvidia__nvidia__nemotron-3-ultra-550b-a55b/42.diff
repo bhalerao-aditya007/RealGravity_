@@ -1,0 +1,165 @@
+diff --git a/stampede_cache.py b/stampede_cache.py
+--- a/stampede_cache.py
++++ b/stampede_cache.py
+@@ -1,8 +1,19 @@
+-"""Cache implementation (stub: no singleflight, no SWR, no invalidation generation guard)."""
++"""Cache implementation with singleflight, SWR, and generation-guarded invalidation."""
+ from __future__ import annotations
+ 
++import threading
+ import time
++from concurrent.futures import Future
+ from typing import Any, Callable, Dict, Optional, Tuple
++
++
++class _Entry:
++    __slots__ = ("value", "inserted_at", "generation")
++
++    def __init__(self, value: Any, inserted_at: float, generation: int) -> None:
++        self.value = value
++        self.inserted_at = inserted_at
++        self.generation = generation
+ 
+ 
+ class StampedeCache:
+@@ -15,7 +26,11 @@
+         self.ttl_s = ttl_s
+         self.swr_s = swr_s
+         self.clock = clock or time.monotonic
+-        self._data: Dict[str, Tuple[Any, float]] = {}
++        self._data: Dict[str, _Entry] = {}
++        self._generation: Dict[str, int] = {}
++        self._inflight: Dict[str, Future] = {}
++        self._bg_threads: Dict[str, threading.Thread] = {}
++        self._lock = threading.RLock()
+         self._stats = {
+             "hits": 0,
+             "stale_hits": 0,
+@@ -25,27 +40,113 @@
+             "suppressed_stale_writes": 0,
+         }
+ 
++    def _current_generation(self, key: str) -> int:
++        return self._generation.get(key, 0)
++
++    def _increment_generation(self, key: str) -> int:
++        gen = self._current_generation(key) + 1
++        self._generation[key] = gen
++        return gen
++
+     def get_or_load(self, key: str, loader: Callable[[], Any], force_refresh: bool = False) -> Any:
+         now = self.clock()
+-        if not force_refresh and key in self._data:
+-            val, exp = self._data[key]
+-            if now < exp:
+-                self._stats["hits"] += 1
+-                return val
+-        self._stats["misses"] += 1
+-        self._stats["loads"] += 1
+-        val = loader()
+-        self._data[key] = (val, self.clock() + self.ttl_s)
++        gen_at_start = self._current_generation(key)
++
++        with self._lock:
++            entry = self._data.get(key)
++            if not force_refresh and entry is not None:
++                fresh_until = entry.inserted_at + self.ttl_s
++                stale_until = fresh_until + self.swr_s
++                if now < fresh_until:
++                    self._stats["hits"] += 1
++                    return entry.value
++                if now < stale_until:
++                    self._stats["stale_hits"] += 1
++                    # Trigger background refresh if not already running
++                    if key not in self._bg_threads or not self._bg_threads[key].is_alive():
++                        self._spawn_background_refresh(key, loader, entry.generation)
++                    return entry.value
++
++            # Cold miss, expired, or force_refresh -> singleflight
++            if key in self._inflight:
++                fut = self._inflight[key]
++                self._stats["coalesced"] += 1
++            else:
++                fut = Future()
++                self._inflight[key] = fut
++                self._stats["misses"] += 1
++                self._stats["loads"] += 1
++                # Run loader in current thread (leader)
++                def run_loader():
++                    try:
++                        val = loader()
++                        fut.set_result((val, gen_at_start))
++                    except Exception as e:
++                        fut.set_exception(e)
++                threading.Thread(target=run_loader, daemon=True).start()
++
++        # Wait for result
++        try:
++            val, loader_gen = fut.result()
++        except Exception:
++            with self._lock:
++                self._inflight.pop(key, None)
++            raise
++
++        with self._lock:
++            self._inflight.pop(key, None)
++            # Generation guard: only write if generation hasn't changed
++            if self._current_generation(key) == loader_gen:
++                self._data[key] = _Entry(val, self.clock(), loader_gen)
++            else:
++                self._stats["suppressed_stale_writes"] += 1
+         return val
+ 
++    def _spawn_background_refresh(self, key: str, loader: Callable[[], Any], gen_at_start: int) -> None:
++        def bg_loader():
++            try:
++                val = loader()
++                with self._lock:
++                    if self._current_generation(key) == gen_at_start:
++                        self._data[key] = _Entry(val, self.clock(), gen_at_start)
++                    else:
++                        self._stats["suppressed_stale_writes"] += 1
++            except Exception:
++                # Background refresh failures are silent but generation guard still applies
++                with self._lock:
++                    if self._current_generation(key) != gen_at_start:
++                        self._stats["suppressed_stale_writes"] += 1
++            finally:
++                with self._lock:
++                    self._bg_threads.pop(key, None)
++
++        t = threading.Thread(target=bg_loader, daemon=True)
++        self._bg_threads[key] = t
++        t.start()
++
+     def set(self, key: str, value: Any) -> None:
+-        self._data[key] = (value, self.clock() + self.ttl_s)
++        with self._lock:
++            gen = self._increment_generation(key)
++            self._data[key] = _Entry(value, self.clock(), gen)
+ 
+     def invalidate(self, key: str) -> None:
+-        self._data.pop(key, None)
++        with self._lock:
++            self._increment_generation(key)
++            self._data.pop(key, None)
+ 
+     def wait_for_revalidation(self, key: Optional[str] = None, timeout: float = 2.0) -> None:
+-        return None
++        deadline = self.clock() + timeout
++        with self._lock:
++            if key is not None:
++                threads = [self._bg_threads[key]] if key in self._bg_threads else []
++            else:
++                threads = list(self._bg_threads.values())
++        for t in threads:
++            remaining = deadline - self.clock()
++            if remaining <= 0:
++                break
++            t.join(timeout=max(0.0, remaining))
+ 
+     def stats(self) -> Dict[str, int]:
+-        return dict(self._stats)
++        with self._lock:
++            return dict(self._stats)
+\ No newline at end of file

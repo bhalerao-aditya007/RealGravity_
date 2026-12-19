@@ -1,0 +1,53 @@
+FFFF                                                                     [100%]
+================================== FAILURES ===================================
+_______________ test_concurrent_disjoint_field_edits_preserved ________________
+test_hidden_eval.py:20: in test_concurrent_disjoint_field_edits_preserved
+    b.merge(init)
+notes_crdt.py:287: in merge
+    remote_max_ts = max(remote_max_ts, self._version_ts(remote_note[field]["ts"]))
+                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+notes_crdt.py:41: in _version_ts
+    return version[0] if version is not None else -1
+           ^^^^^^^^^^
+E   TypeError: 'int' object is not subscriptable
+___________________ test_or_set_tags_disjoint_and_add_wins ____________________
+test_hidden_eval.py:43: in test_or_set_tags_disjoint_and_add_wins
+    b.merge(_roundtrip(a.export_state()))
+notes_crdt.py:287: in merge
+    remote_max_ts = max(remote_max_ts, self._version_ts(remote_note[field]["ts"]))
+                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+notes_crdt.py:41: in _version_ts
+    return version[0] if version is not None else -1
+           ^^^^^^^^^^
+E   TypeError: 'int' object is not subscriptable
+____________________ test_tombstone_prevents_resurrection _____________________
+test_hidden_eval.py:67: in test_tombstone_prevents_resurrection
+    b.merge(_roundtrip(a.export_state()))
+notes_crdt.py:287: in merge
+    remote_max_ts = max(remote_max_ts, self._version_ts(remote_note[field]["ts"]))
+                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+notes_crdt.py:41: in _version_ts
+    return version[0] if version is not None else -1
+           ^^^^^^^^^^
+E   TypeError: 'int' object is not subscriptable
+________________________ test_crdt_laws_and_delta_sync ________________________
+test_hidden_eval.py:99: in test_crdt_laws_and_delta_sync
+    b.merge(delta)
+notes_crdt.py:287: in merge
+    remote_max_ts = max(remote_max_ts, self._version_ts(remote_note[field]["ts"]))
+                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+notes_crdt.py:41: in _version_ts
+    return version[0] if version is not None else -1
+           ^^^^^^^^^^
+E   TypeError: 'int' object is not subscriptable
+=========================== short test summary info ===========================
+FAILED test_hidden_eval.py::test_concurrent_disjoint_field_edits_preserved - ...
+FAILED test_hidden_eval.py::test_or_set_tags_disjoint_and_add_wins - TypeErro...
+FAILED test_hidden_eval.py::test_tombstone_prevents_resurrection - TypeError:...
+FAILED test_hidden_eval.py::test_crdt_laws_and_delta_sync - TypeError: 'int' ...
+4 failed in 0.35s
+
+D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

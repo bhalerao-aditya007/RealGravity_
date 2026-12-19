@@ -1,0 +1,100 @@
+{
+  "arms": {
+    "A-bash": {
+      "active_s_total": 333.71,
+      "arm": "A-bash",
+      "aurc": null,
+      "avg_tokens_per_run": 26018.0,
+      "avg_wall_s": 67.53,
+      "brier": null,
+      "budget_exhausted": 0,
+      "calls_total": 41,
+      "ci_high": 0.0,
+      "ci_low": 0.0,
+      "cpvc_calls": null,
+      "cpvc_seconds": null,
+      "cpvc_tokens": null,
+      "empty_patches": 4,
+      "failure_taxonomy": {
+        "incomplete": 4,
+        "wrong-logic": 1
+      },
+      "false_assurance_rate": null,
+      "infra_errors": 0,
+      "partial_credit_mean": 0.08,
+      "pass_at_1": 0.0,
+      "pass_at_k": 0.0,
+      "pass_pow_k": 0.0,
+      "runs": 5,
+      "runs_passed": 0,
+      "task_majority_passed": 0,
+      "tasks": 5,
+      "timeouts": 0,
+      "tokens_total": 130090,
+      "verdict_accuracy": null,
+      "verdict_fn": 0,
+      "verdict_fp": 0,
+      "verdict_precision": null,
+      "verdict_recall": null,
+      "verdict_tn": 0,
+      "verdict_tp": 0,
+      "wall_s_total": 337.64
+    },
+    "E2-het-fast": {
+      "active_s_total": 1.09,
+      "arm": "E2-het-fast",
+      "aurc": null,
+      "avg_tokens_per_run": 0.0,
+      "avg_wall_s": 0.22,
+      "brier": null,
+      "budget_exhausted": 0,
+      "calls_total": 0,
+      "ci_high": 0.0,
+      "ci_low": 0.0,
+      "cpvc_calls": null,
+      "cpvc_seconds": null,
+      "cpvc_tokens": null,
+      "empty_patches": 5,
+      "failure_taxonomy": {
+        "incomplete": 5
+      },
+      "false_assurance_rate": null,
+      "infra_errors": 0,
+      "partial_credit_mean": 0.0,
+      "pass_at_1": 0.0,
+      "pass_at_k": 0.0,
+      "pass_pow_k": 0.0,
+      "runs": 5,
+      "runs_passed": 0,
+      "task_majority_passed": 0,
+      "tasks": 5,
+      "timeouts": 0,
+      "tokens_total": 0,
+      "verdict_accuracy": null,
+      "verdict_fn": 0,
+      "verdict_fp": 0,
+      "verdict_precision": null,
+      "verdict_recall": null,
+      "verdict_tn": 0,
+      "verdict_tp": 0,
+      "wall_s_total": 1.09
+    }
+  },
+  "calls_chain_records": 48,
+  "calls_chain_valid": true,
+  "comparisons": [],
+  "family_summary": {
+    "A-bash": {
+      "families": 5,
+      "family_pass_at_1": 0.0
+    },
+    "E2-het-fast": {
+      "families": 5,
+      "family_pass_at_1": 0.0
+    }
+  },
+  "git_sha_sut": "36e5bf1d0a6a637e279eba41081ced70cadfb16a",
+  "run_id": "decision_v7_fast_bash",
+  "suite": "decision",
+  "task_set_hash": "855c8156bbb8e329ae75afb502d87aa36d99427795c0a62659cea5dd8f86b032"
+}

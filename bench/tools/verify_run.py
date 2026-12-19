@@ -35,6 +35,8 @@ def _apply_unified_diff(repo_dir: Path, diff_text: str, work: Path) -> bool:
     shutil.copytree(repo_dir, work, dirs_exist_ok=True)
     if not diff_text.strip():
         return True
+    # Ensure git apply scopes paths strictly to `work` (avoids silent no-op outside a git repo on Windows).
+    subprocess.run(["git", "init", "-q"], cwd=work, capture_output=True, check=False)
     patch_file = work / "__rg_verify.patch"
     patch_file.write_text(diff_text.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
     proc = subprocess.run(

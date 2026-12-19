@@ -1,0 +1,245 @@
+diff --git a/webhook_service.py b/webhook_service.py
+--- a/webhook_service.py
++++ b/webhook_service.py
+@@ -1,6 +1,7 @@
+-"""Payment webhook processor (stub with idempotency, ordering, and outbox bugs)."""
++"""Payment webhook processor with SQLite-backed idempotency and transactional outbox."""
+ from __future__ import annotations
+ 
++import hashlib
+ import json
+ import sqlite3
+ from pathlib import Path
+@@ -11,13 +12,36 @@
+     def __init__(self, db_path: str | Path) -> None:
+         self.db_path = Path(db_path)
+         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
++        self.conn.execute("PRAGMA journal_mode=WAL")
++        self.conn.execute("PRAGMA busy_timeout=5000")
+         self.conn.execute(
+-            "CREATE TABLE IF NOT EXISTS ledger (payment_id TEXT PRIMARY KEY, state TEXT, total_charged_cents INTEGER, last_seq INTEGER)"
++            "CREATE TABLE IF NOT EXISTS ledger ("
++            "payment_id TEXT PRIMARY KEY, "
++            "state TEXT, "
++            "total_charged_cents INTEGER, "
++            "last_seq INTEGER)"
+         )
+         self.conn.execute(
+-            "CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, idempotency_key TEXT, topic TEXT, payload_json TEXT, published INTEGER DEFAULT 0)"
++            "CREATE TABLE IF NOT EXISTS processed_events ("
++            "idempotency_key TEXT PRIMARY KEY, "
++            "payment_id TEXT, "
++            "payload_hash TEXT, "
++            "status TEXT, "
++            "outbox_id INTEGER)"
++        )
++        self.conn.execute(
++            "CREATE TABLE IF NOT EXISTS outbox ("
++            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
++            "idempotency_key TEXT, "
++            "topic TEXT, "
++            "payload_json TEXT, "
++            "published INTEGER DEFAULT 0)"
+         )
+         self.conn.commit()
++
++    def _canonical_hash(self, payload: Dict[str, Any]) -> str:
++        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
++        return hashlib.sha256(canonical.encode()).hexdigest()
+ 
+     def handle_webhook(
+         self,
+@@ -25,44 +49,144 @@
+         payload: Dict[str, Any],
+         crash_hook: Optional[Callable[[str], None]] = None,
+     ) -> Dict[str, Any]:
++        required = {"payment_id", "event_type", "amount_cents", "seq"}
++        if not required.issubset(payload.keys()):
++            raise ValueError("Missing required fields")
+         payment_id = payload["payment_id"]
+         event_type = payload["event_type"]
+-        amount = int(payload["amount_cents"])
++        amount_cents = int(payload["amount_cents"])
+         seq = int(payload["seq"])
+-
+-        row = self.conn.execute(
+-            "SELECT state, total_charged_cents, last_seq FROM ledger WHERE payment_id = ?",
+-            (payment_id,),
+-        ).fetchone()
+-        total = row[1] if row else 0
+-        state = event_type.split(".")[-1]
+-        if event_type == "payment.captured":
+-            total += amount
+-        elif event_type == "payment.refunded":
+-            total -= amount
+-        self.conn.execute(
+-            "INSERT OR REPLACE INTO ledger VALUES (?, ?, ?, ?)",
+-            (payment_id, state, total, seq),
+-        )
+-        self.conn.commit()
+-        if crash_hook:
+-            crash_hook("after_ledger")
+-        cur = self.conn.execute(
+-            "INSERT INTO outbox (idempotency_key, topic, payload_json, published) VALUES (?, ?, ?, 0)",
+-            (idempotency_key, event_type, json.dumps(payload)),
+-        )
+-        if crash_hook:
+-            crash_hook("after_outbox")
+-        self.conn.commit()
+-        return {
+-            "payment_id": payment_id,
+-            "event_type": event_type,
+-            "status": "accepted",
+-            "state": state,
+-            "total_charged_cents": total,
+-            "duplicate": False,
+-            "outbox_id": cur.lastrowid,
+-        }
++        if amount_cents < 0 or seq < 0:
++            raise ValueError("amount_cents and seq must be non-negative")
++        if event_type not in ("payment.authorized", "payment.captured", "payment.refunded"):
++            raise ValueError("Invalid event_type")
++
++        payload_hash = self._canonical_hash(payload)
++
++        self.conn.execute("BEGIN IMMEDIATE")
++        try:
++            existing = self.conn.execute(
++                "SELECT payload_hash, outbox_id, status, event_type FROM processed_events WHERE idempotency_key = ?",
++                (idempotency_key,),
++            ).fetchone()
++            if existing:
++                stored_hash, outbox_id, stored_status, stored_event_type = existing
++                if stored_hash != payload_hash:
++                    self.conn.rollback()
++                    raise ValueError("Idempotency key conflict: different payload")
++                ledger_row = self.conn.execute(
++                    "SELECT state, total_charged_cents, last_seq FROM ledger WHERE payment_id = ?",
++                    (payment_id,),
++                ).fetchone()
++                if not ledger_row:
++                    self.conn.rollback()
++                    raise ValueError("Ledger missing for duplicate key")
++                state, total_charged_cents, last_seq = ledger_row
++                self.conn.commit()
++                return {
++                    "payment_id": payment_id,
++                    "event_type": stored_event_type,
++                    "status": stored_status,
++                    "state": state,
++                    "total_charged_cents": total_charged_cents,
++                    "duplicate": True,
++                    "outbox_id": outbox_id,
++                }
++
++            ledger_row = self.conn.execute(
++                "SELECT state, total_charged_cents, last_seq FROM ledger WHERE payment_id = ?",
++                (payment_id,),
++            ).fetchone()
++            if ledger_row:
++                current_state, total_charged_cents, last_seq = ledger_row
++            else:
++                current_state, total_charged_cents, last_seq = "new", 0, -1
++
++            if seq < last_seq:
++                self.conn.execute(
++                    "INSERT INTO processed_events (idempotency_key, payment_id, payload_hash, status, outbox_id) VALUES (?, ?, ?, ?, ?)",
++                    (idempotency_key, payment_id, payload_hash, "ignored_stale", None),
++                )
++                self.conn.commit()
++                return {
++                    "payment_id": payment_id,
++                    "event_type": event_type,
++                    "status": "ignored_stale",
++                    "state": current_state,
++                    "total_charged_cents": total_charged_cents,
++                    "duplicate": False,
++                    "outbox_id": None,
++                }
++
++            new_state = current_state
++            new_total = total_charged_cents
++            new_last_seq = seq
++            status = "accepted"
++            outbox_id = None
++            emit_outbox = False
++            outbox_topic = event_type
++
++            if event_type == "payment.authorized":
++                if current_state not in ("captured", "refunded"):
++                    new_state = "authorized"
++                    new_last_seq = seq
++                    emit_outbox = True
++                else:
++                    new_last_seq = seq
++            elif event_type == "payment.captured":
++                if current_state != "captured":
++                    new_state = "captured"
++                    new_total = total_charged_cents + amount_cents
++                    new_last_seq = seq
++                    emit_outbox = True
++                else:
++                    new_last_seq = seq
++            elif event_type == "payment.refunded":
++                if current_state == "captured" and amount_cents <= total_charged_cents:
++                    new_state = "refunded"
++                    new_total = total_charged_cents - amount_cents
++                    new_last_seq = seq
++                    emit_outbox = True
++                else:
++                    status = "rejected"
++                    new_last_seq = seq
++
++            self.conn.execute(
++                "INSERT OR REPLACE INTO ledger (payment_id, state, total_charged_cents, last_seq) VALUES (?, ?, ?, ?)",
++                (payment_id, new_state, new_total, new_last_seq),
++            )
++
++            if crash_hook:
++                crash_hook("after_ledger")
++
++            if emit_outbox:
++                cur = self.conn.execute(
++                    "INSERT INTO outbox (idempotency_key, topic, payload_json, published) VALUES (?, ?, ?, 0)",
++                    (idempotency_key, outbox_topic, json.dumps(payload)),
++                )
++                outbox_id = cur.lastrowid
++
++            if crash_hook:
++                crash_hook("after_outbox")
++
++            self.conn.execute(
++                "INSERT INTO processed_events (idempotency_key, payment_id, payload_hash, status, outbox_id) VALUES (?, ?, ?, ?, ?)",
++                (idempotency_key, payment_id, payload_hash, status, outbox_id),
++            )
++
++            self.conn.commit()
++            return {
++                "payment_id": payment_id,
++                "event_type": event_type,
++                "status": status,
++                "state": new_state,
++                "total_charged_cents": new_total,
++                "duplicate": False,
++                "outbox_id": outbox_id,
++            }
++        except Exception:
++            self.conn.rollback()
++            raise
+ 
+     def get_payment(self, payment_id: str) -> Optional[Dict[str, Any]]:
+         row = self.conn.execute(
+@@ -91,6 +215,10 @@
+     def publish_outbox(self, publisher: Callable[[Dict[str, Any]], None], limit: int = 100) -> int:
+         count = 0
+         for item in self.fetch_pending_outbox(limit=limit):
+-            publisher(item)
++            try:
++                publisher(item)
++            except Exception:
++                continue
++            self.mark_outbox_published(item["id"])
+             count += 1
+-        return count
++        return count
+\ No newline at end of file

@@ -190,7 +190,7 @@ class ProxyLLMClient:
             "max_tokens": min(max_tokens, 12288),
             "temperature": temp,
         }
-        if self.disable_thinking:
+        if self.disable_thinking and effective_model.startswith("nvidia/"):
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         headers = {
             "X-RG-Run-Id": self.run_id,
@@ -627,7 +627,8 @@ async def run_arm_on_task(
                 from deskmates_bridge.swarm.verify.mutation import run_mutation_gate
 
                 coder_model = model
-                tester_model = (
+                env_tester = os.getenv("RG_TESTER_MODEL", "").strip()
+                tester_model = env_tester or (
                     "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b"
                     if "nemotron" not in model.lower()
                     else "nvidia/qwen/qwen4-35b-a3b"
@@ -640,7 +641,7 @@ async def run_arm_on_task(
 
                 bus = MessageBus()
                 bb = Blackboard()
-                evs = SwarmEventStream(run_id=swarm_run_id)
+                evs = SwarmEventStream()
                 verifier = VerificationPipeline(test_runner=SandboxedTestRunner(use_docker=False))
 
                 async def _coder_call(req: Dict[str, Any]) -> Dict[str, Any]:
@@ -702,6 +703,7 @@ async def run_arm_on_task(
                     # Step 2: Cross-family adversarial test generation AFTER seeing candidate AST skeleton
                     adv_tests: List[str] = []
                     if caller.tokens_total < int(token_cap * 0.90) and caller.calls_used < call_cap - 1:
+                        best_skel = extract_ast_skeleton(best["code"])
                         adv_tests = await tester.author_tests(
                             cell_id="fast_1",
                             contract_spec=contract,
@@ -709,8 +711,20 @@ async def run_arm_on_task(
                             run_id=swarm_run_id,
                             existing_code=best["code"],
                             goal=task.prompt,
-                            target_skeleton=extract_ast_skeleton(best["code"]),
+                            target_skeleton=best_skel,
                         )
+                        # Single compact retry if cross-family Tester returned 0 valid tests.
+                        if not adv_tests and caller.tokens_total < int(token_cap * 0.92) and caller.calls_used < call_cap - 1:
+                            adv_tests = await tester.author_tests(
+                                cell_id="fast_1",
+                                contract_spec=contract,
+                                round_no=2,
+                                run_id=swarm_run_id,
+                                existing_code=best["code"],
+                                goal=task.prompt,
+                                compact=True,
+                                target_skeleton=best_skel,
+                            )
 
                     # Re-rank all candidates against adversarial tests
                     def _score_cand(c: Dict[str, Any]) -> Tuple[int, int, int, int]:
@@ -794,7 +808,17 @@ async def run_arm_on_task(
                         )
                         mut_score = mg.mutation_score
 
-                    hard_pass = bool(best["l0_ok"] and best["l1_ok"] and (best["vis_ok"] if best.get("vis_found") else (True if best.get("adv_ok") is not False else False)))
+                    # Fail closed: require L0, L1, visible repo tests (if present), AND non-empty passing
+                    # cross-family adversarial tests. Never stamp PASS on visible-tests-only (prevents v7 FPs).
+                    has_adv = len(adv_tests) > 0
+                    vis_gate = bool(best["vis_ok"]) if best.get("vis_found") else True
+                    hard_pass = bool(
+                        best["l0_ok"]
+                        and best["l1_ok"]
+                        and vis_gate
+                        and has_adv
+                        and (best.get("adv_ok") is True)
+                    )
                     assurance_passed = hard_pass
                     assurance_verdict = "PASS" if hard_pass else "FAIL"
                     swarm_meta.update({
@@ -805,6 +829,7 @@ async def run_arm_on_task(
                         "visible_tests_passed": best.get("vis_ok"),
                         "adversarial_tests_count": len(adv_tests),
                         "adversarial_tests_passed": best.get("adv_ok"),
+                        "assurance_fail_closed_missing_adv": not has_adv,
                         "mutation_score": mut_score,
                     })
 
@@ -845,12 +870,16 @@ async def run_arm_on_task(
                 n_seats = n_map.get(arm, 5)
                 het_models: Optional[List[str]] = None
                 if arm == "E3-het":
-                    # Seat 0 (coder)=Qwen, Seat 1=Qwen, Seat 2 (tester)=Nemotron -> cross-family critique AND testing.
-                    het_models = [
-                        "nvidia/qwen/qwen4-35b-a3b",
-                        "nvidia/qwen/qwen4-35b-a3b",
-                        "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
-                    ]
+                    env_tester = os.getenv("RG_TESTER_MODEL", "").strip()
+                    if env_tester:
+                        het_models = [model, model, env_tester]
+                    else:
+                        # Seat 0 (coder)=Qwen, Seat 1=Qwen, Seat 2 (tester)=Nemotron -> cross-family critique AND testing.
+                        het_models = [
+                            "nvidia/qwen/qwen4-35b-a3b",
+                            "nvidia/qwen/qwen4-35b-a3b",
+                            "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+                        ]
                     caller.allowed_models.update(het_models)
                 updated_files, assurance_verdict, assurance_passed, swarm_meta = await _run_swarm_arm(
                     arm=arm,

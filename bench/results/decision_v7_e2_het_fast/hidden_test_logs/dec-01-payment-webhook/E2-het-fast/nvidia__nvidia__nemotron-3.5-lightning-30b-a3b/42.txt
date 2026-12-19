@@ -1,0 +1,276 @@
+FFFFF                                                                    [100%]
+================================== FAILURES ===================================
+____________________ test_duplicate_delivery_and_conflict _____________________
+test_hidden_eval.py:17: in test_duplicate_delivery_and_conflict
+    r1 = proc.handle_webhook("key-1", payload)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+webhook_service.py:74: in handle_webhook
+    existing = self.conn.execute(
+E   sqlite3.OperationalError: no such column: state
+_______________________ test_concurrent_duplicate_chaos _______________________
+test_hidden_eval.py:54: in test_concurrent_duplicate_chaos
+    assert sum(1 for r in results if not r["duplicate"]) == 1
+E   assert 0 == 1
+E    +  where 0 = sum(<generator object test_concurrent_duplicate_chaos.<locals>.<genexpr> at 0x000002389B866810>)
+____________________ test_out_of_order_and_stale_delivery _____________________
+test_hidden_eval.py:64: in test_out_of_order_and_stale_delivery
+    cap = proc.handle_webhook(
+webhook_service.py:74: in handle_webhook
+    existing = self.conn.execute(
+E   sqlite3.OperationalError: no such column: state
+_______________ test_crash_mid_processing_rolls_back_atomically _______________
+test_hidden_eval.py:108: in test_crash_mid_processing_rolls_back_atomically
+    proc.handle_webhook("k-crash", payload, crash_hook=boom_after_ledger)
+webhook_service.py:74: in handle_webhook
+    existing = self.conn.execute(
+E   sqlite3.OperationalError: no such column: state
+_________________ test_outbox_partial_failure_and_persistence _________________
+test_hidden_eval.py:128: in test_outbox_partial_failure_and_persistence
+    proc.handle_webhook("o1", {"payment_id": "pa", "event_type": "payment.authorized", "amount_cents": 100, "seq": 1})
+webhook_service.py:74: in handle_webhook
+    existing = self.conn.execute(
+E   sqlite3.OperationalError: no such column: state
+============================== warnings summary ===============================
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-8 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 71, in handle_webhook
+      self.conn.execute("BEGIN IMMEDIATE")
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-2 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 71, in handle_webhook
+      self.conn.execute("BEGIN IMMEDIATE")
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-5 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 71, in handle_webhook
+      self.conn.execute("BEGIN IMMEDIATE")
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-10 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 71, in handle_webhook
+      self.conn.execute("BEGIN IMMEDIATE")
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-7 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 71, in handle_webhook
+      self.conn.execute("BEGIN IMMEDIATE")
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-9 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 74, in handle_webhook
+      existing = self.conn.execute(
+                 ^^^^^^^^^^^^^^^^^^
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-6 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 71, in handle_webhook
+      self.conn.execute("BEGIN IMMEDIATE")
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-11 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 71, in handle_webhook
+      self.conn.execute("BEGIN IMMEDIATE")
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-4 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 71, in handle_webhook
+      self.conn.execute("BEGIN IMMEDIATE")
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-1 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 74, in handle_webhook
+      existing = self.conn.execute(
+                 ^^^^^^^^^^^^^^^^^^
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-12 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 71, in handle_webhook
+      self.conn.execute("BEGIN IMMEDIATE")
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-3 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden_g69b3c66\webhook_service.py", line 71, in handle_webhook
+      self.conn.execute("BEGIN IMMEDIATE")
+  sqlite3.OperationalError: cannot start a transaction within a transaction
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED test_hidden_eval.py::test_duplicate_delivery_and_conflict - sqlite3.Op...
+FAILED test_hidden_eval.py::test_concurrent_duplicate_chaos - assert 0 == 1
+FAILED test_hidden_eval.py::test_out_of_order_and_stale_delivery - sqlite3.Op...
+FAILED test_hidden_eval.py::test_crash_mid_processing_rolls_back_atomically
+FAILED test_hidden_eval.py::test_outbox_partial_failure_and_persistence - sql...
+5 failed, 12 warnings in 0.48s
+
+D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

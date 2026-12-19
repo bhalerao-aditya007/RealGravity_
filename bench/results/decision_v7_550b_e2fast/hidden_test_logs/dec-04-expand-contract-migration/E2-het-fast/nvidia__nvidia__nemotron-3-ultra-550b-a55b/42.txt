@@ -1,0 +1,34 @@
+FF.F                                                                     [100%]
+================================== FAILURES ===================================
+________________ test_full_expand_backfill_contract_lifecycle _________________
+test_hidden_eval.py:51: in test_full_expand_backfill_contract_lifecycle
+    assert post == {"total": 4, "nulls": 0, "mismatches": 0, "ok": True}
+E   AssertionError: assert {'total': 4, ..., 'ok': False} == {'total': 4, ...0, 'ok': True}
+E     
+E     Omitting 2 identical items, use -vv to show
+E     Differing items:
+E     {'mismatches': 3} != {'mismatches': 0}
+E     {'ok': False} != {'ok': True}
+E     Use -v to get more diff
+_____________ test_simultaneous_v1_and_v2_writers_stay_in_parity ______________
+test_hidden_eval.py:89: in test_simultaneous_v1_and_v2_writers_stay_in_parity
+    v2_id = write_v2(conn, "Nikola", "Tesla", "Nikola@Wardenclyffe.US", updated_at=11)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+migration.py:210: in write_v2
+    cur = conn.execute(
+E   sqlite3.IntegrityError: NOT NULL constraint failed: users.full_name
+________________ test_concurrent_v1_v2_threads_during_backfill ________________
+test_hidden_eval.py:162: in test_concurrent_v1_v2_threads_during_backfill
+    assert not errors, f"Concurrent errors: {errors}"
+E   AssertionError: Concurrent errors: [IntegrityError('NOT NULL constraint failed: users.full_name'), OperationalError('database is locked'), OperationalError('database is locked')]
+E   assert not [IntegrityError('NOT NULL constraint failed: users.full_name'), OperationalError('database is locked'), OperationalError('database is locked')]
+=========================== short test summary info ===========================
+FAILED test_hidden_eval.py::test_full_expand_backfill_contract_lifecycle - As...
+FAILED test_hidden_eval.py::test_simultaneous_v1_and_v2_writers_stay_in_parity
+FAILED test_hidden_eval.py::test_concurrent_v1_v2_threads_during_backfill - A...
+3 failed, 1 passed in 11.64s
+
+D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

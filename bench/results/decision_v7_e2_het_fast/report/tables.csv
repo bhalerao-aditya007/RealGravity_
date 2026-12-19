@@ -1,0 +1,2 @@
+arm,tasks,runs,runs_passed,pass_at_1,ci_low,ci_high,tokens_total,calls_total,cpvc_tokens,infra_errors,budget_exhausted,timeouts,verdict_precision,aurc
+E2-het-fast,5,5,1,0.2,0.0,0.6,90279,21,90279.0,0,0,0,,0.8433

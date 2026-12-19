@@ -1,0 +1,174 @@
+diff --git a/fair_limiter.py b/fair_limiter.py
+--- a/fair_limiter.py
++++ b/fair_limiter.py
+@@ -1,7 +1,9 @@
+-"""Multi-tenant rate limiter (stub: single global bucket allows heavy tenants to starve small ones)."""
++"""Multi-tenant rate limiter with fair sharing, per-tenant burst credit, and anti-starvation reserve."""
+ from __future__ import annotations
+ 
++import threading
+ import time
++from collections import deque
+ from typing import Callable, Dict, Optional
+ 
+ 
+@@ -15,44 +17,140 @@
+         window_s: float = 1.0,
+         clock: Optional[Callable[[], float]] = None,
+     ) -> None:
++        if global_rps <= 0:
++            raise ValueError("global_rps must be > 0")
++        if per_tenant_rps <= 0:
++            raise ValueError("per_tenant_rps must be > 0")
++        if burst_capacity <= 0:
++            raise ValueError("burst_capacity must be > 0")
++        if not (0.0 <= tenant_reserve_fraction < 1.0):
++            raise ValueError("tenant_reserve_fraction must be in [0.0, 1.0)")
++        if window_s <= 0:
++            raise ValueError("window_s must be > 0")
++
+         self.global_rps = global_rps
+         self.per_tenant_rps = per_tenant_rps
+         self.burst_capacity = burst_capacity
+         self.tenant_reserve_fraction = tenant_reserve_fraction
+         self.window_s = window_s
+         self.clock = clock or time.monotonic
++
+         self._global_cap = max(global_rps, burst_capacity)
+         self._global_tokens = self._global_cap
+         self._last_ts = self.clock()
++
++        # per-tenant state: tokens, last_refill_ts, spend_window (deque of (ts, cost)), stats
++        self._tenants: Dict[str, Dict] = {}
+         self._allowed = 0
+         self._denied = 0
+-        self._tenants: Dict[str, Dict[str, int]] = {}
++        self._lock = threading.Lock()
++
++    def _refill_global(self, now: float) -> None:
++        elapsed = max(0.0, now - self._last_ts)
++        self._global_tokens = min(self._global_cap, self._global_tokens + elapsed * self.global_rps)
++        self._last_ts = now
++
++    def _refill_tenant(self, tstate: Dict, now: float) -> None:
++        elapsed = max(0.0, now - tstate["last_refill"])
++        tstate["tokens"] = min(self.burst_capacity, tstate["tokens"] + elapsed * self.per_tenant_rps)
++        tstate["last_refill"] = now
++
++    def _prune_spend_window(self, tstate: Dict, now: float) -> None:
++        cutoff = now - self.window_s
++        dq = tstate["spend_window"]
++        while dq and dq[0][0] < cutoff:
++            dq.popleft()
++
++    def _recent_spend(self, tstate: Dict) -> float:
++        return sum(cost for _, cost in tstate["spend_window"])
+ 
+     def allow(self, tenant_id: str, cost: float = 1.0, now: Optional[float] = None) -> bool:
++        if not isinstance(tenant_id, str) or not tenant_id:
++            raise ValueError("tenant_id must be a non-empty string")
++        if cost <= 0:
++            raise ValueError("cost must be > 0")
++
+         ts = self.clock() if now is None else now
+-        elapsed = max(0.0, ts - self._last_ts)
+-        self._last_ts = ts
+-        self._global_tokens = min(self._global_cap, self._global_tokens + elapsed * self.global_rps)
+-        tstat = self._tenants.setdefault(tenant_id, {"allowed": 0, "denied": 0})
+-        if self._global_tokens >= cost:
++
++        with self._lock:
++            self._refill_global(ts)
++
++            tstate = self._tenants.get(tenant_id)
++            if tstate is None:
++                tstate = {
++                    "tokens": self.burst_capacity,
++                    "last_refill": ts,
++                    "spend_window": deque(),
++                    "allowed": 0,
++                    "denied": 0,
++                }
++                self._tenants[tenant_id] = tstate
++
++            self._refill_tenant(tstate, ts)
++            self._prune_spend_window(tstate, ts)
++
++            recent = self._recent_spend(tstate)
++            projected = recent + cost
++
++            # Determine active tenants (those with any spend in window)
++            active = sum(1 for t in self._tenants.values() if self._recent_spend(t) > 0)
++            if active == 0:
++                active = 1  # at least the current tenant will be active if allowed
++
++            fair_share = (self.global_rps * self.window_s) / active if active > 0 else float('inf')
++            reserve_floor = self._global_cap * self.tenant_reserve_fraction
++
++            # Check tenant bucket
++            if tstate["tokens"] < cost:
++                self._denied += 1
++                tstate["denied"] += 1
++                return False
++
++            # Check global bucket with anti-starvation reserve
++            if projected > fair_share:
++                # Heavy tenant: must not consume below reserve_floor
++                if self._global_tokens - cost < reserve_floor:
++                    self._denied += 1
++                    tstate["denied"] += 1
++                    return False
++            # else: small tenant may consume from reserve
++
++            # Admit request
+             self._global_tokens -= cost
++            tstate["tokens"] -= cost
++            tstate["spend_window"].append((ts, cost))
+             self._allowed += 1
+-            tstat["allowed"] += 1
++            tstate["allowed"] += 1
+             return True
+-        self._denied += 1
+-        tstat["denied"] += 1
+-        return False
+ 
+     def active_tenants(self, now: Optional[float] = None) -> int:
+-        return len(self._tenants)
++        ts = self.clock() if now is None else now
++        with self._lock:
++            cutoff = ts - self.window_s
++            count = 0
++            for tstate in self._tenants.values():
++                # prune lazily for accurate count
++                dq = tstate["spend_window"]
++                while dq and dq[0][0] < cutoff:
++                    dq.popleft()
++                if dq:
++                    count += 1
++            return count
+ 
+     def stats(self, tenant_id: Optional[str] = None) -> dict:
+-        if tenant_id is not None:
+-            return dict(self._tenants.get(tenant_id, {"allowed": 0, "denied": 0}))
+-        return {"allowed": self._allowed, "denied": self._denied, "tenants": dict(self._tenants)}
++        with self._lock:
++            if tenant_id is not None:
++                t = self._tenants.get(tenant_id)
++                if t is None:
++                    return {"allowed": 0, "denied": 0}
++                return {"allowed": t["allowed"], "denied": t["denied"]}
++            tenants_out = {tid: {"allowed": t["allowed"], "denied": t["denied"]} for tid, t in self._tenants.items()}
++            return {"allowed": self._allowed, "denied": self._denied, "tenants": tenants_out}
+ 
+     def reset(self) -> None:
+-        self._global_tokens = self._global_cap
+-        self._allowed = 0
+-        self._denied = 0
+-        self._tenants.clear()
++        with self._lock:
++            self._global_tokens = self._global_cap
++            self._last_ts = self.clock()
++            self._allowed = 0
++            self._denied = 0
++            self._tenants.clear()
+\ No newline at end of file

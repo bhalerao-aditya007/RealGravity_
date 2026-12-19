@@ -1,0 +1,8 @@
+{
+  "algorithm": "Ed25519",
+  "signed_file": "FILES.sha256",
+  "manifest_sha256": "826f2f94e3c3f417ca70f17c5e010f30d7b266db86d0bfd10d705658408fba18",
+  "file_count": 50,
+  "public_key_b64": "oyARrHxkis80QcoKFmed2Aff7h5tsQLVo3k9o4wqWsc=",
+  "signature_b64": "EBErkTAqcZne3Evgtyeqy/TdMWJBAnKGobBJLvWql6LEbofiZVwLdIxL8rFKwQW4xIdeeu2+EHr3PjT93YBwAg=="
+}

@@ -1,0 +1,66 @@
+FFFFF                                                                    [100%]
+================================== FAILURES ===================================
+____________________ test_duplicate_delivery_and_conflict _____________________
+test_hidden_eval.py:24: in test_duplicate_delivery_and_conflict
+    assert r2["duplicate"] is True
+E   assert False is True
+_______________________ test_concurrent_duplicate_chaos _______________________
+test_hidden_eval.py:54: in test_concurrent_duplicate_chaos
+    assert sum(1 for r in results if not r["duplicate"]) == 1
+E   assert 11 == 1
+E    +  where 11 = sum(<generator object test_concurrent_duplicate_chaos.<locals>.<genexpr> at 0x000002BFB2437D30>)
+____________________ test_out_of_order_and_stale_delivery _____________________
+test_hidden_eval.py:73: in test_out_of_order_and_stale_delivery
+    assert stale_auth["status"] == "ignored_stale"
+E   AssertionError: assert 'accepted' == 'ignored_stale'
+E     
+E     - ignored_stale
+E     + accepted
+_______________ test_crash_mid_processing_rolls_back_atomically _______________
+test_hidden_eval.py:109: in test_crash_mid_processing_rolls_back_atomically
+    assert proc.get_payment("p4") is None
+E   AssertionError: assert {'payment_id': 'p4', 'state': 'captured', 'total_charged_cents': 4200, 'last_seq': 1} is None
+E    +  where {'payment_id': 'p4', 'state': 'captured', 'total_charged_cents': 4200, 'last_seq': 1} = get_payment('p4')
+E    +    where get_payment = <webhook_service.PaymentWebhookProcessor object at 0x000002BFB24DA710>.get_payment
+_________________ test_outbox_partial_failure_and_persistence _________________
+test_hidden_eval.py:138: in test_outbox_partial_failure_and_persistence
+    n1 = proc.publish_outbox(flaky_pub)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+webhook_service.py:94: in publish_outbox
+    publisher(item)
+test_hidden_eval.py:135: in flaky_pub
+    raise ConnectionError("broker down")
+E   ConnectionError: broker down
+============================== warnings summary ===============================
+test_hidden_eval.py::test_concurrent_duplicate_chaos
+  D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-11 (worker)
+  
+  Traceback (most recent call last):
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden__p8hiex_\test_hidden_eval.py", line 44, in worker
+      res = proc.handle_webhook("dup-concurrent", payload)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\Lenovo\AppData\Local\Temp\rg_hidden__p8hiex_\webhook_service.py", line 56, in handle_webhook
+      self.conn.commit()
+  sqlite3.OperationalError: cannot commit - no transaction is active
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED test_hidden_eval.py::test_duplicate_delivery_and_conflict - assert Fal...
+FAILED test_hidden_eval.py::test_concurrent_duplicate_chaos - assert 11 == 1
+FAILED test_hidden_eval.py::test_out_of_order_and_stale_delivery - AssertionE...
+FAILED test_hidden_eval.py::test_crash_mid_processing_rolls_back_atomically
+FAILED test_hidden_eval.py::test_outbox_partial_failure_and_persistence - Con...
+5 failed, 1 warning in 0.54s
+
+D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

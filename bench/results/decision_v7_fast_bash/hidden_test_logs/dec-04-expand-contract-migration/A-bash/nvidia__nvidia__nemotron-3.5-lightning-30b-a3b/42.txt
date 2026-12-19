@@ -1,0 +1,32 @@
+FFFF                                                                     [100%]
+================================== FAILURES ===================================
+________________ test_full_expand_backfill_contract_lifecycle _________________
+test_hidden_eval.py:38: in test_full_expand_backfill_contract_lifecycle
+    assert {"full_name", "email", "first_name", "last_name", "email_normalized"}.issubset(cols)
+E   AssertionError: assert False
+E    +  where False = <built-in method issubset of set object at 0x0000027766152CE0>(['id', 'first_name', 'last_name', 'email_normalized', 'updated_at'])
+E    +    where <built-in method issubset of set object at 0x0000027766152CE0> = {'email', 'email_normalized', 'first_name', 'full_name', 'last_name'}.issubset
+_____________ test_simultaneous_v1_and_v2_writers_stay_in_parity ______________
+test_hidden_eval.py:84: in test_simultaneous_v1_and_v2_writers_stay_in_parity
+    conn.execute("INSERT INTO users (full_name, email, updated_at) VALUES ('Marie Curie', 'MARIE@LAB.FR', 10)")
+E   sqlite3.OperationalError: table users has no column named full_name
+___________________ test_contract_refuses_on_parity_failure ___________________
+test_hidden_eval.py:109: in test_contract_refuses_on_parity_failure
+    with pytest.raises(RuntimeError):
+E   Failed: DID NOT RAISE RuntimeError
+________________ test_concurrent_v1_v2_threads_during_backfill ________________
+test_hidden_eval.py:162: in test_concurrent_v1_v2_threads_during_backfill
+    assert not errors, f"Concurrent errors: {errors}"
+E   AssertionError: Concurrent errors: [OperationalError('table users has no column named full_name')]
+E   assert not [OperationalError('table users has no column named full_name')]
+=========================== short test summary info ===========================
+FAILED test_hidden_eval.py::test_full_expand_backfill_contract_lifecycle - As...
+FAILED test_hidden_eval.py::test_simultaneous_v1_and_v2_writers_stay_in_parity
+FAILED test_hidden_eval.py::test_contract_refuses_on_parity_failure - Failed:...
+FAILED test_hidden_eval.py::test_concurrent_v1_v2_threads_during_backfill - A...
+4 failed in 1.00s
+
+D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

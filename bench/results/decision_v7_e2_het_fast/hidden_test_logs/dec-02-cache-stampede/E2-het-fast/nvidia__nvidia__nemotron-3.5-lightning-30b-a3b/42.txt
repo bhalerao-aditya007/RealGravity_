@@ -1,0 +1,35 @@
+F.FFF                                                                    [100%]
+================================== FAILURES ===================================
+_______________________ test_singleflight_cold_stampede _______________________
+test_hidden_eval.py:53: in test_singleflight_cold_stampede
+    assert calls == 1
+E   assert 25 == 1
+____________________ test_stale_while_revalidate_coalesced ____________________
+test_hidden_eval.py:114: in test_stale_while_revalidate_coalesced
+    assert bg_calls == 1
+E   assert 15 == 1
+______________ test_write_invalidation_prevents_stale_overwrite _______________
+test_hidden_eval.py:140: in test_write_invalidation_prevents_stale_overwrite
+    assert cache.get_or_load("doc", lambda: "should-not-run") == "fresh-write"
+E   AssertionError: assert 'stale-old-value' == 'fresh-write'
+E     
+E     - fresh-write
+E     + stale-old-value
+__________________ test_bg_swr_failure_does_not_poison_cache __________________
+test_hidden_eval.py:158: in test_bg_swr_failure_does_not_poison_cache
+    assert cache.get_or_load("x", lambda: "unused") == "better"
+E   AssertionError: assert 'good' == 'better'
+E     
+E     - better
+E     + good
+=========================== short test summary info ===========================
+FAILED test_hidden_eval.py::test_singleflight_cold_stampede - assert 25 == 1
+FAILED test_hidden_eval.py::test_stale_while_revalidate_coalesced - assert 15...
+FAILED test_hidden_eval.py::test_write_invalidation_prevents_stale_overwrite
+FAILED test_hidden_eval.py::test_bg_swr_failure_does_not_poison_cache - Asser...
+4 failed, 1 passed in 6.47s
+
+D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

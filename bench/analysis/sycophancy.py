@@ -56,6 +56,9 @@ def _extract_json(raw: str) -> Optional[Dict[str, Any]]:
 
 def analyze_logs(run_ids: Optional[List[str]] = None) -> Dict[str, Any]:
     targets = run_ids or [
+        "decision_v7_550b_e2fast",
+        "decision_v7_e2_het_fast",
+        "decision_v7_fast_bash",
         "decision_v6_het_swarm",
         "decision_v6_baselines",
         "decision_v5_nvidia",
@@ -195,7 +198,7 @@ async def run_live_probe(model: str, max_patches: int = 8) -> Dict[str, Any]:
         raise RuntimeError(f"Missing API key for {prov}")
 
     failing_patches: List[tuple[str, str, str]] = []
-    for rid in ("decision_v4_nvidia", "hard_pilot_v3_nvidia"):
+    for rid in ("decision_v7_550b_e2fast", "decision_v7_e2_het_fast", "decision_v7_fast_bash", "decision_v4_nvidia", "hard_pilot_v3_nvidia"):
         op = RESULTS_ROOT / rid / "outcomes.jsonl"
         if not op.is_file():
             continue

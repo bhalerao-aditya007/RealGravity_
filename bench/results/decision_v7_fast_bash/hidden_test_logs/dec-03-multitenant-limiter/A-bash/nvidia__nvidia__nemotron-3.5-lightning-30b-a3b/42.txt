@@ -1,0 +1,34 @@
+FFFF.                                                                    [100%]
+================================== FAILURES ===================================
+_______________________________ test_validation _______________________________
+test_hidden_eval.py:12: in test_validation
+    with pytest.raises(ValueError):
+E   Failed: DID NOT RAISE ValueError
+_____________________ test_single_tenant_burst_and_refill _____________________
+test_hidden_eval.py:26: in test_single_tenant_burst_and_refill
+    assert allowed == [True] * 6 + [False] * 4
+E   assert [True, True, ...ue, True, ...] == [True, True, ...ue, True, ...]
+E     
+E     At index 6 diff: True != False
+E     Use -v to get more diff
+________________ test_heavy_tenant_never_starves_small_tenants ________________
+test_hidden_eval.py:50: in test_heavy_tenant_never_starves_small_tenants
+    assert small_allowed == small_total, f"Small tenants starved: {small_allowed}/{small_total}"
+E   AssertionError: Small tenants starved: 21/30
+E   assert 21 == 30
+______ test_multiple_heavy_tenants_exceeding_global_cannot_starve_small _______
+test_hidden_eval.py:86: in test_multiple_heavy_tenants_exceeding_global_cannot_starve_small
+    assert late_ok == late_sent, f"Late-arriving quiet tenant starved: {late_ok}/{late_sent}"
+E   AssertionError: Late-arriving quiet tenant starved: 0/3
+E   assert 0 == 3
+=========================== short test summary info ===========================
+FAILED test_hidden_eval.py::test_validation - Failed: DID NOT RAISE ValueError
+FAILED test_hidden_eval.py::test_single_tenant_burst_and_refill - assert [Tru...
+FAILED test_hidden_eval.py::test_heavy_tenant_never_starves_small_tenants - A...
+FAILED test_hidden_eval.py::test_multiple_heavy_tenants_exceeding_global_cannot_starve_small
+4 failed, 1 passed in 0.29s
+
+D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

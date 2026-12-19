@@ -1,0 +1,51 @@
+{
+  "run_id": "decision_v7_fast_bash",
+  "suite": "decision",
+  "ts_start_utc": "2026-12-19T04:45:47.050851+00:00",
+  "ts_end_utc": "2026-12-19T04:51:31.254190+00:00",
+  "git_sha_sut": "36e5bf1d0a6a637e279eba41081ced70cadfb16a",
+  "git_tag_sut": "bench-sut-v5-9-g36e5bf1",
+  "task_set_hash": "855c8156bbb8e329ae75afb502d87aa36d99427795c0a62659cea5dd8f86b032",
+  "task_ids": [
+    "dec-01-payment-webhook",
+    "dec-02-cache-stampede",
+    "dec-03-multitenant-limiter",
+    "dec-04-expand-contract-migration",
+    "dec-05-offline-sync-crdt"
+  ],
+  "arms": [
+    "E2-het-fast",
+    "A-bash"
+  ],
+  "models": [
+    "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b"
+  ],
+  "budget_class": "B-med",
+  "budget_mult": 1.0,
+  "token_cap": 250000,
+  "call_cap": 80,
+  "wall_cap_s": 900.0,
+  "k": 1,
+  "base_seed": 42,
+  "temperature": 0.2,
+  "replay_mode": false,
+  "cache_enabled": true,
+  "rpm_limiter_enabled": true,
+  "aborted_reason": null,
+  "command": "bench\\runner.py --suite decision --arms E2-het-fast A-bash --models nvidia/nvidia/nemotron-3.5-lightning-30b-a3b --budget-class B-med --k 1 --base-seed 42 --disable-thinking --run-id decision_v7_fast_bash",
+  "env": {
+    "pip_freeze_sha256": "ee30fe403417a4e479b3415ae65783d82a9e64cbb43263bac88c2143f97f22a9",
+    "python": "3.11.6",
+    "os": "Windows-10-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+    "cpu_count": "8",
+    "git_sha": "36e5bf1d0a6a637e279eba41081ced70cadfb16a",
+    "git_branch": "main"
+  },
+  "calls_chain_valid": true,
+  "calls_chain_records": 48,
+  "calls_chain_error": null,
+  "hidden_canary_leaks": [],
+  "secret_pattern_hits": []
+}

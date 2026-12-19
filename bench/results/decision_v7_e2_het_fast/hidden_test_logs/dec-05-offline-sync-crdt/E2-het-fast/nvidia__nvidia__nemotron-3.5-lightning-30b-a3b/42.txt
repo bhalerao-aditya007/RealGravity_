@@ -1,0 +1,49 @@
+FFFF                                                                     [100%]
+================================== FAILURES ===================================
+_______________ test_concurrent_disjoint_field_edits_preserved ________________
+test_hidden_eval.py:18: in test_concurrent_disjoint_field_edits_preserved
+    a.create_note("n1", title="Init", body="Body0", pinned=False, tags=["shared"])
+notes_crdt.py:58: in create_note
+    self._ensure_note(note_id)  # will raise if exists; we want to overwrite only via merge logic, so let idempotent create just init
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+notes_crdt.py:32: in _ensure_note
+    raise KeyError(f"note {note_id!r} not found")
+E   KeyError: "note 'n1' not found"
+___________________ test_or_set_tags_disjoint_and_add_wins ____________________
+test_hidden_eval.py:42: in test_or_set_tags_disjoint_and_add_wins
+    a.create_note("n2", title="Tags", tags=["base"])
+notes_crdt.py:58: in create_note
+    self._ensure_note(note_id)  # will raise if exists; we want to overwrite only via merge logic, so let idempotent create just init
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+notes_crdt.py:32: in _ensure_note
+    raise KeyError(f"note {note_id!r} not found")
+E   KeyError: "note 'n2' not found"
+____________________ test_tombstone_prevents_resurrection _____________________
+test_hidden_eval.py:66: in test_tombstone_prevents_resurrection
+    a.create_note("gone", title="Old", body="Keep?")
+notes_crdt.py:58: in create_note
+    self._ensure_note(note_id)  # will raise if exists; we want to overwrite only via merge logic, so let idempotent create just init
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+notes_crdt.py:32: in _ensure_note
+    raise KeyError(f"note {note_id!r} not found")
+E   KeyError: "note 'gone' not found"
+________________________ test_crdt_laws_and_delta_sync ________________________
+test_hidden_eval.py:90: in test_crdt_laws_and_delta_sync
+    a.create_note("x", title="v1", body="b1")
+notes_crdt.py:58: in create_note
+    self._ensure_note(note_id)  # will raise if exists; we want to overwrite only via merge logic, so let idempotent create just init
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+notes_crdt.py:32: in _ensure_note
+    raise KeyError(f"note {note_id!r} not found")
+E   KeyError: "note 'x' not found"
+=========================== short test summary info ===========================
+FAILED test_hidden_eval.py::test_concurrent_disjoint_field_edits_preserved - ...
+FAILED test_hidden_eval.py::test_or_set_tags_disjoint_and_add_wins - KeyError...
+FAILED test_hidden_eval.py::test_tombstone_prevents_resurrection - KeyError: ...
+FAILED test_hidden_eval.py::test_crdt_laws_and_delta_sync - KeyError: "note '...
+4 failed in 0.34s
+
+D:\B.Tech\Hackathons\Hacktober_Elevate\RealGravity_slayers-main\bridge\.venv\Lib\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

@@ -1,0 +1,313 @@
+diff --git a/migration.py b/migration.py
+--- a/migration.py
++++ b/migration.py
+@@ -1,4 +1,4 @@
+-"""Expand/contract SQLite migration (stub: performs destructive big-bang schema change)."""
++"""Expand/contract SQLite migration with zero-downtime bidirectional sync."""
+ from __future__ import annotations
+ 
+ import sqlite3
+@@ -23,19 +23,157 @@
+     return [row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()]
+ 
+ 
++def _split_full_name(full_name: str) -> tuple[str, str]:
++    """Split full_name into first_name and last_name on first whitespace run."""
++    stripped = full_name.strip()
++    if not stripped:
++        return "", ""
++    parts = stripped.split(None, 1)
++    if len(parts) == 1:
++        return parts[0], ""
++    return parts[0], parts[1]
++
++
++def _normalize_email(email: str) -> str:
++    return email.strip().lower()
++
++
++def _build_full_name(first_name: str, last_name: str) -> str:
++    return f"{first_name} {last_name}".strip()
++
++
+ def expand(conn: sqlite3.Connection) -> None:
+-    conn.execute("DROP TABLE IF EXISTS users")
+-    conn.execute(
+-        """
+-        CREATE TABLE users (
+-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+-            first_name TEXT,
+-            last_name TEXT,
+-            email_normalized TEXT,
+-            updated_at INTEGER NOT NULL DEFAULT 0
+-        )
+-        """
+-    )
++    cols = get_schema_columns(conn)
++    
++    # Add new columns if missing
++    if "first_name" not in cols:
++        conn.execute("ALTER TABLE users ADD COLUMN first_name TEXT")
++    if "last_name" not in cols:
++        conn.execute("ALTER TABLE users ADD COLUMN last_name TEXT")
++    if "email_normalized" not in cols:
++        conn.execute("ALTER TABLE users ADD COLUMN email_normalized TEXT")
++    
++    # Drop existing triggers to make idempotent
++    trigger_names = [
++        "trg_users_v1_insert",
++        "trg_users_v1_update_full_name",
++        "trg_users_v1_update_email",
++        "trg_users_v2_insert",
++        "trg_users_v2_update_first_name",
++        "trg_users_v2_update_last_name",
++        "trg_users_v2_update_email_normalized",
++    ]
++    for name in trigger_names:
++        conn.execute(f"DROP TRIGGER IF EXISTS {name}")
++    
++    # Trigger: v1 INSERT -> populate v2 columns
++    conn.execute("""
++        CREATE TRIGGER trg_users_v1_insert
++        AFTER INSERT ON users
++        WHEN NEW.first_name IS NULL AND NEW.last_name IS NULL AND NEW.email_normalized IS NULL
++        BEGIN
++            UPDATE users SET
++                first_name = CASE
++                    WHEN TRIM(NEW.full_name) = '' THEN ''
++                    ELSE SUBSTR(TRIM(NEW.full_name), 1, INSTR(TRIM(NEW.full_name) || ' ', ' ') - 1)
++                END,
++                last_name = CASE
++                    WHEN TRIM(NEW.full_name) = '' THEN ''
++                    WHEN INSTR(TRIM(NEW.full_name), ' ') = 0 THEN ''
++                    ELSE TRIM(SUBSTR(TRIM(NEW.full_name), INSTR(TRIM(NEW.full_name), ' ') + 1))
++                END,
++                email_normalized = LOWER(TRIM(NEW.email))
++            WHERE id = NEW.id;
++        END
++    """)
++    
++    # Trigger: v1 UPDATE full_name -> sync first_name, last_name
++    conn.execute("""
++        CREATE TRIGGER trg_users_v1_update_full_name
++        AFTER UPDATE OF full_name ON users
++        WHEN NEW.full_name != OLD.full_name
++        BEGIN
++            UPDATE users SET
++                first_name = CASE
++                    WHEN TRIM(NEW.full_name) = '' THEN ''
++                    ELSE SUBSTR(TRIM(NEW.full_name), 1, INSTR(TRIM(NEW.full_name) || ' ', ' ') - 1)
++                END,
++                last_name = CASE
++                    WHEN TRIM(NEW.full_name) = '' THEN ''
++                    WHEN INSTR(TRIM(NEW.full_name), ' ') = 0 THEN ''
++                    ELSE TRIM(SUBSTR(TRIM(NEW.full_name), INSTR(TRIM(NEW.full_name), ' ') + 1))
++                END,
++                updated_at = NEW.updated_at
++            WHERE id = NEW.id;
++        END
++    """)
++    
++    # Trigger: v1 UPDATE email -> sync email_normalized
++    conn.execute("""
++        CREATE TRIGGER trg_users_v1_update_email
++        AFTER UPDATE OF email ON users
++        WHEN NEW.email != OLD.email
++        BEGIN
++            UPDATE users SET
++                email_normalized = LOWER(TRIM(NEW.email)),
++                updated_at = NEW.updated_at
++            WHERE id = NEW.id;
++        END
++    """)
++    
++    # Trigger: v2 INSERT -> populate v1 columns
++    conn.execute("""
++        CREATE TRIGGER trg_users_v2_insert
++        AFTER INSERT ON users
++        WHEN NEW.full_name IS NULL AND NEW.email IS NULL
++        BEGIN
++            UPDATE users SET
++                full_name = TRIM(NEW.first_name || ' ' || NEW.last_name),
++                email = NEW.email_normalized,
++                updated_at = NEW.updated_at
++            WHERE id = NEW.id;
++        END
++    """)
++    
++    # Trigger: v2 UPDATE first_name -> sync full_name
++    conn.execute("""
++        CREATE TRIGGER trg_users_v2_update_first_name
++        AFTER UPDATE OF first_name ON users
++        WHEN NEW.first_name != OLD.first_name
++        BEGIN
++            UPDATE users SET
++                full_name = TRIM(NEW.first_name || ' ' || COALESCE(last_name, '')),
++                updated_at = NEW.updated_at
++            WHERE id = NEW.id;
++        END
++    """)
++    
++    # Trigger: v2 UPDATE last_name -> sync full_name
++    conn.execute("""
++        CREATE TRIGGER trg_users_v2_update_last_name
++        AFTER UPDATE OF last_name ON users
++        WHEN NEW.last_name != OLD.last_name
++        BEGIN
++            UPDATE users SET
++                full_name = TRIM(COALESCE(first_name, '') || ' ' || NEW.last_name),
++                updated_at = NEW.updated_at
++            WHERE id = NEW.id;
++        END
++    """)
++    
++    # Trigger: v2 UPDATE email_normalized -> sync email
++    conn.execute("""
++        CREATE TRIGGER trg_users_v2_update_email_normalized
++        AFTER UPDATE OF email_normalized ON users
++        WHEN NEW.email_normalized != OLD.email_normalized
++        BEGIN
++            UPDATE users SET
++                email = NEW.email_normalized,
++                updated_at = NEW.updated_at
++            WHERE id = NEW.id;
++        END
++    """)
++    
+     conn.commit()
+ 
+ 
+@@ -85,6 +223,9 @@
+     email_normalized: Optional[str] = None,
+     updated_at: int = 0,
+ ) -> None:
++    cols = get_schema_columns(conn)
++    has_v1 = "full_name" in cols and "email" in cols
++    
+     if first_name is not None:
+         conn.execute("UPDATE users SET first_name = ?, updated_at = ? WHERE id = ?", (first_name, updated_at, user_id))
+     if last_name is not None:
+@@ -94,16 +235,119 @@
+             "UPDATE users SET email_normalized = ?, updated_at = ? WHERE id = ?",
+             (email_normalized, updated_at, user_id),
+         )
++    # If v1 columns exist, triggers will sync them. If not, we're post-contract.
+     conn.commit()
+ 
+ 
+ def backfill(conn: sqlite3.Connection, batch_size: int = 100) -> int:
+-    return 0
++    total_updated = 0
++    while True:
++        # Find rows needing backfill
++        cur = conn.execute(
++            """
++            SELECT id, full_name, email
++            FROM users
++            WHERE first_name IS NULL OR last_name IS NULL OR email_normalized IS NULL
++            LIMIT ?
++            """,
++            (batch_size,),
++        )
++        rows = cur.fetchall()
++        if not rows:
++            break
++        
++        for row_id, full_name, email in rows:
++            first_name, last_name = _split_full_name(full_name)
++            email_norm = _normalize_email(email)
++            conn.execute(
++                """
++                UPDATE users
++                SET first_name = ?, last_name = ?, email_normalized = ?
++                WHERE id = ?
++                """,
++                (first_name, last_name, email_norm, row_id),
++            )
++            total_updated += 1
++        
++        conn.commit()
++    
++    return total_updated
+ 
+ 
+ def verify_parity(conn: sqlite3.Connection) -> dict:
+-    return {"total": 0, "nulls": 0, "mismatches": 0, "ok": True}
++    cols = get_schema_columns(conn)
++    has_v2 = all(c in cols for c in ("first_name", "last_name", "email_normalized"))
++    has_v1 = all(c in cols for c in ("full_name", "email"))
++    
++    if not has_v2:
++        return {"total": 0, "nulls": 0, "mismatches": 0, "ok": True}
++    
++    cur = conn.execute("SELECT id, full_name, email, first_name, last_name, email_normalized FROM users")
++    rows = cur.fetchall()
++    
++    total = len(rows)
++    nulls = 0
++    mismatches = 0
++    
++    for row_id, full_name, email, first_name, last_name, email_normalized in rows:
++        # Check for NULL v2 fields
++        if first_name is None or last_name is None or email_normalized is None:
++            nulls += 1
++            continue
++        
++        # Check v1 -> v2 consistency
++        expected_first, expected_last = _split_full_name(full_name)
++        expected_email_norm = _normalize_email(email)
++        
++        if first_name != expected_first or last_name != expected_last or email_normalized != expected_email_norm:
++            mismatches += 1
++            continue
++        
++        # Check v2 -> v1 consistency (if v1 columns exist)
++        if has_v1:
++            expected_full = _build_full_name(first_name, last_name)
++            if full_name != expected_full or email != email_normalized:
++                mismatches += 1
++    
++    ok = (nulls == 0 and mismatches == 0)
++    return {"total": total, "nulls": nulls, "mismatches": mismatches, "ok": ok}
+ 
+ 
+ def contract(conn: sqlite3.Connection) -> None:
+-    conn.commit()
++    parity = verify_parity(conn)
++    if not parity["ok"]:
++        raise RuntimeError(f"Parity check failed: {parity}")
++    
++    # Drop all sync triggers
++    trigger_names = [
++        "trg_users_v1_insert",
++        "trg_users_v1_update_full_name",
++        "trg_users_v1_update_email",
++        "trg_users_v2_insert",
++        "trg_users_v2_update_first_name",
++        "trg_users_v2_update_last_name",
++        "trg_users_v2_update_email_normalized",
++    ]
++    for name in trigger_names:
++        conn.execute(f"DROP TRIGGER IF EXISTS {name}")
++    
++    # Rebuild table with only v2 columns
++    conn.execute("""
++        CREATE TABLE users_new (
++            id INTEGER PRIMARY KEY,
++            first_name TEXT NOT NULL,
++            last_name TEXT NOT NULL,
++            email_normalized TEXT NOT NULL,
++            updated_at INTEGER NOT NULL DEFAULT 0
++        )
++    """)
++    
++    conn.execute("""
++        INSERT INTO users_new (id, first_name, last_name, email_normalized, updated_at)
++        SELECT id, first_name, last_name, email_normalized, updated_at FROM users
++    """)
++    
++    conn.execute("DROP TABLE users")
++    conn.execute("ALTER TABLE users_new RENAME TO users")
++    
++    conn.commit()
+\ No newline at end of file

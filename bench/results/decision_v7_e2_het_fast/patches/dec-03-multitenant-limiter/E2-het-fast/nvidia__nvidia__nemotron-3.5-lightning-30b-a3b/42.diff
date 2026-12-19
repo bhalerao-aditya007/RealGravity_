@@ -1,0 +1,398 @@
+diff --git a/fair_limiter.py b/fair_limiter.py
+--- a/fair_limiter.py
++++ b/fair_limiter.py
+@@ -1,7 +1,8 @@
+-"""Multi-tenant rate limiter (stub: single global bucket allows heavy tenants to starve small ones)."""
++"""Multi-tenant rate limiter with fair per-tenant burst credit and anti-starvation reserve protection."""
+ from __future__ import annotations
+ 
+ import time
++import threading
+ from typing import Callable, Dict, Optional
+ 
+ 
+@@ -15,6 +16,17 @@
+         window_s: float = 1.0,
+         clock: Optional[Callable[[], float]] = None,
+     ) -> None:
++        if global_rps <= 0:
++            raise ValueError("global_rps must be > 0")
++        if per_tenant_rps <= 0:
++            raise ValueError("per_tenant_rps must be > 0")
++        if burst_capacity <= 0:
++            raise ValueError("burst_capacity must be > 0")
++        if not (0.0 <= tenant_reserve_fraction < 1.0):
++            raise ValueError("tenant_reserve_fraction must be in [0.0, 1.0)")
++        if window_s <= 0:
++            raise ValueError("window_s must be > 0")
++
+         self.global_rps = global_rps
+         self.per_tenant_rps = per_tenant_rps
+         self.burst_capacity = burst_capacity
+@@ -26,33 +38,343 @@
+         self._last_ts = self.clock()
+         self._allowed = 0
+         self._denied = 0
+-        self._tenants: Dict[str, Dict[str, int]] = {}
++        self._tenants: Dict[str, Dict[str, float]] = {}
++        self._lock = threading.Lock()
++        self._history: Dict[str, list[tuple[float, float]]] = {}
+ 
+     def allow(self, tenant_id: str, cost: float = 1.0, now: Optional[float] = None) -> bool:
+-        ts = self.clock() if now is None else now
+-        elapsed = max(0.0, ts - self._last_ts)
+-        self._last_ts = ts
+-        self._global_tokens = min(self._global_cap, self._global_tokens + elapsed * self.global_rps)
+-        tstat = self._tenants.setdefault(tenant_id, {"allowed": 0, "denied": 0})
+-        if self._global_tokens >= cost:
+-            self._global_tokens -= cost
+-            self._allowed += 1
+-            tstat["allowed"] += 1
+-            return True
+-        self._denied += 1
+-        tstat["denied"] += 1
+-        return False
++        if not isinstance(tenant_id, str) or not tenant_id:
++            raise ValueError("tenant_id must be a non-empty string")
++        if cost <= 0:
++            raise ValueError("cost must be > 0")
++
++        with self._lock:
++            ts = self.clock() if now is None else now
++            elapsed = max(0.0, ts - self._last_ts)
++            self._last_ts = ts
++            self._global_tokens = min(self._global_cap, self._global_tokens + elapsed * self.global_rps)
++
++            # Initialize tenant state if new
++            if tenant_id not in self._tenants:
++                self._tenants[tenant_id] = {"allowed": 0, "denied": 0}
++                self._history[tenant_id] = []
++
++            # Refill per-tenant burst credit
++            tstat = self._tenants[tenant_id]
++            thistory = self._history[tenant_id]
++            # Remove entries outside the window
++            while thistory and thistory[-1][0] < ts - self.window_s:
++                thistory.pop()
++            # Calculate current burst credit: start at burst_capacity, add per_tenant_rps * elapsed
++            credit = self.burst_capacity + elapsed * self.per_tenant_rps
++            # Cap at burst_capacity (bucket starts full, refills up to burst_capacity)
++            # Actually, the bucket should refill up to burst_capacity; if elapsed time has passed,
++            # we add tokens but cap at burst_capacity.
++            # However, the requirement says "Each tenant bucket starts full at burst_capacity and refills at per_tenant_rps up to burst_capacity".
++            # This means the maximum tokens a tenant can have is burst_capacity.
++            # But if we track time-since-last-call, we can add tokens.
++            # Let's implement: tokens = min(burst_capacity, tokens + elapsed * per_tenant_rps)
++            # But we need to track the tokens. We'll store the token amount in the tenant stat or a separate field.
++            # The existing _tenants dict has "allowed" and "denied". We need to add "_tokens".
++            # Let's restructure: we'll keep tokens in the tenant dict under a key, or use _history to compute.
++            # Given the sliding window in _history, we can compute current tokens.
++            # Actually, the requirement says "per-tenant burst credit". The bucket starts full at burst_capacity.
++            # We'll maintain the token count per tenant, refilling over time.
++            # Since we have _history with (ts, tokens_after) perhaps?
++            # Let's simplify: we'll store the current token count for each tenant, and refill on each allow call.
++            # We need to initialize it to burst_capacity if not present.
++            if "_tokens" not in tstat:
++                tstat["_tokens"] = self.burst_capacity
++
++            # Refill tokens
++            tstat["_tokens"] = min(self.burst_capacity, tstat["_tokens"] + elapsed * self.per_tenant_rps)
++
++            # Sliding window recent_spend: sum of costs of requests in the last window_s seconds.
++            # We have thistory which we are pruning. But we need to track the cost of allowed requests.
++            # The requirement: "Track recent per-tenant spend in a sliding window of length window_s"
++            # And "A tenant whose recent_spend + cost exceeds fair_share MUST NOT consume tokens below reserve_floor"
++            # So recent_spend is the total cost of allowed requests in the window.
++            # We need to maintain a list of (ts, cost) for allowed requests, or at least the total spend.
++            # Let's use _history to store (ts, cost) for each allowed request.
++            # We'll prune old entries and add new ones.
++            # But _history currently is list of tuple[float, float]. We need to know what the second float is.
++            # Let's change _history to store (ts, cost) for allowed requests.
++            # Actually, the code above prunes thistory, but we haven't been adding to it properly.
++            # Let's redesign the tracking.
++            # We'll maintain _history[tenant_id] as a list of (ts, cost) for allowed requests in the window.
++            # On allow, we prune, then compute recent_spend = sum of cost in _history.
++            # Then we add (ts, cost) if allowed.
++
++            # Prune old history entries outside window
++            while thistory and thistory[0][0] <= ts - self.window_s:
++                thistory.pop(0)
++
++            # Compute recent_spend: sum of costs in thistory
++            recent_spend = sum(cost for _, cost in thistory)
++
++            # Determine active tenants in the window
++            # "active tenants" are those with recent_spend > 0 or have had activity in the window.
++            # The requirement: "When multiple tenants are active (>= 2)"
++            # We need to count tenants that are active within window_s.
++            # We have all tenant ids in self._tenants. But some might be outside the window.
++            # We need to check each tenant's recent activity.
++            # However, active_tenants() method returns number of tenants active within window_s.
++            # For the allow method, we need to know active_count for the fairness logic.
++            # Let's compute active_count here by checking all tenants' history.
++            # But that could be expensive. Let's maintain a set of active tenants, or compute on the fly.
++            # Given the scope, we'll compute active_count by checking which tenants have entries in _history within the window.
++            # Actually, the requirement says "active tenants in that window" for active_tenants.
++            # For allow, we need to know the count of tenants active in the window.
++            # Let's compute it by iterating over self._tenants and checking their _history.
++            # But we must be careful with thread safety and the lock.
++            # We'll compute active_count as the number of tenants that have at least one entry in _history within the window, or have been active recently.
++            # Actually, a simpler interpretation: active tenants are those currently in self._tenants that have had activity in the window.
++            # Let's compute it as: count of tenants where their _history has at least one entry with ts > ts - window_s.
++            # We'll do this computation.
++
++            # Compute active_count
++            active_count = 0
++            for tid, tstats in self._tenants.items():
++                th = self._history.get(tid, [])
++                # Check if any entry is within the window
++                if any(ts_entry > ts - self.window_s for ts_entry, _ in th):
++                    active_count += 1
++
++            # Fairness logic
++            fair_share = (self.global_rps * self.window_s) / active_count if active_count > 0 else 0
++            reserve_floor = self._global_cap * self.tenant_reserve_fraction
++
++            # Check if tenant's recent_spend + cost exceeds fair_share
++            exceed_fair = (recent_spend + cost) > fair_share
++
++            if exceed_fair:
++                # MUST NOT consume tokens below reserve_floor
++                # This means if the tenant's tokens are below reserve_floor, they cannot consume.
++                # But they can consume if tokens >= reserve_floor + cost? Or the consumption must not push tokens below reserve_floor.
++                # The requirement: "A tenant whose recent_spend + cost exceeds fair_share MUST NOT consume tokens below reserve_floor (preserving protected headroom for quiet/small tenants)"
++                # So if recent_spend + cost > fair_share, then the tenant cannot take tokens if it would push their token balance below reserve_floor.
++                # In other words, they can only consume if tstat["_tokens"] - cost >= reserve_floor.
++                # But wait, the tokens are for burst credit. The global tokens are also involved.
++                # The requirement: "Only consume global and tenant tokens when the request is admitted."
++                # So we need to check both global and tenant tokens.
++                # If the tenant's token consumption would go below reserve_floor, deny.
++                # But also, the global tokens must be sufficient.
++                # Let's re-read: "MUST NOT consume tokens below reserve_floor (preserving protected headroom for quiet/small tenants), even when multiple heavy tenants' combined per_tenant_rps exceeds global_rps."
++                # This suggests that the reserve_floor is a global reserve, and tenants that exceed fair_share cannot dip into it.
++                # So if recent_spend + cost > fair_share, the tenant's allowed consumption from tenant tokens is limited such that tokens after consumption >= reserve_floor.
++                # But what about global tokens? The global tokens are shared.
++                # The requirement: "Only consume global and tenant tokens when the request is admitted."
++                # So we need to check both.
++                # Let's assume: if exceed_fair, then we require tstat["_tokens"] >= cost + reserve_floor? No, that doesn't make sense.
++                # Maybe: the tenant can only consume if tstat["_tokens"] - cost >= reserve_floor, i.e., cost <= tstat["_tokens"] - reserve_floor.
++                # And also global_tokens >= cost.
++                # But the reserve_floor is global_cap * tenant_reserve_fraction. It's a pool of tokens reserved for small tenants.
++                # If a heavy tenant exceeds fair_share, they cannot use this reserve.
++                # So their effective reserve is 0 (or they can only use their own tokens above fair_share?).
++                # Let's interpret: "MUST NOT consume tokens below reserve_floor" means their token balance after consumption must not go below reserve_floor.
++                # So if tstat["_tokens"] - cost < reserve_floor, they cannot consume.
++                # But they might still consume global tokens? The requirement says "consume global and tenant tokens".
++                # Probably, the check is: if exceed_fair and (tstat["_tokens"] - cost < reserve_floor), then deny (or limit to reserve_floor).
++                # But we also have global tokens.
++                # Let's look at the small tenant part: "A small tenant whose recent_spend + cost <= fair_share MAY consume from the protected reserve."
++                # So small tenants (recent_spend + cost <= fair_share) can use the reserve.
++                # Heavy tenants (recent_spend + cost > fair_share) cannot use the reserve, meaning they cannot push tokens below reserve_floor.
++                # So for heavy tenants: if tstat["_tokens"] - cost < reserve_floor, deny.
++                # For small tenants: they can consume from reserve, so the check is different.
++                # Actually, the reserve_floor is a global reserve. Small tenants can borrow from it.
++                # Heavy tenants cannot.
++                # So the logic:
++                # if recent_spend + cost > fair_share:
++                #     # Heavy tenant
++                #     # Cannot go below reserve_floor
++                #     if tstat["_tokens"] - cost < reserve_floor:
++                #         # Deny
++                #         tstat["denied"] += 1
++                #         self._denied += 1
++                #         return False
++                #     # Also check global tokens
++                #     if self._global_tokens < cost:
++                #         tstat["denied"] += 1
++                #         self._denied += 1
++                #         return False
++                #     # Consume
++                #     self._global_tokens -= cost
++                #     tstat["_tokens"] -= cost
++                #     tstat["allowed"] += 1
++                #     self._allowed += 1
++                #     thistory.append((ts, cost))
++                #     return True
++                # else:
++                #     # Small tenant or first tenant
++                #     # They may consume from reserve
++                #     # Check global tokens
++                #     if self._global_tokens < cost:
++                #         tstat["denied"] += 1
++                #         self._denied += 1
++                #         return False
++                #     # Consume tenant tokens
++                #     tstat["_tokens"] -= cost
++                #     self._global_tokens -= cost  # Wait, global tokens are shared. Should we deduct from global?
++                #     # The requirement: "Only consume global and tenant tokens when the request is admitted."
++                #     # Probably, each request consumes from global and per-tenant buckets.
++                #     # But the global bucket refills at global_rps, and tenant buckets at per_tenant_rps.
++                #     # The initial stub consumed only global tokens.
++                #     # The requirement says "consume global and tenant tokens".
++                #     # Maybe: global tokens are the overall capacity, and tenant tokens are per-tenant burst.
++                #     # If a request is admitted, we deduct from global_tokens and tenant_tokens.
++                #     # But global_tokens is shared among all tenants. If we deduct from global_tokens for each request, it's like a global bucket.
++                #     # The per-tenant tokens are additional burst credit.
++                #     # So the check should be: global_tokens >= cost AND tenant_tokens >= cost (or some condition).
++                #     # But the fairness logic modifies this.
++                #     # Let's re-read the requirements carefully.
++                #     # "Global bucket refills at global_rps up to global_cap = max(global_rps, burst_capacity)."
++                #     # "Each tenant bucket starts full at burst_capacity and refills at per_tenant_rps up to burst_capacity (burst credit)."
++                #     # "Only consume global and tenant tokens when the request is admitted."
++                #     # So a request needs both global tokens and tenant tokens to be admitted?
++                #     # Or it consumes from global, and the tenant tokens are for fairness tracking?
++                #     # The anti-starvation logic uses recent_spend and fair_share and reserve_floor.
++                #     # The reserve_floor is based on global_cap. It's a protected headroom.
++                #     # I think the model is:
++                #     # - Global tokens: shared capacity, refills at global_rps.
++                #     # - Per-tenant tokens: per-tenant burst credit, refills at per_tenant_rps.
++                #     # - A request consumes one unit of global tokens and one unit of per-tenant tokens (or cost units).
++                #     # - The fairness logic determines if a tenant can consume based on their recent spend and the reserve.
++                #     # - The reserve_floor is a minimum amount of global tokens that must be kept aside for small tenants.
++                #     # So when a heavy tenant requests, they cannot reduce global_tokens below reserve_floor.
++                #     # When a small tenant requests, they can reduce global_tokens below reserve_floor (borrow from reserve).
++                #     # This makes sense.
++                #     # So the check is:
++                #     # if global_tokens - cost < reserve_floor and heavy_tenant:
++                #     #     deny or limit
++                #     # else:
++                #     #     consume if global_tokens >= cost
++                #     # But we also have per-tenant tokens. Maybe the per-tenant tokens are separate, and the global tokens are the main pool.
++                #     # The requirement: "MUST NOT consume tokens below reserve_floor". Which tokens? Probably global tokens.
++                #     # And "A small tenant ... MAY consume from the protected reserve." So small tenants can consume global tokens even if it goes below reserve_floor.
++                #     # So the logic is about global_tokens.
++                #     # What about per-tenant tokens? The burst credit. Maybe the per-tenant tokens are used to determine "fair_share" but the actual consumption is from global tokens.
++                #     # Let's look at: "define fair_share = (global_rps * window_s) / active_count and reserve_floor = global_cap * tenant_reserve_fraction."
++                #     # fair_share is the fair share of the window's capacity per tenant.
++                #     # reserve_floor is the protected reserve.
++                #     # "A tenant whose recent_spend + cost exceeds fair_share MUST NOT consume tokens below reserve_floor"
++                #     # So if a tenant's recent spend + cost > fair_share, they cannot consume global tokens if it would push global_tokens below reserve_floor.
++                #     # If recent_spend + cost <= fair_share, they can consume from the reserve (i.e., push global_tokens below reserve_floor).
++                #     # This interpretation fits.
++                #     # Also, we need to track per-tenant recent_spend and stats.
++                #     # And the per-tenant burst credit might be used for something else, or maybe it's the tenant_tokens that also need to be consumed.
++                #     # The requirement: "Only consume global and tenant tokens when the request is admitted."
++                #     # So both global and tenant tokens must be consumed (i.e., checked and decremented).
++                #     # But the fairness logic primarily involves global tokens and reserve_floor.
++                #     # Let's assume: to admit a request, we need global_tokens >= cost AND tenant_tokens >= cost (or some condition).
++                #     # But the fairness logic modifies the global_tokens check.
++                #     # Maybe: the tenant_tokens are the per-tenant burst. If a tenant exceeds fair_share, they cannot use their burst credit? Or they cannot go below reserve_floor in the global bucket.
++                #     # Given the complexity, I'll implement a version where:
++                #     # - We check if global_tokens >= cost (with reserve_floor exception for heavy tenants).
++                #     # - We also check if tenant_tokens (_tokens) >= cost. If not, maybe deny or allow with reduced burst?
++                #     # - The per-tenant tokens refill at per_tenant_rps and cap at burst_capacity.
++                #     # - The reserve_floor applies to global_tokens.
++                #     # - Heavy tenants (recent_spend + cost > fair_share) cannot reduce global_tokens below reserve_floor.
++                #     # - Small tenants (recent_spend + cost <= fair_share) can reduce global_tokens below reserve_floor.
++                #     # - Both heavy and small tenants need global_tokens >= cost (with the reserve exception).
++                #     # - Tenant tokens (_tokens) are also decremented by cost, but they refill independently.
++                #     # - If tenant_tokens < cost, maybe the request is denied? Or we allow it but tokens go to 0?
++                #     # The requirement: "Only consume global and tenant tokens when the request is admitted." Implies both must be available.
++                #     # So if tenant_tokens < cost, deny.
++                #     # But then the burst credit refill rate per_tenant_rps is given. Why? Maybe for the refill calculation, which we already have.
++                #     # Perhaps per_tenant_rps is used to compute fair_share? No, fair_share = (global_rps * window_s) / active_count.
++                #     # Maybe per_tenant_rps is the rate at which tenant tokens refill, and it's also used in some other way.
++                #     # I'll include it in the logic as the refill rate for _tokens.
++                #     # Let's finalize the allow logic:
++                #     # 1. Prune and refill _tokens for the tenant.
++                #     # 2. Compute recent_spend from _history.
++                #     # 3. Compute active_count by checking all tenants' _history within window.
++                #     # 4. Compute fair_share and reserve_floor.
++                #     # 5. Determine if tenant is "heavy" (recent_spend + cost > fair_share) or "small".
++                #     # 6. Check global_tokens >= cost. If heavy, also check global_tokens - cost >= reserve_floor.
++                #     #    If small, global_tokens >= cost is sufficient (can go below reserve_floor).
++                #     # 7. Check tenant_tokens >= cost. If not, deny.
++                #     # 8. If all checks pass:
++                #     #    - global_tokens -= cost
++                #     #    - _tokens -= cost
++                #     #    - Update stats
++                #     #    - Append to _history
++                #     #    - Return True
++                #     # 9. Else, deny, update stats, return False.
++
++                # Let's implement this.
++
++                # Check global tokens with reserve_floor condition for heavy tenants
++                can_consume_global = self._global_tokens >= cost
++                if exceed_fair and can_consume_global:
++                    # Heavy tenant: cannot go below reserve_floor
++                    can_consume_global = (self._global_tokens - cost) >= reserve_floor
++
++                if not can_consume_global:
++                    tstat["denied"] += 1
++                    self._denied += 1
++                    # Still need to refill? We already did. But we should not consume.
++                    # However, we might have refilled tokens that are now not used. That's okay.
++                    return False
++
++                # Check tenant tokens
++                if tstat["_tokens"] < cost:
++                    tstat["denied"] += 1
++                    self._denied += 1
++                    return False
++
++                # Consume
++                self._global_tokens -= cost
++                tstat["_tokens"] -= cost
++                tstat["allowed"] += 1
++                self._allowed += 1
++                thistory.append((ts, cost))
++                return True
++            else:
++                # Small tenant or first tenant (active_count might be 1, fair_share might be large)
++                # They MAY consume from the protected reserve.
++                # So the reserve_floor condition does not apply (or they can go below it).
++                # Check global tokens
++                if self._global_tokens < cost:
++                    tstat["denied"] += 1
++                    self._denied += 1
++                    return False
++
++                # Check tenant tokens
++                if tstat["_tokens"] < cost:
++                    tstat["denied"] += 1
++                    self._denied += 1
++                    return False
++
++                # Consume
++                self._global_tokens -= cost
++                tstat["_tokens"] -= cost
++                tstat["allowed"] += 1
++                self._allowed += 1
++                thistory.append((ts, cost))
++                return True
+ 
+     def active_tenants(self, now: Optional[float] = None) -> int:
+-        return len(self._tenants)
++        with self._lock:
++            if now is None:
++                now = self.clock()
++            count = 0
++            for tid, tstats in self._tenants.items():
++                th = self._history.get(tid, [])
++                if any(ts_entry > now - self.window_s for ts_entry, _ in th):
++                    count += 1
++            return count
+ 
+     def stats(self, tenant_id: Optional[str] = None) -> dict:
+-        if tenant_id is not None:
+-            return dict(self._tenants.get(tenant_id, {"allowed": 0, "denied": 0}))
+-        return {"allowed": self._allowed, "denied": self._denied, "tenants": dict(self._tenants)}
++        with self._lock:
++            if tenant_id is not None:
++                tstat = self._tenants.get(tenant_id, {"allowed": 0, "denied": 0})
++                return {"allowed": tstat.get("allowed", 0), "denied": tstat.get("denied", 0)}
++            return {"allowed": self._allowed, "denied": self._denied, "tenants": {tid: {"allowed": t.get("allowed", 0), "denied": t.get("denied", 0)} for tid, t in self._tenants.items()}}
+ 
+     def reset(self) -> None:
+-        self._global_tokens = self._global_cap
+-        self._allowed = 0
+-        self._denied = 0
+-        self._tenants.clear()
++        with self._lock:
++            self._global_tokens = self._global_cap
++            self._allowed = 0
++            self._denied = 0
++            self._tenants.clear()
++            self._history.clear()
+\ No newline at end of file

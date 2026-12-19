@@ -1,0 +1,56 @@
+{
+  "arms": {
+    "E2-het-fast": {
+      "active_s_total": 324.63,
+      "arm": "E2-het-fast",
+      "aurc": 0.8433,
+      "avg_tokens_per_run": 18055.8,
+      "avg_wall_s": 77.48,
+      "brier": 0.17,
+      "budget_exhausted": 0,
+      "calls_total": 21,
+      "ci_high": 0.6,
+      "ci_low": 0.0,
+      "cpvc_calls": 21.0,
+      "cpvc_seconds": 387.41,
+      "cpvc_tokens": 90279.0,
+      "empty_patches": 0,
+      "failure_taxonomy": {
+        "wrong-logic": 4
+      },
+      "false_assurance_rate": 0.0,
+      "infra_errors": 0,
+      "partial_credit_mean": 0.24,
+      "pass_at_1": 0.2,
+      "pass_at_k": 0.2,
+      "pass_pow_k": 0.2,
+      "runs": 5,
+      "runs_passed": 1,
+      "task_majority_passed": 1,
+      "tasks": 5,
+      "timeouts": 0,
+      "tokens_total": 90279,
+      "verdict_accuracy": 0.8,
+      "verdict_fn": 1,
+      "verdict_fp": 0,
+      "verdict_precision": null,
+      "verdict_recall": 0.0,
+      "verdict_tn": 4,
+      "verdict_tp": 0,
+      "wall_s_total": 387.41
+    }
+  },
+  "calls_chain_records": 28,
+  "calls_chain_valid": true,
+  "comparisons": [],
+  "family_summary": {
+    "E2-het-fast": {
+      "families": 5,
+      "family_pass_at_1": 0.2
+    }
+  },
+  "git_sha_sut": "36e5bf1d0a6a637e279eba41081ced70cadfb16a",
+  "run_id": "decision_v7_e2_het_fast",
+  "suite": "decision",
+  "task_set_hash": "855c8156bbb8e329ae75afb502d87aa36d99427795c0a62659cea5dd8f86b032"
+}

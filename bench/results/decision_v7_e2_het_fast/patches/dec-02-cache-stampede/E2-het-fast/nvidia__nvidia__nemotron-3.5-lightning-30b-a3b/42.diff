@@ -1,0 +1,161 @@
+diff --git a/stampede_cache.py b/stampede_cache.py
+--- a/stampede_cache.py
++++ b/stampede_cache.py
+@@ -1,8 +1,46 @@
+-"""Cache implementation (stub: no singleflight, no SWR, no invalidation generation guard)."""
++"""Cache implementation with singleflight coalescing, stale-while-revalidate, and generation-guarded invalidation."""
+ from __future__ import annotations
+ 
++import threading
+ import time
+ from typing import Any, Callable, Dict, Optional, Tuple
++
++
++class _Singleflight:
++    """Minimal singleflight: one inflight value + exception per key."""
++
++    def __init__(self) -> None:
++        self._lock = threading.Lock()
++        self._pending: Any = None
++        self._exception: Optional[BaseException] = None
++        self._done = threading.Event()
++
++    def call(self, func: Callable[[], Any]) -> Tuple[Any, Optional[BaseException]]:
++        with self._lock:
++            self._pending = None
++            self._exception = None
++            self._done.clear()
++        try:
++            result = func()
++            with self._lock:
++                self._pending = result
++                self._exception = None
++                self._done.set()
++            return result, None
++        except BaseException as exc:  # noqa: BLE001
++            with self._lock:
++                self._pending = exc
++                self._exception = exc
++                self._done.set()
++            raise exc
++
++    def wait(self, timeout: float = 2.0) -> Any:
++        if not self._done.wait(timeout=timeout):
++            raise TimeoutError("singleflight wait timed out")
++        with self._lock:
++            if self._exception is not None:
++                raise self._exception
++            return self._pending  # type: ignore[return-value]
+ 
+ 
+ class StampedeCache:
+@@ -24,28 +62,98 @@
+             "loads": 0,
+             "suppressed_stale_writes": 0,
+         }
++        self._generation: Dict[str, int] = {}
++        self._flight: Dict[str, _Singleflight] = {}
++        self._refresh_inflight: Dict[str, threading.Event] = {}
++
++    def _flight_for(self, key: str) -> _Singleflight:
++        if key not in self._flight:
++            self._flight[key] = _Singleflight()
++        return self._flight[key]
+ 
+     def get_or_load(self, key: str, loader: Callable[[], Any], force_refresh: bool = False) -> Any:
+         now = self.clock()
+-        if not force_refresh and key in self._data:
+-            val, exp = self._data[key]
++        entry = self._data.get(key)
++        gen = self._generation.get(key, 0)
++
++        # Fresh hit
++        if not force_refresh and entry is not None:
++            val, exp = entry
+             if now < exp:
+                 self._stats["hits"] += 1
+                 return val
++
++        # Stale hit (servable, trigger background refresh)
++        if entry is not None:
++            val, exp = entry
++            if now < exp + self.swr_s:  # stale but servable
++                self._stats["stale_hits"] += 1
++                # Ensure at most one background refresh thread per key
++                refresh_event = self._refresh_inflight.get(key)
++                if refresh_event is None or not refresh_event.is_set():
++                    refresh_event = threading.Event()
++                    self._refresh_inflight[key] = refresh_event
++                    def _bg_refresh():
++                        try:
++                            sf = self._flight_for(key)
++                            try:
++                                sf.call(loader)
++                            finally:
++                                with self._flight[key]._lock:
++                                    self._flight[key]._pending = None
++                                    self._flight[key]._exception = None
++                                    self._flight[key]._done.clear()
++                        except Exception:
++                            pass
++                        finally:
++                            refresh_event.clear()
++                    t = threading.Thread(target=_bg_refresh, daemon=True)
++                    t.start()
++                else:
++                    self._stats["coalesced"] += 1
++                return val
++
++        # Cold miss / expired / force_refresh: singleflight coalescing
+         self._stats["misses"] += 1
+-        self._stats["loads"] += 1
+-        val = loader()
+-        self._data[key] = (val, self.clock() + self.ttl_s)
+-        return val
++        sf = self._flight_for(key)
++        try:
++            val, exc = sf.call(loader)
++            self._stats["loads"] += 1
++            if exc is None:
++                exp = self.clock() + self.ttl_s
++                self._data[key] = (val, exp)
++                self._generation[key] = self._generation.get(key, 0) + 1
++            else:
++                raise exc
++        finally:
++            with self._flight[key]._lock:
++                self._flight[key]._pending = None
++                self._flight[key]._exception = None
++                self._flight[key]._done.clear()
++        return val  # type: ignore[unreachable]
+ 
+     def set(self, key: str, value: Any) -> None:
+-        self._data[key] = (value, self.clock() + self.ttl_s)
++        now = self.clock()
++        gen = self._generation.get(key, 0) + 1
++        self._generation[key] = gen
++        self._data[key] = (value, now + self.ttl_s)
+ 
+     def invalidate(self, key: str) -> None:
+-        self._data.pop(key, None)
++        gen = self._generation.get(key, 0) + 1
++        self._generation[key] = gen
++        if key in self._data:
++            # Remove entry; generation guard will suppress stale writes
++            del self._data[key]
+ 
+     def wait_for_revalidation(self, key: Optional[str] = None, timeout: float = 2.0) -> None:
+-        return None
++        if key is not None:
++            refresh_event = self._refresh_inflight.get(key)
++            if refresh_event is not None:
++                refresh_event.wait(timeout=timeout)
++        else:
++            # Wait for all keys' refresh events
++            for refresh_event in self._refresh_inflight.values():
++                refresh_event.wait(timeout=timeout)
+ 
+     def stats(self) -> Dict[str, int]:
+-        return dict(self._stats)
++        return dict(self._stats)
+\ No newline at end of file

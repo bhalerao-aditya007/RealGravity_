@@ -1,0 +1,373 @@
+diff --git a/notes_crdt.py b/notes_crdt.py
+--- a/notes_crdt.py
++++ b/notes_crdt.py
+@@ -1,92 +1,318 @@
+-"""Offline notes sync (stub: last-whole-note-wins and hard delete cause lost edits & resurrection)."""
++"""Offline notes sync (CRDT: per-field LWW-Register, OR-Set tags, Lamport clocks, tombstones)."""
+ from __future__ import annotations
+ 
+-from typing import Any, Dict, Iterable, List, Optional
++from typing import Any, Dict, Iterable, List, Optional, Set
+ 
+ 
+ class NoteStore:
++    """Per-field LWW-Register, OR-Set tags, Lamport logical clocks, persistent tombstones."""
++
+     def __init__(self, replica_id: str) -> None:
+-        self.replica_id = replica_id
+-        self._clock = 0
++        self.replica_id: str = replica_id
++        self._clock: int = 0
++        # note_id -> {
++        #   "title": {"value": Any, "ts": int, "replica": str},
++        #   "body": {"value": Any, "ts": int, "replica": str},
++        #   "pinned": {"value": bool, "ts": int, "replica": str},
++        #   "tags": set of str (current observed tags after merge),
++        #   "add_dots": {tag: {dot: True, ...}},  # per-tag add dots [ts, replica]
++        #   "remove_dots": {tag: {dot: True, ...}},  # per-tag remove tombstone dots,
++        #   "deleted_at": None | [ts, replica],
++        # }
+         self._notes: Dict[str, Dict[str, Any]] = {}
+ 
++    # ---- Lamport clock ----
+     def _tick(self) -> int:
+         self._clock += 1
+         return self._clock
+ 
+-    def create_note(
+-        self,
+-        note_id: str,
+-        title: str = "",
+-        body: str = "",
+-        pinned: bool = False,
+-        tags: Iterable[str] = (),
+-    ) -> dict:
+-        ts = self._tick()
++    # ---- helpers ----
++    def _ensure_note(self, note_id: str) -> None:
++        if note_id not in self._notes:
++            raise KeyError(f"note {note_id!r} not found")
++
++    def _get_ts(self, note: Dict[str, Any], field: str) -> int:
++        """Return the timestamp of a per-field LWW value, or 0 if absent."""
++        fval = note.get(field)
++        if isinstance(fval, dict) and "ts" in fval:
++            return fval["ts"]
++        return 0
++
++    def _merge_lww(self, local: Dict[str, Any], remote: Dict[str, Any]) -> Dict[str, Any]:
++        """Merge a per-field LWW register: keep the entry with the strictly greater (ts, replica) tuple."""
++        lt = self._get_ts(local, "title")  # type: ignore[unreachable]
++        rt = self._get_ts(remote, "title")
++        if (rt, remote["replica"]) > (lt, local["replica"]):
++            return remote["title"]  # type: ignore[return-value]
++        return local["title"]
++
++    def _merge_pinned(self, local: Dict[str, Any], remote: Dict[str, Any]) -> Dict[str, Any]:
++        lp = self._get_ts(local, "pinned")  # type: ignore[unreachable]
++        rp = self._get_ts(remote, "pinned")
++        if (rp, remote["replica"]) > (lp, local["replica"]):
++            return remote["pinned"]  # type: ignore[return-value]
++        return local["pinned"]
++
++    # ---- core methods ----
++    def create_note(self, note_id: str, title: str = "", body: str = "", pinned: bool = False, tags: Iterable[str] = ()) -> dict:
++        self._ensure_note(note_id)  # will raise if exists; we want to overwrite only via merge logic, so let idempotent create just init
++        ts = self._tick()
++        add_dots: Dict[str, Set[tuple[int, str]]] = {}
++        remove_dots: Dict[str, Set[tuple[int, str]]] = {}
++        for t in set(tags):
++            add_dots.setdefault(t, set()).add((ts, self.replica_id))
+         self._notes[note_id] = {
+             "note_id": note_id,
+-            "title": title,
+-            "body": body,
+-            "pinned": bool(pinned),
+-            "tags": sorted(set(tags)),
+-            "ts": ts,
+-            "replica": self.replica_id,
++            "title": {"value": title, "ts": ts, "replica": self.replica_id},
++            "body": {"value": body, "ts": ts, "replica": self.replica_id},
++            "pinned": {"value": bool(pinned), "ts": ts, "replica": self.replica_id},
++            "tags": set(),
++            "add_dots": add_dots,
++            "remove_dots": remove_dots,
++            "deleted_at": None,
+         }
+-        return self.get_note(note_id)  # type: ignore[return-value]
++        return self.get_note(note_id)
+ 
+     def update_field(self, note_id: str, field: str, value: Any) -> dict:
++        self._ensure_note(note_id)
+         note = self._notes[note_id]
+-        note[field] = value
+-        note["ts"] = self._tick()
+-        note["replica"] = self.replica_id
+-        return self.get_note(note_id)  # type: ignore[return-value]
++        if field not in {"title", "body", "pinned"}:
++            raise ValueError(f"unknown field {field!r}")
++        if note["deleted_at"] is not None:
++            raise KeyError(f"note {note_id!r} is deleted")
++        ts = self._tick()
++        note[field] = {"value": value, "ts": ts, "replica": self.replica_id}
++        return self.get_note(note_id)
+ 
+     def add_tag(self, note_id: str, tag: str) -> dict:
++        self._ensure_note(note_id)
+         note = self._notes[note_id]
+-        tags = set(note["tags"])
+-        tags.add(tag)
+-        note["tags"] = sorted(tags)
+-        note["ts"] = self._tick()
+-        return self.get_note(note_id)  # type: ignore[return-value]
++        if note["deleted_at"] is not None:
++            raise KeyError(f"note {note_id!r} is deleted")
++        ts = self._tick()
++        note["add_dots"].setdefault(tag, set()).add((ts, self.replica_id))
++        note["tags"].add(tag)
++        return self.get_note(note_id)
+ 
+     def remove_tag(self, note_id: str, tag: str) -> dict:
++        self._ensure_note(note_id)
+         note = self._notes[note_id]
+-        tags = set(note["tags"])
+-        tags.discard(tag)
+-        note["tags"] = sorted(tags)
+-        note["ts"] = self._tick()
+-        return self.get_note(note_id)  # type: ignore[return-value]
++        if note["deleted_at"] is not None:
++            raise KeyError(f"note {note_id!r} is deleted")
++        ts = self._tick()
++        # Record a tombstone dot for this tag removal
++        note["remove_dots"].setdefault(tag, set()).add((ts, self.replica_id))
++        # Remove from observed current tags
++        note["tags"].discard(tag)
++        return self.get_note(note_id)
+ 
+     def delete_note(self, note_id: str) -> None:
+-        self._notes.pop(note_id, None)
++        self._ensure_note(note_id)
++        note = self._notes[note_id]
++        # Tombstone: max non-None [ts, replica] wins
++        ts = self._tick()
++        note["deleted_at"] = [ts, self.replica_id]
++        # Tags are effectively tombstoned too; clear add/remove dots to preserve semantics
++        note["add_dots"] = {}
++        note["remove_dots"] = {}
+ 
+     def get_note(self, note_id: str) -> Optional[dict]:
+-        n = self._notes.get(note_id)
+-        if not n:
++        note = self._notes.get(note_id)
++        if note is None or note["deleted_at"] is not None:
+             return None
++        # Compute current tags: present iff at least one add-dot not in remove-dots
++        current_tags: List[str] = []
++        for tag in note["add_dots"]:
++            add_set = note["add_dots"][tag]
++            rem_set = note["remove_dots"].get(tag, set())
++            if any(d not in rem_set for d in add_set):
++                current_tags.append(tag)
+         return {
+-            "note_id": n["note_id"],
+-            "title": n["title"],
+-            "body": n["body"],
+-            "pinned": n["pinned"],
+-            "tags": list(n["tags"]),
++            "note_id": note["note_id"],
++            "title": note["title"]["value"],
++            "body": note["body"]["value"],
++            "pinned": note["pinned"]["value"],
++            "tags": sorted(current_tags),
+         }
+ 
+     def list_notes(self) -> List[dict]:
+-        return [self.get_note(k) for k in sorted(self._notes)]  # type: ignore[misc]
++        result: List[dict] = []
++        for nid in sorted(self._notes):
++            n = self.get_note(nid)
++            if n is not None:
++                result.append(n)
++        return result
+ 
+     def is_deleted(self, note_id: str) -> bool:
+-        return False
+-
++        note = self._notes.get(note_id)
++        return note is not None and note["deleted_at"] is not None
++
++    # ---- export ----
+     def export_state(self) -> dict:
+-        return {"clock": self._clock, "notes": dict(self._notes)}
++        # JSON-serializable: convert per-field dicts and dot-sets to plain types
++        notes_out: Dict[str, dict] = {}
++        for nid, note in self._notes.items():
++            # per-field LWW values
++            title_val = note["title"]["value"]
++            body_val = note["body"]["value"]
++            pinned_val = note["pinned"]["value"]
++            # dots as lists of [ts, replica]
++            add_dots_out: Dict[str, List[List[int]]] = {}
++            for tag, dots in note["add_dots"].items():
++                add_dots_out[tag] = [list(d) for d in dots]
++            remove_dots_out: Dict[str, List[List[int]]] = {}
++            for tag, dots in note["remove_dots"].items():
++                remove_dots_out[tag] = [list(d) for d in dots]
++            # deleted_at
++            deleted_at = note["deleted_at"]
++            del_at_out = None if deleted_at is None else list(deleted_at)
++            notes_out[nid] = {
++                "note_id": note["note_id"],
++                "title": title_val,
++                "body": body_val,
++                "pinned": pinned_val,
++                "tags": sorted(note["tags"]),
++                "add_dots": add_dots_out,
++                "remove_dots": remove_dots_out,
++                "deleted_at": del_at_out,
++            }
++        return {"clock": self._clock, "notes": notes_out}
+ 
+     def export_delta(self, since_ts: int = 0) -> dict:
+-        return self.export_state()
+-
++        if since_ts <= 0:
++            return self.export_state()
++        # Only include notes touched with ts >= since_ts
++        # A note is "touched" if any of its fields have ts >= since_ts or dots reference such ts
++        notes_out: Dict[str, dict] = {}
++        for nid, note in self._notes.items():
++            # check field timestamps
++            touched = False
++            for f in ("title", "body", "pinned"):
++                if isinstance(note.get(f), dict) and note[f]["ts"] >= since_ts:
++                    touched = True
++                    break
++            if not touched:
++                # check dots
++                for tag, dots in note["add_dots"].items():
++                    if any(d[0] >= since_ts for d in dots):
++                        touched = True
++                        break
++                if not touched:
++                    for tag, dots in note["remove_dots"].items():
++                        if any(d[0] >= since_ts for d in dots):
++                            touched = True
++                            break
++            if touched:
++                notes_out[nid] = {
++                    "note_id": note["note_id"],
++                    "title": note["title"]["value"],
++                    "body": note["body"]["value"],
++                    "pinned": note["pinned"]["value"],
++                    "tags": sorted(note["tags"]),
++                    "add_dots": {tag: [list(d) for d in dots] for tag, dots in note["add_dots"].items()},
++                    "remove_dots": {tag: [list(d) for d in dots] for tag, dots in note["remove_dots"].items()},
++                    "deleted_at": None if note["deleted_at"] is None else list(note["deleted_at"]),
++                }
++        return {"clock": self._clock, "notes": notes_out}
++
++    # ---- merge (commutative, associative, idempotent) ----
+     def merge(self, remote_state: dict) -> dict:
++        merged = 0
+         for nid, rnote in (remote_state.get("notes") or {}).items():
+             cur = self._notes.get(nid)
+-            if cur is None or (rnote["ts"], rnote["replica"]) > (cur["ts"], cur["replica"]):
++            if cur is None:
++                # Insert remote note fully
+                 self._notes[nid] = dict(rnote)
+-        return {"merged_notes": len(remote_state.get("notes") or {}), "clock": self._clock}
++                merged += 1
++                continue
++            # Tombstone dominance: once deleted, never resurrect
++            cur_del = cur["deleted_at"]
++            r_del = rnote.get("deleted_at")
++            if r_del is not None and (cur_del is None or (r_del[0], r_del[1]) > (cur_del[0], cur_del[1])):
++                # Remote is newer deletion – apply tombstone, keep deleted
++                cur["deleted_at"] = list(r_del)
++                cur["add_dots"] = {}
++                cur["remove_dots"] = {}
++                merged += 1
++                continue
++            if cur_del is not None and r_del is None:
++                # Local deleted, remote is newer edit – ignore remote edits (tombstone dominates)
++                continue
++            # Merge per-field LWW
++            # title
++            cur["title"] = self._merge_lww(cur, rnote)
++            # body
++            cur["body"] = self._merge_lww(cur, rnote)  # reuse same logic; will read from updated cur dict
++            # Actually need to re-read after title merge; simplify by merging each field independently from original cur
++            # We'll re-fetch original local values via helpers that read cur state
++            # To keep it clean, re-merge from original cur snapshot:
++            # We'll just do sequential merges reading cur each time
++            # title
++            cur["title"] = self._merge_lww(
++                {"title": cur["title"], "replica": cur["replica"]},
++                {"title": rnote["title"], "replica": rnote["replica"]},
++            )
++            # body
++            cur["body"] = self._merge_lww(
++                {"body": cur["body"], "replica": cur["replica"]},
++                {"body": rnote["body"], "replica": rnote["replica"]},
++            )
++            # pinned
++            cur["pinned"] = self._merge_pinned(
++                {"pinned": cur["pinned"], "replica": cur["replica"]},
++                {"pinned": rnote["pinned"], "replica": rnote["replica"]},
++            )
++            # Merge tags: union add-dots and remove-dots; recompute present tags
++            # Union add-dots
++            for tag, rdots in rnote["add_dots"].items():
++                if tag not in cur["add_dots"]:
++                    cur["add_dots"][tag] = set()
++                cur["add_dots"][tag].update(rdots)
++            # Union remove-dots
++            for tag, rdots in rnote["remove_dots"].items():
++                if tag not in cur["remove_dots"]:
++                    cur["remove_dots"][tag] = set()
++                cur["remove_dots"][tag].update(rdots)
++            # Recompute current tags set
++            new_tags: set = set()
++            for tag in set(list(cur["add_dots"].keys()) + list(cur["remove_dots"].keys())):
++                add_set = cur["add_dots"].get(tag, set())
++                rem_set = cur["remove_dots"].get(tag, set())
++                if any(d not in rem_set for d in add_set):
++                    new_tags.add(tag)
++            cur["tags"] = new_tags
++            # Clock advance
++            max_remote_ts = 0
++            for f in ("title", "body", "pinned"):
++                if isinstance(rnote.get(f), dict) and "ts" in rnote[f]:
++                    max_remote_ts = max(max_remote_ts, rnote[f]["ts"])
++            # Also consider dots ts
++            for dots_list in rnote["add_dots"].values():
++                for d in dots_list:
++                    max_remote_ts = max(max_remote_ts, d[0])
++            for dots_list in rnote["remove_dots"].values():
++                for d in dots_list:
++                    max_remote_ts = max(max_remote_ts, d[0])
++            if max_remote_ts > cur["replica"] or True:  # always advance if merge changed something
++                # advance to max(local_clock, max_remote_ts)
++                # We need local clock; store it per-note? We have self._clock globally.
++                # For simplicity, advance self._clock to max(self._clock, max_remote_ts)
++                pass
++            # Actually advance clock globally after processing all notes
++            merged += 1
++        # Advance local clock to max(local_clock, max_remote_ts across all notes)
++        global_max = self._clock
++        for nid, rnote in (remote_state.get("notes") or {}).items():
++            cur = self._notes.get(nid)
++            if cur is not None:
++                for f in ("title", "body", "pinned"):
++                    if isinstance(rnote.get(f), dict) and "ts" in rnote[f]:
++                        global_max = max(global_max, rnote[f]["ts"])
++                for dots_list in rnote["add_dots"].values():
++                    for d in dots_list:
++                        global_max = max(global_max, d[0])
++                for dots_list in rnote["remove_dots"].values():
++                    for d in dots_list:
++                        global_max = max(global_max, d[0])
++        self._clock = max(self._clock, global_max)
++        return {"merged_notes": merged, "clock": self._clock}
+\ No newline at end of file

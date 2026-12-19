@@ -144,18 +144,19 @@ class SwarmRepository:
         supervisor_policy: str = "balanced",
         task_kind: str = "deliberative",
         budget: Optional[dict] = None,
+        owner_uid: Optional[str] = None,
     ) -> None:
         with self._lock:
             with self.conn:
                 self.conn.execute(
                     """
-                    INSERT OR REPLACE INTO swarm_run 
-                    (run_id, mode, n, privacy_mode, root_path, supervisor_policy, task_kind, state, started_at, budget_json)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'CREATED', ?, ?)
+                    INSERT OR REPLACE INTO swarm_run
+                    (run_id, mode, n, privacy_mode, root_path, supervisor_policy, task_kind, state, started_at, budget_json, owner_uid)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'CREATED', ?, ?, ?)
                     """,
                     (
                         run_id, mode, n, privacy_mode, root_path, supervisor_policy, task_kind,
-                        time.time(), json.dumps(budget or {})
+                        time.time(), json.dumps(budget or {}), owner_uid,
                     )
                 )
 
@@ -729,12 +730,18 @@ class SwarmRepository:
             })
         return out
 
-    def list_runs(self, limit: int = 50) -> List[Dict[str, Any]]:
+    def list_runs(self, limit: int = 50, owner_uid: Optional[str] = None) -> List[Dict[str, Any]]:
         with self._lock:
-            cur = self.conn.execute(
-                "SELECT * FROM swarm_run ORDER BY started_at DESC LIMIT ?",
-                (limit,),
-            )
+            if owner_uid is not None:
+                cur = self.conn.execute(
+                    "SELECT * FROM swarm_run WHERE owner_uid = ? ORDER BY started_at DESC LIMIT ?",
+                    (owner_uid, limit),
+                )
+            else:
+                cur = self.conn.execute(
+                    "SELECT * FROM swarm_run ORDER BY started_at DESC LIMIT ?",
+                    (limit,),
+                )
             return [dict(r) for r in cur.fetchall()]
 
     # ---- Failure Ledger (WP-14) ----
@@ -851,6 +858,202 @@ class SwarmRepository:
         with self._lock:
             cur = self.conn.execute(
                 "SELECT * FROM attestations WHERE run_id = ? ORDER BY step_idx ASC, id ASC",
+                (run_id,),
+            )
+            return [dict(r) for r in cur.fetchall()]
+
+    # ---- Users & RBAC (MC-3) ----
+    def get_user(self, uid: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            cur = self.conn.execute("SELECT * FROM users WHERE uid = ?", (uid,))
+            row = cur.fetchone()
+            return dict(row) if row else None
+
+    def upsert_user(
+        self,
+        uid: str,
+        *,
+        email: Optional[str] = None,
+        display_name: Optional[str] = None,
+        default_role: str = "developer",
+    ) -> Dict[str, Any]:
+        from datetime import datetime, timezone
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        with self._lock:
+            with self.conn:
+                existing = self.conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
+                if existing is None:
+                    self.conn.execute(
+                        """
+                        INSERT INTO users (uid, email, display_name, role, disabled, created_at, last_login_at)
+                        VALUES (?, ?, ?, ?, 0, ?, ?)
+                        """,
+                        (uid, email, display_name, default_role, now_iso, now_iso),
+                    )
+                else:
+                    self.conn.execute(
+                        """
+                        UPDATE users
+                        SET email = COALESCE(?, email),
+                            display_name = COALESCE(?, display_name),
+                            last_login_at = ?
+                        WHERE uid = ?
+                        """,
+                        (email, display_name, now_iso, uid),
+                    )
+                row = self.conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
+                return dict(row)
+
+    def list_users(self, limit: int = 200) -> List[Dict[str, Any]]:
+        with self._lock:
+            cur = self.conn.execute(
+                "SELECT uid, email, display_name, role, disabled, created_at, last_login_at "
+                "FROM users ORDER BY created_at ASC LIMIT ?",
+                (limit,),
+            )
+            return [dict(r) for r in cur.fetchall()]
+
+    def count_active_admins(self) -> int:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND disabled = 0"
+            ).fetchone()
+            return int(row["c"]) if row else 0
+
+    def set_user_role(self, uid: str, role: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            with self.conn:
+                self.conn.execute("UPDATE users SET role = ? WHERE uid = ?", (role, uid))
+                row = self.conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
+                return dict(row) if row else None
+
+    def set_user_disabled(self, uid: str, disabled: bool) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            with self.conn:
+                self.conn.execute(
+                    "UPDATE users SET disabled = ? WHERE uid = ?",
+                    (1 if disabled else 0, uid),
+                )
+                row = self.conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
+                return dict(row) if row else None
+
+    # ---- Audit Log Queries (writes go directly through AuditChain under _lock) ----
+    def query_audit_log(
+        self,
+        *,
+        limit: int = 100,
+        before_seq: Optional[int] = None,
+        action: Optional[str] = None,
+        actor_uid: Optional[str] = None,
+        run_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if before_seq is not None:
+            clauses.append("seq < ?")
+            params.append(int(before_seq))
+        if action:
+            clauses.append("action = ?")
+            params.append(action)
+        if actor_uid:
+            clauses.append("actor_uid = ?")
+            params.append(actor_uid)
+        if run_id:
+            clauses.append("run_id = ?")
+            params.append(run_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(int(limit), 500)))
+        with self._lock:
+            cur = self.conn.execute(
+                f"SELECT * FROM audit_log {where} ORDER BY seq DESC LIMIT ?",
+                tuple(params),
+            )
+            return [dict(r) for r in cur.fetchall()]
+
+    # ---- GitHub PR & CI Rounds (MC-3) ----
+    def get_pr_run(self, run_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self.conn.execute("SELECT * FROM pr_runs WHERE run_id = ?", (run_id,)).fetchone()
+            return dict(row) if row else None
+
+    def upsert_pr_run(
+        self,
+        run_id: str,
+        *,
+        repo: str,
+        branch: str,
+        base_branch: str,
+        state: str,
+        pr_number: Optional[int] = None,
+        pr_url: Optional[str] = None,
+        head_sha: Optional[str] = None,
+        ci_round: int = 0,
+    ) -> Dict[str, Any]:
+        from datetime import datetime, timezone
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        with self._lock:
+            with self.conn:
+                self.conn.execute(
+                    """
+                    INSERT INTO pr_runs
+                    (run_id, repo, branch, base_branch, pr_number, pr_url, head_sha, state, ci_round, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(run_id) DO UPDATE SET
+                        repo = excluded.repo,
+                        branch = excluded.branch,
+                        base_branch = excluded.base_branch,
+                        pr_number = COALESCE(excluded.pr_number, pr_runs.pr_number),
+                        pr_url = COALESCE(excluded.pr_url, pr_runs.pr_url),
+                        head_sha = COALESCE(excluded.head_sha, pr_runs.head_sha),
+                        state = excluded.state,
+                        ci_round = excluded.ci_round,
+                        updated_at = excluded.updated_at
+                    """,
+                    (run_id, repo, branch, base_branch, pr_number, pr_url, head_sha, state, ci_round, now_iso),
+                )
+                row = self.conn.execute("SELECT * FROM pr_runs WHERE run_id = ?", (run_id,)).fetchone()
+                return dict(row)
+
+    def record_ci_round(
+        self,
+        run_id: str,
+        round_no: int,
+        *,
+        head_sha: str,
+        conclusion: Optional[str] = None,
+        failure_fingerprint: Optional[str] = None,
+        summary: Optional[str] = None,
+        fix_commit_sha: Optional[str] = None,
+        started_at: Optional[str] = None,
+        finished_at: Optional[str] = None,
+    ) -> None:
+        safe_summary = summary[:1500] if summary else None
+        with self._lock:
+            with self.conn:
+                self.conn.execute(
+                    """
+                    INSERT INTO ci_rounds
+                    (run_id, round, head_sha, conclusion, failure_fingerprint, summary, fix_commit_sha, started_at, finished_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(run_id, round) DO UPDATE SET
+                        head_sha = excluded.head_sha,
+                        conclusion = COALESCE(excluded.conclusion, ci_rounds.conclusion),
+                        failure_fingerprint = COALESCE(excluded.failure_fingerprint, ci_rounds.failure_fingerprint),
+                        summary = COALESCE(excluded.summary, ci_rounds.summary),
+                        fix_commit_sha = COALESCE(excluded.fix_commit_sha, ci_rounds.fix_commit_sha),
+                        started_at = COALESCE(excluded.started_at, ci_rounds.started_at),
+                        finished_at = COALESCE(excluded.finished_at, ci_rounds.finished_at)
+                    """,
+                    (
+                        run_id, int(round_no), head_sha, conclusion,
+                        failure_fingerprint, safe_summary, fix_commit_sha, started_at, finished_at,
+                    ),
+                )
+
+    def get_ci_rounds(self, run_id: str) -> List[Dict[str, Any]]:
+        with self._lock:
+            cur = self.conn.execute(
+                "SELECT * FROM ci_rounds WHERE run_id = ? ORDER BY round ASC",
                 (run_id,),
             )
             return [dict(r) for r in cur.fetchall()]

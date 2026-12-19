@@ -19,8 +19,9 @@ import tempfile
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from ..planner import PathGuardViolation, assert_path_in_scope
-from ..verify.pipeline import build_sandboxed_env
+from ...security.sandbox import PathViolation, emit_violation, resolve_in_root, safe_write_text
+from ...security.shell_policy import vet_command
+from ...security.shell_runner import run_sandboxed_command
 from .coder import _apply_search_replace
 
 _SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
@@ -116,48 +117,35 @@ class BashAgent:
         max_steps: int = 8,
         cmd_timeout_s: float = 20.0,
         max_output_chars: int = 3500,
+        on_host_shell: Optional[Callable[[List[str]], None]] = None,
     ) -> None:
         self.llm_caller = llm_caller
         self.max_steps = max(1, int(max_steps))
         self.cmd_timeout_s = float(cmd_timeout_s)
         self.max_output_chars = int(max_output_chars)
+        self.on_host_shell = on_host_shell
 
-    def _run_cmd(self, work: Path, cmd: str) -> str:
+    async def _run_cmd(self, work: Path, cmd: str) -> str:
         blocked = _is_blocked_command(cmd)
         if blocked:
+            emit_violation(PathViolation("shell_blocked", blocked, cmd), "bash_agent")
             return f"[DENIED] {blocked}"
-        # Prefer invoking the active Python interpreter for pytest/python calls so venv matches.
-        normalized = cmd.strip()
+        decision = vet_command(work, cmd, context="bash_agent")
+        if not decision.allowed:
+            return f"[DENIED] {decision.code}: {decision.reason}"
         try:
-            parts = shlex.split(normalized, posix=False)
-        except ValueError:
-            parts = normalized.split()
-        if not parts:
-            return "[ERROR] Empty command"
-        head = parts[0].lower()
-        if head == "pytest":
-            argv: List[str] = [sys.executable, "-m", *parts]
-        elif head in ("python", "python3"):
-            argv = [sys.executable, *parts[1:]]
-        else:
-            argv = parts
-        try:
-            proc = subprocess.run(
-                argv,
-                cwd=work,
-                capture_output=True,
-                text=True,
-                timeout=self.cmd_timeout_s,
-                env=build_sandboxed_env(scrub_env=True),
-                shell=False,
-                check=False,
+            rc, out, mode = await run_sandboxed_command(
+                work,
+                decision.argv,
+                timeout_s=self.cmd_timeout_s,
+                max_out=self.max_output_chars,
+                on_host_shell=self.on_host_shell,
             )
-            combined = f"exit_code={proc.returncode}\n{proc.stdout}{proc.stderr}".strip()
+            prefix = f"exit_code={rc}" if mode == "docker" else f"exit_code={rc} [sandbox={mode}]"
+            combined = f"{prefix}\n{out}".strip()
             if len(combined) > self.max_output_chars:
                 combined = combined[: self.max_output_chars // 2] + "\n...[truncated]...\n" + combined[-self.max_output_chars // 2 :]
             return combined
-        except subprocess.TimeoutExpired:
-            return f"[TIMEOUT] Command exceeded {self.cmd_timeout_s}s"
         except Exception as exc:
             return f"[ERROR] {exc}"
 
@@ -233,33 +221,31 @@ class BashAgent:
                     finished = True
                     break
                 if kind == "BASH":
-                    obs = self._run_cmd(work, target)
+                    obs = await self._run_cmd(work, target)
                 elif kind == "READ":
                     if "hidden" in target.lower():
                         obs = "[DENIED] Reading hidden test files is forbidden."
                     else:
                         try:
-                            p = assert_path_in_scope(work, target)
+                            p = resolve_in_root(work, target, mode="read", context="bash_agent:read")
                             obs = p.read_text(encoding="utf-8", errors="replace")[: self.max_output_chars] if p.is_file() else f"[ERROR] File not found: {target}"
-                        except PathGuardViolation as exc:
+                        except PathViolation as exc:
                             obs = f"[DENIED] {exc}"
                 elif kind == "WRITE":
                     if "hidden" in target.lower():
                         obs = "[DENIED] Writing hidden test files is forbidden."
                     else:
                         try:
-                            p = assert_path_in_scope(work, target)
-                            p.parent.mkdir(parents=True, exist_ok=True)
-                            p.write_text(body, encoding="utf-8")
+                            safe_write_text(work, target, body, context="bash_agent:write")
                             obs = f"[OK] Wrote {len(body)} chars to {target}"
-                        except PathGuardViolation as exc:
+                        except PathViolation as exc:
                             obs = f"[DENIED] {exc}"
                 elif kind == "EDIT":
                     if "hidden" in target.lower():
                         obs = "[DENIED] Editing hidden test files is forbidden."
                     else:
                         try:
-                            p = assert_path_in_scope(work, target)
+                            p = resolve_in_root(work, target, mode="write", context="bash_agent:edit")
                             if not p.is_file():
                                 obs = f"[ERROR] File not found: {target}"
                             else:
@@ -268,9 +254,9 @@ class BashAgent:
                                 if not patched:
                                     obs = f"[ERROR] SEARCH block did not match any text in {target}"
                                 else:
-                                    p.write_text(patched, encoding="utf-8")
+                                    safe_write_text(work, target, patched, context="bash_agent:edit")
                                     obs = f"[OK] Applied SEARCH/REPLACE edit to {target}"
-                        except PathGuardViolation as exc:
+                        except PathViolation as exc:
                             obs = f"[DENIED] {exc}"
                 else:
                     obs = "[ERROR] Unrecognized action. Emit BASH:, READ:, EDIT:, WRITE:, or DONE."

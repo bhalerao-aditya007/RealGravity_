@@ -30,22 +30,31 @@ def _init_git_repo(repo_dir: Path) -> str:
 
 
 @pytest.mark.asyncio
-async def test_internal_hooks_permission_compaction_and_tool(tmp_path, monkeypatch):
+async def test_internal_hooks_permission_compaction_and_tool(tmp_path, monkeypatch, make_auth_headers):
+    from deskmates_bridge.security import deps as sec_deps
+    from deskmates_bridge.security.audit import AuditChain
+
     repo = SwarmRepository(tmp_path / "hooks.db")
     monkeypatch.setattr(swarm_api, "GLOBAL_REPO", repo)
+    monkeypatch.setattr(sec_deps, "_DEFAULT_REPO", repo)
+    monkeypatch.setattr(sec_deps, "_DEFAULT_AUDIT", AuditChain(repo))
     monkeypatch.setenv("BRIDGE_TOKEN", "hook-token")
     repo.create_run("run_hook_1", "office", 2, "free_with_redaction", str(tmp_path))
+    svc_hdr = {"Authorization": "Bearer hook-token"}
+    admin_hdr = make_auth_headers("admin", uid="hook-admin")
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         r_comp = await client.post(
             "/internal/compaction",
+            headers=svc_hdr,
             json={"run_id": "run_hook_1", "agent_id": "W_backend_0", "sessionID": "s1"},
         )
         assert r_comp.status_code == 200
 
         r_tool = await client.post(
             "/internal/tool",
+            headers=svc_hdr,
             json={"run_id": "run_hook_1", "agent_id": "W_backend_0", "kind": "test", "data": "pytest -q"},
         )
         assert r_tool.status_code == 200
@@ -54,6 +63,7 @@ async def test_internal_hooks_permission_compaction_and_tool(tmp_path, monkeypat
         perm_task = asyncio.create_task(
             client.post(
                 "/internal/permission",
+                headers=svc_hdr,
                 json={
                     "run_id": "run_hook_1",
                     "agent_id": "W_backend_0",
@@ -72,7 +82,7 @@ async def test_internal_hooks_permission_compaction_and_tool(tmp_path, monkeypat
 
         r_resp = await client.post(
             "/api/runs/run_hook_1/permission/respond",
-            headers={"Authorization": "Bearer hook-token"},
+            headers=admin_hdr,
             json={"request_id": req_id, "decision": "once"},
         )
         assert r_resp.status_code == 200

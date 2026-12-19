@@ -98,6 +98,27 @@ class Settings:
     gateway_disable_hosted: bool = False
     ollama_base_url: str = "http://127.0.0.1:11434/v1"
     docker_sandbox: bool = False
+    # MC-3 Auth / RBAC
+    firebase_project_id: str = ""
+    admin_emails: List[str] = field(default_factory=list)
+    # MC-3 GitHub App PR + CI loop
+    github_app_id: str = ""
+    github_app_installation_id: str = ""
+    github_app_private_key_path: str = ""
+    github_repo: str = ""
+    github_base_branch: str = "main"
+    ci_max_fix_rounds: int = 3
+    ci_poll_timeout_s: int = 900
+    # MC-3 Shell sandbox
+    sandbox_image: str = "realgravity-sandbox:py311"
+    allow_host_shell: bool = False
+
+    def __repr__(self) -> str:
+        return (
+            f"Settings(product_name={self.product_name!r}, host={self.host!r}, port={self.port!r}, "
+            f"db_path={self.db_path!r}, github_repo={self.github_repo!r}, "
+            f"firebase_project_id={self.firebase_project_id!r}, secrets=<redacted>)"
+        )
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -115,6 +136,9 @@ class Settings:
         ws_env = os.environ.get("REALGRAVITY_OUTPUT_DIR", "").strip()
         workspace_root = Path(ws_env) if ws_env else (REPO_ROOT / "output")
 
+        admin_raw = os.environ.get("ADMIN_EMAILS", "")
+        admin_emails = [e.strip().lower() for e in admin_raw.split(",") if e.strip()]
+
         return cls(
             product_name=PRODUCT_NAME,
             host=os.environ.get("HOST", "127.0.0.1"),
@@ -126,6 +150,17 @@ class Settings:
             gateway_disable_hosted=os.environ.get("GATEWAY_DISABLE_HOSTED", "0") == "1",
             ollama_base_url=os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1"),
             docker_sandbox=os.environ.get("REALGRAVITY_DOCKER_SANDBOX", "0") == "1",
+            firebase_project_id=os.environ.get("FIREBASE_PROJECT_ID", "").strip(),
+            admin_emails=admin_emails,
+            github_app_id=os.environ.get("GITHUB_APP_ID", "").strip(),
+            github_app_installation_id=os.environ.get("GITHUB_APP_INSTALLATION_ID", "").strip(),
+            github_app_private_key_path=os.environ.get("GITHUB_APP_PRIVATE_KEY_PATH", "").strip(),
+            github_repo=os.environ.get("GITHUB_REPO", "").strip(),
+            github_base_branch=os.environ.get("GITHUB_BASE_BRANCH", "main").strip() or "main",
+            ci_max_fix_rounds=max(0, int(os.environ.get("CI_MAX_FIX_ROUNDS", "3") or "3")),
+            ci_poll_timeout_s=max(30, int(os.environ.get("CI_POLL_TIMEOUT_S", "900") or "900")),
+            sandbox_image=os.environ.get("SANDBOX_IMAGE", "realgravity-sandbox:py311").strip() or "realgravity-sandbox:py311",
+            allow_host_shell=os.environ.get("ALLOW_HOST_SHELL", "0") == "1",
         )
 
 

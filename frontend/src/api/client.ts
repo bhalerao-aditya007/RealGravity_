@@ -1,29 +1,18 @@
 import { Envelope } from './types';
-import { API_URL, USE_MOCK, BRIDGE_TOKEN } from '@/config/env';
+import { API_URL, USE_MOCK } from '@/config/env';
+import { apiFetch } from '@/auth/apiFetch';
+import { useAuthStore } from '@/auth/authStore';
+import { useStore } from '@/state/store';
 
 export { USE_MOCK, API_URL };
 
+// Legacy no-op exports kept only for call-site compatibility (tokens live in Firebase SDK IndexedDB).
 export function getAuthToken(): string {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const stored = window.localStorage.getItem('realgravity_bridge_token');
-      if (stored) return stored;
-    }
-  } catch {
-    // ignore storage access errors in SSR/test
-  }
-  return BRIDGE_TOKEN;
+  return '';
 }
 
-export function setAuthToken(token: string): void {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      if (token) window.localStorage.setItem('realgravity_bridge_token', token);
-      else window.localStorage.removeItem('realgravity_bridge_token');
-    }
-  } catch {
-    // ignore
-  }
+export function setAuthToken(_token: string): void {
+  // no-op: Firebase SDK manages ID token persistence
 }
 
 export interface ApiClient {
@@ -78,20 +67,8 @@ export function setUnauthorizedHandler(fn: ((path: string) => void) | null): voi
 
 export class HttpClient implements ApiClient {
   private base = API_URL;
-  private async req(path: string, init?: RequestInit) {
-    const token = getAuthToken();
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...(init?.headers as Record<string, string> | undefined),
-    };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    const r = await fetch(this.base + path, { ...init, headers });
-    if (r.status === 401) {
-      unauthorizedHandler?.(path);
-      throw new UnauthorizedError(path);
-    }
-    if (!r.ok) throw new Error(`${path} -> ${r.status}`);
-    return r.json();
+  private req(path: string, init?: RequestInit) {
+    return apiFetch(path, init);
   }
   createTask(goal: string, model?: string, options?: any) {
     return this.req('/api/tasks', { method: 'POST', body: JSON.stringify({ goal, model, options }) });
@@ -187,8 +164,9 @@ export class HttpStream implements EventStream {
     this.onEvent = onEvent; this.lastSeq = sinceSeq; this.closed = false;
     this.connect(runId, sinceSeq);
   }
-  private connect(runId: string, sinceSeq: number) {
-    const token = getAuthToken();
+  private async connect(runId: string, sinceSeq: number, forceRefresh = false) {
+    const token = await useAuthStore.getState().getIdToken(forceRefresh);
+    if (this.closed) return;
     const tokenParam = token ? `&token=${encodeURIComponent(token)}` : '';
     const url = API_URL.replace(/^http/, 'ws') + `/ws/events?run_id=${encodeURIComponent(runId)}&since_seq=${sinceSeq}${tokenParam}`;
     this.ws = new WebSocket(url);
@@ -197,14 +175,24 @@ export class HttpStream implements EventStream {
       try {
         const d = JSON.parse(m.data);
         if (d.type === 'heartbeat') return;
+        if (d.type === 'error' && d.code === 403) {
+          useStore.setState({ toast: `403 Forbidden: requires "${d.required ?? 'higher role'}" (role: ${d.role ?? 'unknown'})` });
+          return;
+        }
         if (d.seq != null) { if (d.seq <= this.lastSeq) return; this.lastSeq = d.seq; }
         this.onEvent?.(d as Envelope);
       } catch { /* ignore */ }
     };
-    this.ws.onclose = () => {
+    this.ws.onclose = (ev) => {
       if (this.closed) return;
+      if (ev.code === 4403) {
+        this.closed = true;
+        useStore.setState({ toast: '403 Forbidden: no access to this run' });
+        return;
+      }
+      const needRefresh = ev.code === 4401;
       this.retry = Math.min(this.retry + 1, 6);
-      setTimeout(() => !this.closed && this.connect(runId, this.lastSeq), 300 * 2 ** this.retry);
+      setTimeout(() => !this.closed && this.connect(runId, this.lastSeq, needRefresh), 300 * 2 ** this.retry);
     };
   }
   stop() { this.closed = true; this.ws?.close(); this.ws = null; }

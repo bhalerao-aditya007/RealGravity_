@@ -1,0 +1,60 @@
+import { API_URL } from '@/config/env';
+import { useAuthStore } from '@/auth/authStore';
+import { useStore } from '@/state/store';
+
+export class ApiError extends Error {
+  status: number;
+  detail: any;
+  constructor(status: number, message: string, detail?: any) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+function showToast(msg: string) {
+  useStore.setState({ toast: msg });
+}
+
+export async function apiFetch<T = any>(path: string, init?: RequestInit, _retried = false): Promise<T> {
+  const token = await useAuthStore.getState().getIdToken(false);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(init?.headers as Record<string, string> | undefined),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const r = await fetch(API_URL + path, { ...init, headers });
+
+  if (r.status === 401 && !_retried) {
+    const fresh = await useAuthStore.getState().getIdToken(true);
+    if (fresh) {
+      return apiFetch<T>(path, init, true);
+    }
+  }
+
+  if (r.status === 403) {
+    let body: any = null;
+    try { body = await r.json(); } catch { /* ignore */ }
+    const d = body?.detail ?? body ?? {};
+    const required = d.required ?? 'higher permission';
+    const role = d.role ?? useAuthStore.getState().role ?? 'unknown';
+    showToast(`403 Forbidden: requires "${required}" (your role: ${role})`);
+    throw new ApiError(403, `Forbidden: requires ${required} (role: ${role})`, d);
+  }
+
+  if (r.status === 429) {
+    const retryAfter = r.headers.get('Retry-After') ?? '60';
+    showToast(`429 Rate limit exceeded — retry after ${retryAfter}s`);
+    throw new ApiError(429, `Rate limit exceeded. Retry after ${retryAfter}s.`, { retry_after: retryAfter });
+  }
+
+  if (!r.ok) {
+    let body: any = null;
+    try { body = await r.json(); } catch { /* ignore */ }
+    throw new ApiError(r.status, `${path} -> ${r.status}`, body?.detail ?? body);
+  }
+
+  return r.json();
+}

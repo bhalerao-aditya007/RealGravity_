@@ -149,11 +149,12 @@ async def test_mcp_stdio_transport_smoke():
             assert not getattr(st, "is_error", getattr(st, "isError", False))
 
 
-def test_mcp_streamable_http_mounted_on_main_app():
+def test_mcp_streamable_http_mounted_on_main_app(monkeypatch):
     """Verify optional Streamable HTTP /mcp endpoint mounts cleanly alongside FastAPI control plane."""
     from fastapi.testclient import TestClient
     from deskmates_bridge.main import app
 
+    monkeypatch.setenv("BRIDGE_TOKEN", "mcp-test-tok")
     with TestClient(app, base_url="http://localhost:8000") as client:
         h = client.get("/health")
         assert h.status_code == 200
@@ -163,6 +164,7 @@ def test_mcp_streamable_http_mounted_on_main_app():
             headers={
                 "Accept": "application/json, text/event-stream",
                 "Content-Type": "application/json",
+                "Authorization": "Bearer mcp-test-tok",
             },
             json={
                 "jsonrpc": "2.0",

@@ -111,6 +111,7 @@ async def realgravity_run_task(
         privacy_mode=privacy_mode,
         root_path=str(ws_path),
         task_kind="build",
+        owner_uid="service:mcp",
     )
     runner = OfficeRunner(
         run_id=run_id,
@@ -165,6 +166,7 @@ async def realgravity_run_swarm(
         adaptive_sizing=adaptive_sizing,
         workspace_mode="live_repo" if auto_apply else "staging",
         auto_apply=auto_apply,
+        owner_uid="service:mcp",
     )
     swarm_api.ACTIVE_RUNS[run_id] = ctrl
     with GLOBAL_TRACER.span("mcp.realgravity_run_swarm", attributes={"run_id": run_id, "n": n}):
@@ -200,7 +202,7 @@ async def realgravity_premortem(
         return {"status": "selected", "run_id": run_id, "selections": selections}
 
     rid = run_id or _make_run_id("pm")
-    GLOBAL_REPO.create_run(rid, "swarm", n, "free_with_redaction", ".", task_kind="deliberative")
+    GLOBAL_REPO.create_run(rid, "swarm", n, "free_with_redaction", ".", task_kind="deliberative", owner_uid="service:mcp")
     seats = PersonaSeatAllocator().allocate_seats(rid, n)
     cmap = CapacityMap.from_gateway(GLOBAL_GATEWAY)
     caller = _make_gateway_caller(rid)

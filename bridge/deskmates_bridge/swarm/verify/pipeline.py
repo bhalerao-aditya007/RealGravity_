@@ -105,7 +105,7 @@ _SCRUB_ENV_KEYS = (
     "GROQ_API_KEY", "OPENROUTER_API_KEY", "NVIDIA_API_KEY",
     "GEMINI_API_KEY", "GOOGLE_AI_STUDIO_API_KEY", "GO_API_KEY",
     "MISTRAL_API_KEY", "CEREBRAS_API_KEY", "DEEPSEEK_API_KEY",
-    "BRIDGE_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "AWS_SECRET_ACCESS_KEY",
+    "BRIDGE_TOKEN", "DESKMATES_BRIDGE_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "AWS_SECRET_ACCESS_KEY",
 )
 
 
@@ -121,7 +121,16 @@ def build_sandboxed_env(extra_pythonpath: Optional[Path] = None, *, scrub_env: b
     env = dict(os.environ)
     if scrub_env:
         for k in list(env.keys()):
-            if k in _SCRUB_ENV_KEYS or k.endswith("_API_KEY") or k.endswith("_SECRET"):
+            if (
+                k in _SCRUB_ENV_KEYS
+                or k.endswith("_API_KEY")
+                or k.endswith("_SECRET")
+                or k.endswith("_TOKEN")
+                or k.endswith("_PRIVATE_KEY")
+                or k.endswith("_PRIVATE_KEY_PATH")
+                or k.startswith("FIREBASE_")
+                or k.startswith("GITHUB_")
+            ):
                 env.pop(k, None)
     if extra_pythonpath is not None:
         existing = env.get("PYTHONPATH", "")

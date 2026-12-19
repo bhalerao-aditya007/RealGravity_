@@ -44,11 +44,16 @@ def test_wp17_sandbox_env_scrubbing(monkeypatch):
     assert "BRIDGE_TOKEN" not in env
 
 
-def test_wp18_internal_hooks_and_wp22_telemetry(tmp_path, monkeypatch):
+def test_wp18_internal_hooks_and_wp22_telemetry(tmp_path, monkeypatch, make_auth_headers):
+    from deskmates_bridge.security import deps as sec_deps
+    from deskmates_bridge.security.audit import AuditChain
+
     monkeypatch.setenv("BRIDGE_TOKEN", "wp-tok")
     repo = SwarmRepository(tmp_path / "wp18.db")
     repo.create_run("run_wp18", "office", 1, "free_with_redaction", ".")
     monkeypatch.setattr(swarm_api, "GLOBAL_REPO", repo)
+    monkeypatch.setattr(sec_deps, "_DEFAULT_REPO", repo)
+    monkeypatch.setattr(sec_deps, "_DEFAULT_AUDIT", AuditChain(repo))
     monkeypatch.setattr(swarm_api, "_LATEST_RUN_ID", "run_wp18")
 
     tc = TelemetryCollector(budget_cap_usd=0.01)
@@ -56,20 +61,21 @@ def test_wp18_internal_hooks_and_wp22_telemetry(tmp_path, monkeypatch):
     tc.record_llm_span(run_id="run_wp18", model="groq/qwen/qwen3.8-27b", tokens_in=30000, tokens_out=10000, duration_ms=120.0)
 
     client = TestClient(app)
-    hdr = {"Authorization": "Bearer wp-tok"}
+    svc_hdr = {"Authorization": "Bearer wp-tok"}
+    admin_hdr = make_auth_headers("admin", uid="wp18-admin")
 
     # Policy forbid / permit via /internal/permission
-    r_forbid = client.post("/internal/permission", json={"action": "write", "resource": ".env", "profile": "turbo"})
+    r_forbid = client.post("/internal/permission", headers=svc_hdr, json={"action": "write", "resource": ".env", "profile": "turbo"})
     assert r_forbid.status_code == 200 and r_forbid.json()["decision"] == "reject"
 
-    r_permit = client.post("/internal/permission", json={"action": "read", "resource": "app.py", "profile": "strict"})
+    r_permit = client.post("/internal/permission", headers=svc_hdr, json={"action": "read", "resource": "app.py", "profile": "strict"})
     assert r_permit.status_code == 200 and r_permit.json()["decision"] == "once"
 
     # Audit, context, compaction, tool hooks emit events to SQLite log
-    assert client.post("/internal/audit", json={"run_id": "run_wp18", "agent_id": "W_backend_0", "rows": [{"file": "app.py", "hunks": [{"newStart": 1, "newLen": 5}]}]}).status_code == 200
-    assert client.post("/internal/context", json={"run_id": "run_wp18", "agent_id": "W_backend_0", "stage": 2, "frac": 0.65}).status_code == 200
-    assert client.post("/internal/compaction", json={"run_id": "run_wp18", "agent_id": "W_backend_0"}).status_code == 200
-    assert client.post("/internal/tool", json={"run_id": "run_wp18", "agent_id": "W_backend_0", "kind": "test", "data": "pytest -q -> 3 passed"}).status_code == 200
+    assert client.post("/internal/audit", headers=svc_hdr, json={"run_id": "run_wp18", "agent_id": "W_backend_0", "rows": [{"file": "app.py", "hunks": [{"newStart": 1, "newLen": 5}]}]}).status_code == 200
+    assert client.post("/internal/context", headers=svc_hdr, json={"run_id": "run_wp18", "agent_id": "W_backend_0", "stage": 2, "frac": 0.65}).status_code == 200
+    assert client.post("/internal/compaction", headers=svc_hdr, json={"run_id": "run_wp18", "agent_id": "W_backend_0"}).status_code == 200
+    assert client.post("/internal/tool", headers=svc_hdr, json={"run_id": "run_wp18", "agent_id": "W_backend_0", "kind": "test", "data": "pytest -q -> 3 passed"}).status_code == 200
 
     evs = repo.get_events("run_wp18")
     types = [e["type"] for e in evs]
@@ -79,7 +85,7 @@ def test_wp18_internal_hooks_and_wp22_telemetry(tmp_path, monkeypatch):
     assert "runtime.stream" in types
 
     # Telemetry & budget endpoint
-    tel = client.get("/api/telemetry", headers=hdr).json()
+    tel = client.get("/api/telemetry", headers=admin_hdr).json()
     assert tel["span_count"] == 1
     assert tel["budget_alert"] is True
 

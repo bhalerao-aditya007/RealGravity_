@@ -2,11 +2,15 @@ import { Plugin } from "@opencode/plugin"
 import { classifyRisk } from "./risk.ts"
 
 const BRIDGE = process.env.DESKMATES_BRIDGE // e.g. http://127.0.0.1:8787
+const BRIDGE_TOKEN = process.env.DESKMATES_BRIDGE_TOKEN // service-to-service token
 const AGENT = process.env.DESKMATES_AGENT_ID // W_backend_0
 const post = (path: string, body: unknown) =>
   fetch(`${BRIDGE}/internal/${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(BRIDGE_TOKEN ? { Authorization: `Bearer ${BRIDGE_TOKEN}` } : {}),
+    },
     body: JSON.stringify(body),
   })
 

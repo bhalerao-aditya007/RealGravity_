@@ -62,7 +62,7 @@ async def test_arm_f_and_pareto_curve_generation(tmp_path):
     assert len(summary["frontier"]) >= 1
 
 
-def test_finops_endpoint_and_otel_tracer(monkeypatch):
+def test_finops_endpoint_and_otel_tracer(monkeypatch, make_auth_headers):
     from deskmates_bridge.observability import Tracer, get_finops_summary
 
     monkeypatch.setenv("BRIDGE_TOKEN", "finops-tok")
@@ -73,7 +73,7 @@ def test_finops_endpoint_and_otel_tracer(monkeypatch):
     assert len(spans) == 1 and spans[0]["name"] == "llm.call"
 
     client = TestClient(app)
-    r = client.get("/api/finops", headers={"Authorization": "Bearer finops-tok"})
+    r = client.get("/api/finops", headers=make_auth_headers("admin", uid="finops-admin"))
     assert r.status_code == 200
     body = r.json()
     assert "cache_hits" in body and "tokens_saved" in body and "estimated_usd_saved" in body

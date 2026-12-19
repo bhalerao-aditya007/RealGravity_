@@ -200,6 +200,12 @@ const payloadFor: Record<string, z.ZodTypeAny> = {
   'plan.approved': z.object({ plan_version: z.number() }).passthrough(),
   'plan.replanned': z.object({ feedback: z.string() }).passthrough(),
   'assurance.case_ready': z.object({ run_id: z.string(), passed: z.boolean(), summary: z.string().optional() }).passthrough(),
+  'github.pr_opened': z.object({ run_id: z.string(), pr_number: z.number(), url: z.string(), branch: z.string() }).passthrough(),
+  'ci.started': z.object({ run_id: z.string(), round: z.number(), sha: z.string() }).passthrough(),
+  'ci.completed': z.object({ run_id: z.string(), round: z.number(), conclusion: z.string(), failed_jobs: z.array(z.any()) }).passthrough(),
+  'ci.fix_round': z.object({ run_id: z.string(), round: z.number(), files: z.array(z.string()) }).passthrough(),
+  'github.rate_limited': z.object({ run_id: z.string().nullable().optional(), wait_s: z.number(), reason: z.string(), attempt: z.number() }).passthrough(),
+  'pr.merged': z.object({ run_id: z.string(), sha: z.string() }).passthrough(),
   'protocol_violation': z.object({ reason: z.string(), topic: z.string().optional(), from_agent: z.string().optional() }).passthrough(),
 };
 

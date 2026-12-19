@@ -27,6 +27,7 @@ from ..gateway.schema_guard import (
     call_with_schema,
 )
 from ..settings import BRIDGE_ROOT, Settings
+from ..security.sandbox import PathViolation, safe_write_text
 from ..swarm.assurance import AssuranceCaseBuilder
 from ..swarm.planner import assert_path_in_scope, validate_dag_acyclic
 from ..swarm.verify.pipeline import SandboxedTestRunner, VerificationPipeline
@@ -367,7 +368,7 @@ class OfficeRunner:
         self.state = "CREATED"
         self.output_dir = (
             self.root_path
-            if self.workspace_mode == "live_repo" and self.root_path is not None
+            if self.workspace_mode in ("live_repo", "pr") and self.root_path is not None
             else self.settings.workspace_root / f"{_slugify(goal)}_{run_id}"
         )
         self.files: Dict[str, str] = {}
@@ -384,7 +385,7 @@ class OfficeRunner:
         self.verifier = verifier or VerificationPipeline(test_runner=self.verifier_runner)
         self.worktree_mgr = (
             GitWorktreeManager(self.root_path, run_id)
-            if self.workspace_mode == "live_repo" and self.root_path is not None
+            if self.workspace_mode in ("live_repo", "pr") and self.root_path is not None
             else None
         )
         self.triage_result: Dict[str, Any] = {}
@@ -584,9 +585,7 @@ class OfficeRunner:
         }
         patch = await self._schema_call("code", agent_id, "worker", request, OfficeFilePatchSchema)
         rel_path = str(patch.filename).strip().lstrip("/\\") or filename
-        target = assert_path_in_scope(target_dir, rel_path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(patch.code, encoding="utf-8")
+        safe_write_text(target_dir, rel_path, patch.code, context=f"office:{self.run_id}:{agent_id}")
         self.files[rel_path] = patch.code
         self.metrics["tool_calls"] += 1
         self.emit(
@@ -674,7 +673,10 @@ class OfficeRunner:
                     done.add(node["id"])
                     remaining.remove(node)
 
-            if self.worktree_mgr.is_git_repo:
+            if self.workspace_mode == "pr":
+                # In PR mode, keep agent/<run_id> unmerged so PrPipeline pushes it for review/CI.
+                pass
+            elif self.worktree_mgr.is_git_repo:
                 if not self.worktree_mgr.apply_to_workspace():
                     raise RuntimeError("Unable to apply verified worktree changes to workspace")
             elif self.files:
@@ -927,18 +929,36 @@ class OfficeRunner:
         if reset:
             self.files.clear()
         branch = self.checkpoint["branch"] if self.checkpoint else None
-        for rel_name, body in parsed_files.items():
-            clean_rel = rel_name.strip().lstrip("/\\")
-            candidate = (self.output_dir / clean_rel).resolve()
+        written: List[Path] = []
+        # Pre-validate EVERY path before writing ANY file so a suspect model response writes nothing.
+        for rel_name in parsed_files.keys():
             try:
-                candidate.relative_to(root_resolved)
-            except ValueError:
-                clean_rel = Path(clean_rel).name or "solution.py"
-                candidate = (self.output_dir / clean_rel).resolve()
-            candidate.parent.mkdir(parents=True, exist_ok=True)
-            candidate.write_text(body, encoding="utf-8")
+                from ..security.sandbox import resolve_in_root
+                resolve_in_root(
+                    self.output_dir,
+                    rel_name,
+                    mode="write",
+                    context=f"office:{self.run_id}:{agent_id}",
+                )
+            except PathViolation as v:
+                self.emit(
+                    self.run_id,
+                    "validation.failed",
+                    {"task_id": task_id, "validator": "sandbox", "reason": f"sandbox:{v.code}"},
+                    agent_id=agent_id,
+                    task_id=task_id,
+                )
+                raise
+        for rel_name, body in parsed_files.items():
+            candidate = safe_write_text(
+                self.output_dir,
+                rel_name,
+                body,
+                context=f"office:{self.run_id}:{agent_id}",
+            )
             norm_rel = candidate.relative_to(root_resolved).as_posix()
             self.files[norm_rel] = body
+            written.append(candidate)
             self.metrics["tool_calls"] += 1
             payload: Dict[str, Any] = {
                 "agent_id": agent_id,

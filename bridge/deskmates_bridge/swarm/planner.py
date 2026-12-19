@@ -7,27 +7,27 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from .config import BudgetsConfig
+from ..security.sandbox import PathViolation, resolve_in_root
 
 
 class PathGuardViolation(Exception):
     """Raised when an agent attempts to access or modify paths outside repo root."""
 
 
-def in_scope(root: Path | str, target: Path | str) -> bool:
-    """Verifies target path is strictly within root directory (resolves .., symlinks, junctions)."""
+def in_scope(root: Path | str, target: Path | str, mode: str = "read") -> bool:
+    """Verifies target path is strictly within root directory via security.sandbox."""
     try:
-        r = Path(root).resolve()
-        t = (r / target).resolve() if not Path(target).is_absolute() else Path(target).resolve()
-        return t == r or r in t.parents
-    except Exception:
+        resolve_in_root(root, target, mode=mode, allow_absolute_inside=True)  # type: ignore[arg-type]
+        return True
+    except PathViolation:
         return False
 
 
-def assert_path_in_scope(root: Path | str, target: Path | str) -> Path:
-    if not in_scope(root, target):
-        raise PathGuardViolation(f"Path '{target}' escapes root '{root}'")
-    r = Path(root).resolve()
-    return (r / target).resolve() if not Path(target).is_absolute() else Path(target).resolve()
+def assert_path_in_scope(root: Path | str, target: Path | str, mode: str = "read") -> Path:
+    try:
+        return resolve_in_root(root, target, mode=mode, allow_absolute_inside=True)  # type: ignore[arg-type]
+    except PathViolation as v:
+        raise PathGuardViolation(str(v)) from v
 
 
 @dataclass

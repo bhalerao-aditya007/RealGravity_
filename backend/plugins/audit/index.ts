@@ -50,11 +50,15 @@ export default Plugin.define({
           )
         }
         const bridge = process.env.DESKMATES_BRIDGE
+        const bridgeToken = process.env.DESKMATES_BRIDGE_TOKEN
         const agentId = process.env.DESKMATES_AGENT_ID
         if (bridge && agentId && rows.length > 0) {
           fetch(`${bridge}/internal/audit`, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: {
+              "content-type": "application/json",
+              ...(bridgeToken ? { Authorization: `Bearer ${bridgeToken}` } : {}),
+            },
             body: JSON.stringify({ agent_id: agentId, tool: toolName, rows }),
           }).catch(() => {})
         }

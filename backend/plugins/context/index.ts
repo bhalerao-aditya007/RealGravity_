@@ -161,11 +161,15 @@ export default Plugin.define({
           appendFileSync(`${cwd}/.agent/context.jsonl`, JSON.stringify(logEntry) + "\n")
         } catch {}
         const bridge = process.env.DESKMATES_BRIDGE
+        const bridgeToken = process.env.DESKMATES_BRIDGE_TOKEN
         const agentId = process.env.DESKMATES_AGENT_ID
         if (bridge && agentId && targetStage > 0) {
           fetch(`${bridge}/internal/context`, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: {
+              "content-type": "application/json",
+              ...(bridgeToken ? { Authorization: `Bearer ${bridgeToken}` } : {}),
+            },
             body: JSON.stringify({ agent_id: agentId, stage: state.stage, frac: logEntry.frac, sessionID: sessId }),
           }).catch(() => {})
         }

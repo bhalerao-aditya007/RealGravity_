@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 import pytest
 
@@ -199,7 +200,7 @@ def test_pr_gate_cli_accepts_test_command_options(tmp_path):
         "--repo-root", str(tmp_path),
         "--out", str(out_json),
         "--md", str(out_md),
-        "--test-cmd", "python", "-m", "pytest", "--version", "-q",
+        "--test-cmd", sys.executable, "-m", "pytest", "--version", "-q",
     ])
 
     assert rc == 0

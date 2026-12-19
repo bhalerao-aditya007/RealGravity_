@@ -19,6 +19,7 @@ from fastapi import (
     Header,
     HTTPException,
     Query,
+    Request,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -28,6 +29,22 @@ from pydantic import BaseModel
 from ..gateway.upstream import build_default_gateway
 from ..observability import GLOBAL_TRACER, get_finops_summary
 from ..office.runner import OfficeRunner
+from ..security.audit import AuditChain
+from ..security.deps import (
+    AuthedUser,
+    _client_ip,
+    configure_auth_runtime,
+    current_user,
+    get_verifier,
+    provision_or_load,
+    require_perm,
+    require_run,
+    require_service,
+)
+from ..security.firebase import AuthError
+from ..security.ratelimit import limiter
+from ..security.rbac import can
+from ..security.sandbox import PathViolation, resolve_in_root
 from ..settings import BRIDGE_ROOT, Settings, get_provider_api_key, refresh_provider_env
 from ..telemetry import TelemetryCollector
 from .controller import SwarmController
@@ -42,6 +59,8 @@ api_router = APIRouter()
 
 _SETTINGS = Settings.from_env()
 GLOBAL_REPO = SwarmRepository(_SETTINGS.db_path)
+GLOBAL_AUDIT = AuditChain(GLOBAL_REPO)
+configure_auth_runtime(settings=_SETTINGS, repo=GLOBAL_REPO, audit=GLOBAL_AUDIT)
 GLOBAL_POLICY_ENGINE = PolicyEngine()
 GLOBAL_TELEMETRY = TelemetryCollector()
 ACTIVE_RUNS: Dict[str, SwarmController] = {}
@@ -298,6 +317,17 @@ class DirectiveRequest(BaseModel):
     system: Optional[str] = None
 
 
+def _visible_office_runs(user: AuthedUser) -> List[tuple[str, OfficeRunner]]:
+    if can(user, "run:view:any"):
+        return list(ACTIVE_OFFICE_RUNS.items())
+    out: List[tuple[str, OfficeRunner]] = []
+    for rid, runner in ACTIVE_OFFICE_RUNS.items():
+        rec = GLOBAL_REPO.get_run(rid)
+        if rec and rec.get("owner_uid") == user.uid:
+            out.append((rid, runner))
+    return out
+
+
 # Public / Read-only config & catalog endpoints
 @api_router.get("/api/swarm/estimate")
 def get_swarm_estimate(
@@ -305,6 +335,7 @@ def get_swarm_estimate(
     kind: str = Query("deliberative"),
     cells: int = Query(0, ge=0),
     privacy: str = Query("free_with_redaction"),
+    _user: AuthedUser = Depends(require_perm("ops:view")),
 ):
     estimate = RunEstimator.calculate_estimate(
         n=n,
@@ -335,37 +366,70 @@ def get_models():
     return catalog
 
 
-@api_router.get("/api/config", dependencies=[Depends(require_auth)])
-def get_config():
+@api_router.get("/api/config")
+def get_config(_user: AuthedUser = Depends(require_perm("ops:view"))):
     return dict(RUNTIME_CONFIG)
 
 
-@api_router.patch("/api/config", dependencies=[Depends(require_auth)])
-def patch_config(patch: Dict[str, Any]):
+@api_router.patch("/api/config")
+def patch_config(
+    patch: Dict[str, Any],
+    request: Request,
+    user: AuthedUser = Depends(require_perm("ops:write")),
+):
     RUNTIME_CONFIG.update(patch)
     GLOBAL_REPO.enqueue_write(lambda: GLOBAL_REPO.save_runtime_config(dict(RUNTIME_CONFIG)))
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid,
+        role=user.role,
+        action="config.patch",
+        outcome="ok",
+        resource="/api/config",
+        ip=_client_ip(request),
+        details={"keys": sorted(str(k) for k in patch.keys())},
+    )
     return dict(RUNTIME_CONFIG)
 
 
-@api_router.get("/api/runs", dependencies=[Depends(require_auth)])
-def list_runs():
-    return GLOBAL_REPO.list_runs()
+@api_router.get("/api/runs")
+def list_runs(user: AuthedUser = Depends(current_user)):
+    owner_filter = None if can(user, "run:view:any") else user.uid
+    return GLOBAL_REPO.list_runs(owner_uid=owner_filter)
 
 
-@api_router.get("/api/org", dependencies=[Depends(require_auth)])
-def get_org(run_id: str = ""):
-    if run_id and run_id in ACTIVE_OFFICE_RUNS:
-        return {"agents": list(ACTIVE_OFFICE_RUNS[run_id].agents.values())}
-    if run_id and run_id in ACTIVE_RUNS:
-        seats = GLOBAL_REPO.get_seats(run_id)
-        return {"agents": seats}
+def _check_optional_run_view(run_id: str, user: AuthedUser, request: Request) -> None:
+    rec = GLOBAL_REPO.get_run(run_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if can(user, "run:view:any"):
+        return
+    if can(user, "run:view:own") and rec.get("owner_uid") == user.uid:
+        return
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="authz.denied", outcome="denied",
+        resource=request.url.path, run_id=run_id, ip=_client_ip(request),
+        details={"required": "run:view:any", "own_perm": "run:view:own", "role": user.role},
+    )
+    raise HTTPException(status_code=403, detail={"error": "forbidden", "required": "run:view:any", "role": user.role})
+
+
+@api_router.get("/api/org")
+def get_org(request: Request, run_id: str = "", user: AuthedUser = Depends(current_user)):
+    if run_id:
+        _check_optional_run_view(run_id, user, request)
+        if run_id in ACTIVE_OFFICE_RUNS:
+            return {"agents": list(ACTIVE_OFFICE_RUNS[run_id].agents.values())}
+        if run_id in ACTIVE_RUNS:
+            seats = GLOBAL_REPO.get_seats(run_id)
+            return {"agents": seats}
+        return {"agents": []}
     agents: List[Dict[str, Any]] = []
-    for r in ACTIVE_OFFICE_RUNS.values():
+    for _rid, r in _visible_office_runs(user):
         agents.extend(r.agents.values())
     return {"agents": agents}
 
 
-@api_router.get("/api/tasks/{run_id}", dependencies=[Depends(require_auth)])
+@api_router.get("/api/tasks/{run_id}", dependencies=[Depends(require_run(any_perm="run:view:any", own_perm="run:view:own"))])
 def get_task_status(run_id: str):
     if run_id in ACTIVE_OFFICE_RUNS:
         r = ACTIVE_OFFICE_RUNS[run_id]
@@ -379,7 +443,7 @@ def get_task_status(run_id: str):
     return rec
 
 
-@api_router.get("/api/tasks/{run_id}/dag", dependencies=[Depends(require_auth)])
+@api_router.get("/api/tasks/{run_id}/dag", dependencies=[Depends(require_run(any_perm="run:view:any", own_perm="run:view:own"))])
 def get_task_dag(run_id: str):
     if run_id in ACTIVE_OFFICE_RUNS:
         r = ACTIVE_OFFICE_RUNS[run_id]
@@ -388,7 +452,7 @@ def get_task_dag(run_id: str):
     return {"nodes": cells, "edges": []}
 
 
-@api_router.get("/api/tasks/{run_id}/result", dependencies=[Depends(require_auth)])
+@api_router.get("/api/tasks/{run_id}/result", dependencies=[Depends(require_run(any_perm="run:view:any", own_perm="run:view:own"))])
 def get_task_result(run_id: str):
     if run_id in ACTIVE_OFFICE_RUNS:
         r = ACTIVE_OFFICE_RUNS[run_id]
@@ -399,52 +463,65 @@ def get_task_result(run_id: str):
     return rec
 
 
-@api_router.get("/api/agents/{agent_id}", dependencies=[Depends(require_auth)])
-def get_agent_info(agent_id: str, run_id: str = ""):
-    runs = [ACTIVE_OFFICE_RUNS[run_id]] if run_id in ACTIVE_OFFICE_RUNS else list(ACTIVE_OFFICE_RUNS.values())
+@api_router.get("/api/agents/{agent_id}")
+def get_agent_info(agent_id: str, request: Request, run_id: str = "", user: AuthedUser = Depends(current_user)):
+    if run_id:
+        _check_optional_run_view(run_id, user, request)
+        runs = [ACTIVE_OFFICE_RUNS[run_id]] if run_id in ACTIVE_OFFICE_RUNS else []
+    else:
+        runs = [r for _rid, r in _visible_office_runs(user)]
     for r in reversed(runs):
         if agent_id in r.agents:
             return r.agents[agent_id]
     raise HTTPException(status_code=404, detail="Agent not found")
 
 
-@api_router.get("/api/agents/{agent_id}/outputs", dependencies=[Depends(require_auth)])
-def get_agent_outputs(agent_id: str, run_id: str = ""):
-    runs = [ACTIVE_OFFICE_RUNS[run_id]] if run_id in ACTIVE_OFFICE_RUNS else list(ACTIVE_OFFICE_RUNS.values())
+@api_router.get("/api/agents/{agent_id}/outputs")
+def get_agent_outputs(agent_id: str, request: Request, run_id: str = "", user: AuthedUser = Depends(current_user)):
+    if run_id:
+        _check_optional_run_view(run_id, user, request)
+        runs = [ACTIVE_OFFICE_RUNS[run_id]] if run_id in ACTIVE_OFFICE_RUNS else []
+    else:
+        runs = [r for _rid, r in _visible_office_runs(user)]
     for r in reversed(runs):
         if agent_id in r.agent_outputs:
             return r.agent_outputs[agent_id]
     return []
 
 
-@api_router.get("/api/blackboard", dependencies=[Depends(require_auth)])
-def get_blackboard(run_id: str = ""):
-    if run_id in ACTIVE_OFFICE_RUNS:
-        return ACTIVE_OFFICE_RUNS[run_id].blackboard_notes
+@api_router.get("/api/blackboard")
+def get_blackboard(request: Request, run_id: str = "", user: AuthedUser = Depends(current_user)):
     if run_id:
+        _check_optional_run_view(run_id, user, request)
+        if run_id in ACTIVE_OFFICE_RUNS:
+            return ACTIVE_OFFICE_RUNS[run_id].blackboard_notes
         return GLOBAL_REPO.get_facts(run_id)
     notes: List[Dict[str, Any]] = []
-    for r in ACTIVE_OFFICE_RUNS.values():
+    for _rid, r in _visible_office_runs(user):
         notes.extend(r.blackboard_notes)
     return notes
 
 
-@api_router.get("/api/metrics", dependencies=[Depends(require_auth)])
-def get_metrics(run_id: str = ""):
+@api_router.get("/api/metrics")
+def get_metrics(request: Request, run_id: str = "", user: AuthedUser = Depends(current_user)):
     base = {"llm_calls": 0, "tool_calls": 0, "tokens_in": 0, "tokens_out": 0}
-    if run_id and run_id in ACTIVE_OFFICE_RUNS:
-        base = dict(ACTIVE_OFFICE_RUNS[run_id].metrics)
+    if run_id:
+        _check_optional_run_view(run_id, user, request)
+        if run_id in ACTIVE_OFFICE_RUNS:
+            base = dict(ACTIVE_OFFICE_RUNS[run_id].metrics)
+    elif can(user, "ops:view"):
+        pass
     base["finops"] = get_finops_summary(GLOBAL_GATEWAY)
     return base
 
 
-@api_router.get("/api/finops", dependencies=[Depends(require_auth)])
-def get_finops():
+@api_router.get("/api/finops")
+def get_finops(_user: AuthedUser = Depends(require_perm("ops:view"))):
     return get_finops_summary(GLOBAL_GATEWAY)
 
 
-@api_router.get("/api/gateway/status", dependencies=[Depends(require_auth)])
-def get_gateway_status():
+@api_router.get("/api/gateway/status")
+def get_gateway_status(_user: AuthedUser = Depends(require_perm("ops:view"))):
     return {
         "gate": GLOBAL_GATEWAY.hub.gate_state(),
         "finops": get_finops_summary(GLOBAL_GATEWAY),
@@ -452,15 +529,20 @@ def get_gateway_status():
     }
 
 
-@api_router.post("/api/tasks", dependencies=[Depends(require_auth)])
-@api_router.post("/runs", dependencies=[Depends(require_auth)])
-@api_router.post("/api/runs", dependencies=[Depends(require_auth)])
-async def create_task(req: SwarmRunRequest):
+@api_router.post("/api/tasks")
+@api_router.post("/runs")
+@api_router.post("/api/runs")
+@limiter.limit("10/minute")
+async def create_task(
+    req: SwarmRunRequest,
+    request: Request,
+    user: AuthedUser = Depends(require_perm("run:create")),
+):
     global _LATEST_RUN_ID
-    if req.options and req.options.get("replace_active"):
+    if req.options and req.options.get("replace_active") and can(user, "run:control:any"):
         for prev_rid, t in list(ACTIVE_TASKS.items()):
             if not t.done():
-                await cancel_task(prev_rid)
+                await _cancel_task_internal(prev_rid)
     for prov in refresh_provider_env():
         GLOBAL_GATEWAY.clear_dead_provider(prov)
     run_id = f"run_{int(time.time() * 1000)}_{os.getpid() % 1000}"
@@ -480,6 +562,17 @@ async def create_task(req: SwarmRunRequest):
     auto_approve = req.options.get("auto_approve_plans", False) if req.options else False
     triage_override = req.options.get("triage_override") if req.options else None
 
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid,
+        role=user.role,
+        action="run.create",
+        outcome="ok",
+        resource=f"run:{run_id}",
+        run_id=run_id,
+        ip=_client_ip(request),
+        details={"mode": effective_mode, "workspace_mode": workspace_mode},
+    )
+
     if effective_mode == "office":
         GLOBAL_REPO.create_run(
             run_id=run_id,
@@ -488,6 +581,7 @@ async def create_task(req: SwarmRunRequest):
             privacy_mode=privacy,
             root_path=root,
             task_kind="build",
+            owner_uid=user.uid,
         )
         office_runner = OfficeRunner(
             run_id=run_id,
@@ -593,6 +687,7 @@ async def create_task(req: SwarmRunRequest):
         interactive=True,
         auto_approve_plans=auto_approve,
         data_class="R" if data_class == "R" else "P",
+        owner_uid=user.uid,
     )
     ACTIVE_RUNS[run_id] = controller
     controller.initialize(topic=req.goal)
@@ -616,8 +711,7 @@ async def create_task(req: SwarmRunRequest):
     return {"task_id": run_id, "run_id": run_id, "mode": effective_mode, "status": controller.state}
 
 
-@api_router.post("/api/tasks/{run_id}/cancel", dependencies=[Depends(require_auth)])
-async def cancel_task(run_id: str):
+async def _cancel_task_internal(run_id: str) -> None:
     if run_id in ACTIVE_RUNS:
         ctrl = ACTIVE_RUNS[run_id]
         ctrl.steer("cancel")
@@ -630,18 +724,47 @@ async def cancel_task(run_id: str):
     t = ACTIVE_TASKS.get(run_id)
     if t and not t.done():
         t.cancel()
+
+
+@api_router.post("/api/tasks/{run_id}/cancel")
+async def cancel_task(
+    run_id: str,
+    request: Request,
+    user: AuthedUser = Depends(require_run(any_perm="run:control:any", own_perm="run:control:own")),
+):
+    await _cancel_task_internal(run_id)
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="run.cancel",
+        outcome="ok", resource=f"run:{run_id}", run_id=run_id, ip=_client_ip(request),
+    )
     return {"ok": True, "run_id": run_id}
 
 
-@api_router.post("/api/tasks/cancel_all", dependencies=[Depends(require_auth)])
-async def cancel_all_tasks():
+@api_router.post("/api/tasks/cancel_all")
+async def cancel_all_tasks(
+    request: Request,
+    user: AuthedUser = Depends(require_perm("run:control:any")),
+):
     for rid in list(ACTIVE_TASKS.keys()):
-        await cancel_task(rid)
+        await _cancel_task_internal(rid)
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="run.cancel",
+        outcome="ok", resource="runs:all", ip=_client_ip(request),
+    )
     return {"ok": True}
 
 
-@api_router.post("/api/runs/{run_id}/directive", dependencies=[Depends(require_auth)])
-async def send_directive(run_id: str, req: DirectiveRequest):
+@api_router.post("/api/runs/{run_id}/directive")
+async def send_directive(
+    run_id: str,
+    req: DirectiveRequest,
+    request: Request,
+    user: AuthedUser = Depends(require_run(any_perm="run:control:any", own_perm="run:control:own")),
+):
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="run.steer",
+        outcome="ok", resource=f"run:{run_id}:directive", run_id=run_id, ip=_client_ip(request),
+    )
     sys_prompt = req.system or "You are Diya, engineering manager of RealGravity. Be concise and factual."
     try:
         resp = await GLOBAL_GATEWAY.call(
@@ -664,31 +787,67 @@ async def send_directive(run_id: str, req: DirectiveRequest):
         raise HTTPException(status_code=503, detail=f"Manager LLM unavailable: {exc}") from exc
 
 
-@api_router.get("/api/deliverables", dependencies=[Depends(require_auth)])
-def get_deliverables(dir: str = Query("")):
-    """Return real files from a scoped output directory under workspace_root (never fabricates files)."""
-    if not dir:
+@api_router.get("/api/deliverables")
+def get_deliverables(
+    request: Request,
+    run_id: str = Query(""),
+    dir: str = Query(""),
+    user: AuthedUser = Depends(current_user),
+):
+    """Return real files strictly under a scoped run/output directory (never follows symlinks or leaks secrets)."""
+    if run_id:
+        _check_optional_run_view(run_id, user, request)
+        if run_id in ACTIVE_OFFICE_RUNS:
+            target = ACTIVE_OFFICE_RUNS[run_id].output_dir.resolve()
+        else:
+            rec = GLOBAL_REPO.get_run(run_id)
+            root_str = str(rec.get("root_path") or "") if rec else ""
+            if not root_str:
+                return {"files": {}}
+            target = Path(root_str).resolve()
+    elif dir:
+        try:
+            target = resolve_in_root(
+                _SETTINGS.workspace_root,
+                dir,
+                mode="read",
+                context=f"deliverables:{user.uid}",
+            )
+        except PathViolation as v:
+            raise HTTPException(status_code=403, detail={"error": "sandbox_violation", "code": v.code})
+    else:
         return {"files": {}}
-    base = _SETTINGS.workspace_root.resolve()
-    target = Path(dir).resolve()
-    try:
-        target.relative_to(base)
-    except ValueError:
-        return {"files": {}}
+
     if not target.is_dir():
         return {"files": {}}
+
     files: Dict[str, str] = {}
-    skip_dirs = {".git", ".pytest_cache", "__pycache__", "node_modules", ".venv"}
-    for p in sorted(target.rglob("*")):
-        if any(part in skip_dirs for part in p.parts) or p.name == ".realgravity-init":
-            continue
-        if p.is_file() and p.stat().st_size <= 256_000:
-            rel = p.relative_to(target).as_posix()
-            files[rel] = p.read_text(encoding="utf-8", errors="replace")
+    skip_dirs = {".git", ".pytest_cache", "__pycache__", "node_modules", ".venv", ".ssh"}
+    for cur_root, dirnames, filenames in os.walk(target, followlinks=False):
+        dirnames[:] = [
+            d for d in sorted(dirnames)
+            if d not in skip_dirs and not (Path(cur_root) / d).is_symlink()
+        ]
+        for fname in sorted(filenames):
+            if fname == ".realgravity-init":
+                continue
+            fpath = Path(cur_root) / fname
+            if fpath.is_symlink():
+                continue
+            rel = fpath.relative_to(target).as_posix()
+            try:
+                safe_p = resolve_in_root(target, rel, mode="read", must_exist=True, context="deliverables")
+            except PathViolation:
+                continue
+            try:
+                if safe_p.stat().st_size <= 256_000:
+                    files[rel] = safe_p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
     return {"files": files}
 
 
-@api_router.get("/api/assurance/{run_id}", dependencies=[Depends(require_auth)])
+@api_router.get("/api/assurance/{run_id}", dependencies=[Depends(require_run(any_perm="run:view:any", own_perm="run:view:own"))])
 def get_assurance(run_id: str):
     rec = GLOBAL_REPO.get_assurance_case(run_id)
     if not rec:
@@ -696,7 +855,7 @@ def get_assurance(run_id: str):
     return rec
 
 
-@api_router.get("/api/swarm/{run_id}/admission", dependencies=[Depends(require_auth)])
+@api_router.get("/api/swarm/{run_id}/admission", dependencies=[Depends(require_run(any_perm="run:view:any", own_perm="run:view:own"))])
 def get_admission(run_id: str):
     ctrl = ACTIVE_RUNS.get(run_id)
     n = ctrl.n if ctrl else 10
@@ -705,14 +864,24 @@ def get_admission(run_id: str):
     return res.__dict__
 
 
-@api_router.post("/api/swarm/{run_id}/consent", dependencies=[Depends(require_auth)])
+@api_router.post("/api/swarm/{run_id}/consent", dependencies=[Depends(require_run(any_perm="run:control:any", own_perm="run:control:own"))])
 async def submit_consent(run_id: str, consent: ConsentRequest):
     emit_and_broadcast(run_id, "swarm.consent", {"run_id": run_id, "accepted": consent.accepted_providers})
     return {"status": "ok", "accepted": consent.accepted_providers}
 
 
-@api_router.post("/api/swarm/{run_id}/steer", dependencies=[Depends(require_auth)])
-async def steer_swarm(run_id: str, steer: SteerRequest):
+@api_router.post("/api/swarm/{run_id}/steer")
+async def steer_swarm(
+    run_id: str,
+    steer: SteerRequest,
+    request: Request,
+    user: AuthedUser = Depends(require_run(any_perm="run:control:any", own_perm="run:control:own")),
+):
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="run.steer",
+        outcome="ok", resource=f"run:{run_id}", run_id=run_id, ip=_client_ip(request),
+        details={"type": steer.type},
+    )
     if run_id in ACTIVE_OFFICE_RUNS:
         runner = ACTIVE_OFFICE_RUNS[run_id]
         if steer.type == "pause":
@@ -720,7 +889,7 @@ async def steer_swarm(run_id: str, steer: SteerRequest):
         elif steer.type == "resume":
             runner.resume()
         elif steer.type == "cancel":
-            await cancel_task(run_id)
+            await _cancel_task_internal(run_id)
         return {"status": "ok", "state": runner.state}
     ctrl = ACTIVE_RUNS.get(run_id)
     if not ctrl:
@@ -733,7 +902,7 @@ async def steer_swarm(run_id: str, steer: SteerRequest):
     return {"status": "ok", "state": ctrl.state}
 
 
-@api_router.get("/api/swarm/{run_id}/board", dependencies=[Depends(require_auth)])
+@api_router.get("/api/swarm/{run_id}/board", dependencies=[Depends(require_run(any_perm="run:view:any", own_perm="run:view:own"))])
 def get_board(run_id: str):
     ctrl = ACTIVE_RUNS.get(run_id)
     return {
@@ -745,13 +914,13 @@ def get_board(run_id: str):
     }
 
 
-@api_router.get("/api/swarm/{run_id}/egress", dependencies=[Depends(require_auth)])
+@api_router.get("/api/swarm/{run_id}/egress", dependencies=[Depends(require_run(any_perm="run:view:any", own_perm="run:view:own"))])
 def get_egress_audit(run_id: str):
     return {"run_id": run_id, "audits": GLOBAL_REPO.get_egress_audits(run_id)}
 
 
-@api_router.get("/api/providers/health", dependencies=[Depends(require_auth)])
-def get_providers_health():
+@api_router.get("/api/providers/health")
+def get_providers_health(_user: AuthedUser = Depends(require_perm("ops:view"))):
     buckets = [
         {
             "provider": b.provider,
@@ -766,8 +935,8 @@ def get_providers_health():
     return {"buckets": buckets}
 
 
-@api_router.post("/api/providers/profile", dependencies=[Depends(require_auth)])
-async def trigger_profile():
+@api_router.post("/api/providers/profile")
+async def trigger_profile(_user: AuthedUser = Depends(require_perm("ops:write"))):
     providers_cfg = yaml.safe_load((BRIDGE_ROOT / "config" / "providers.yaml").read_text(encoding="utf-8")) or {}
     profiler = CapacityProfiler(GLOBAL_CAPACITY_MAP)
 
@@ -804,14 +973,27 @@ async def trigger_profile():
     }
 
 
-@api_router.post("/api/swarm/{run_id}/frame/approve", dependencies=[Depends(require_auth)])
-async def approve_frame(run_id: str, app: FrameApproveRequest):
+@api_router.post("/api/swarm/{run_id}/frame/approve")
+async def approve_frame(
+    run_id: str,
+    app: FrameApproveRequest,
+    request: Request,
+    user: AuthedUser = Depends(require_run(any_perm="plan:approve")),
+):
     emit_and_broadcast(run_id, "swarm.frame", {"run_id": run_id, "approved": app.approved})
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="plan.approve",
+        outcome="ok", resource=f"run:{run_id}:frame", run_id=run_id, ip=_client_ip(request),
+    )
     return {"status": "ok", "approved": app.approved}
 
 
-@api_router.post("/api/runs/{run_id}/premortem/select", dependencies=[Depends(require_auth)])
-async def select_premortem(run_id: str, req: PremortemSelectRequest):
+@api_router.post("/api/runs/{run_id}/premortem/select")
+async def select_premortem(
+    run_id: str,
+    req: PremortemSelectRequest,
+    _user: AuthedUser = Depends(require_run(any_perm="plan:approve")),
+):
     ctrl = ACTIVE_RUNS.get(run_id)
     if ctrl and ctrl.phase_engine:
         ctrl.phase_engine.selected_premortem_failures = req.selections
@@ -824,17 +1006,37 @@ async def select_premortem(run_id: str, req: PremortemSelectRequest):
     return {"status": "ok"}
 
 
-@api_router.post("/api/runs/{run_id}/plan/approve", dependencies=[Depends(require_auth)])
-async def approve_plan(run_id: str, req: PlanApproveRequest):
+@api_router.post("/api/runs/{run_id}/plan/approve")
+async def approve_plan(
+    run_id: str,
+    req: PlanApproveRequest,
+    request: Request,
+    user: AuthedUser = Depends(require_run(any_perm="plan:approve")),
+):
     ctrl = ACTIVE_RUNS.get(run_id)
     if ctrl and hasattr(ctrl, "plan_approval_event"):
         ctrl.plan_approval_event.set()
     emit_and_broadcast(run_id, "plan.approved", {"run_id": run_id, "plan_version": 1, "approved": req.approved})
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="plan.approve",
+        outcome="ok", resource=f"run:{run_id}:plan", run_id=run_id, ip=_client_ip(request),
+        details={"approved": req.approved},
+    )
     return {"status": "ok"}
 
 
-@api_router.post("/api/runs/{run_id}/plan/edit", dependencies=[Depends(require_auth)])
-async def edit_plan(run_id: str, req: PlanEditRequest):
+@api_router.post("/api/runs/{run_id}/plan/edit")
+async def edit_plan(
+    run_id: str,
+    req: PlanEditRequest,
+    request: Request,
+    user: AuthedUser = Depends(require_run(any_perm="plan:approve")),
+):
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="plan.edit",
+        outcome="ok", resource=f"run:{run_id}:plan", run_id=run_id, ip=_client_ip(request),
+        details={"keys": sorted(str(k) for k in req.edits.keys())},
+    )
     if run_id in ACTIVE_OFFICE_RUNS:
         try:
             dag = ACTIVE_OFFICE_RUNS[run_id].edit_plan(req.edits)
@@ -846,8 +1048,17 @@ async def edit_plan(run_id: str, req: PlanEditRequest):
     return {"status": "ok"}
 
 
-@api_router.post("/api/runs/{run_id}/plan/replan", dependencies=[Depends(require_auth)])
-async def replan(run_id: str, req: PlanReplanRequest):
+@api_router.post("/api/runs/{run_id}/plan/replan")
+async def replan(
+    run_id: str,
+    req: PlanReplanRequest,
+    request: Request,
+    user: AuthedUser = Depends(require_run(any_perm="plan:approve")),
+):
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="plan.replan",
+        outcome="ok", resource=f"run:{run_id}:plan", run_id=run_id, ip=_client_ip(request),
+    )
     if run_id in ACTIVE_OFFICE_RUNS:
         dag = ACTIVE_OFFICE_RUNS[run_id].replan(req.feedback)
         return {"status": "ok", "dag": dag}
@@ -858,10 +1069,20 @@ async def replan(run_id: str, req: PlanReplanRequest):
     return {"status": "ok"}
 
 
-@api_router.post("/api/runs/{run_id}/control", dependencies=[Depends(require_auth)])
-def run_branch_control(run_id: str, payload: Dict[str, Any]):
+@api_router.post("/api/runs/{run_id}/control")
+def run_branch_control(
+    run_id: str,
+    payload: Dict[str, Any],
+    request: Request,
+    user: AuthedUser = Depends(require_run(any_perm="pr:merge")),
+):
     action = str(payload.get("action", ""))
     branch = str(payload.get("branch", ""))
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="pr.merge" if action == "merge_branch" else "run.steer",
+        outcome="ok", resource=f"run:{run_id}:{branch}", run_id=run_id, ip=_client_ip(request),
+        details={"action": action},
+    )
     if run_id in ACTIVE_OFFICE_RUNS and action in ("merge_branch", "discard_branch"):
         res = ACTIVE_OFFICE_RUNS[run_id].run_branch_control(action, branch)
         return {"status": "ok", **res}
@@ -876,7 +1097,7 @@ class OpenAIChatRequest(BaseModel):
     stream: bool = False
 
 
-@api_router.post("/v1/chat/completions", dependencies=[Depends(require_auth)])
+@api_router.post("/v1/chat/completions", dependencies=[Depends(require_service)])
 async def openai_chat_proxy(req: OpenAIChatRequest):
     """OpenAI-compatible proxy route (:8000/v1/chat/completions) routed through Gateway + EgressFirewall."""
     alias_or_model = req.model or "code"
@@ -917,7 +1138,7 @@ async def openai_chat_proxy(req: OpenAIChatRequest):
     }
 
 
-@api_router.get("/api/swarm/{run_id}/phase", dependencies=[Depends(require_auth)])
+@api_router.get("/api/swarm/{run_id}/phase", dependencies=[Depends(require_run(any_perm="run:view:any", own_perm="run:view:own"))])
 def get_phase_state(run_id: str):
     return {
         "run_id": run_id,
@@ -926,7 +1147,7 @@ def get_phase_state(run_id: str):
     }
 
 
-@api_router.get("/api/swarm/{run_id}/ideas", dependencies=[Depends(require_auth)])
+@api_router.get("/api/swarm/{run_id}/ideas", dependencies=[Depends(require_run(any_perm="run:view:any", own_perm="run:view:own"))])
 def get_ideas(run_id: str):
     return {
         "run_id": run_id,
@@ -957,15 +1178,25 @@ def resolve_permission_request(run_id: str, request_id: str, decision: Literal["
     return True
 
 
-@api_router.post("/api/runs/{run_id}/permission/respond", dependencies=[Depends(require_auth)])
-async def respond_permission_endpoint(run_id: str, req: PermissionRespondRequest):
+@api_router.post("/api/runs/{run_id}/permission/respond")
+async def respond_permission_endpoint(
+    run_id: str,
+    req: PermissionRespondRequest,
+    request: Request,
+    user: AuthedUser = Depends(require_run(any_perm="permission:respond")),
+):
     ok = resolve_permission_request(run_id, req.request_id, req.decision)
     if not ok:
         raise HTTPException(status_code=404, detail="Permission request not found")
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="permission.respond",
+        outcome="ok", resource=f"perm:{req.request_id}", run_id=run_id, ip=_client_ip(request),
+        details={"decision": req.decision},
+    )
     return {"status": "ok", "request_id": req.request_id, "decision": req.decision}
 
 
-@api_router.post("/internal/permission")
+@api_router.post("/internal/permission", dependencies=[Depends(require_service)])
 async def internal_permission_hook(body: Dict[str, Any]):
     action = str(body.get("action", "tool"))
     resource = str(body.get("resource") or body.get("command") or "")
@@ -1014,7 +1245,7 @@ async def internal_permission_hook(body: Dict[str, Any]):
     return {"request_id": request_id, "decision": decision}
 
 
-@api_router.post("/internal/compaction")
+@api_router.post("/internal/compaction", dependencies=[Depends(require_service)])
 async def internal_compaction_hook(body: Dict[str, Any]):
     run_id = str(body.get("run_id") or next(iter(ACTIVE_OFFICE_RUNS.keys()), None) or next(iter(ACTIVE_RUNS.keys()), None) or "internal")
     agent_id = str(body.get("agent_id") or "W0")
@@ -1036,7 +1267,7 @@ async def internal_compaction_hook(body: Dict[str, Any]):
     return {"ok": True, "run_id": run_id}
 
 
-@api_router.post("/internal/tool")
+@api_router.post("/internal/tool", dependencies=[Depends(require_service)])
 async def internal_tool_hook(body: Dict[str, Any]):
     run_id = str(body.get("run_id") or next(iter(ACTIVE_OFFICE_RUNS.keys()), None) or next(iter(ACTIVE_RUNS.keys()), None) or "internal")
     agent_id = str(body.get("agent_id") or "W0")
@@ -1052,7 +1283,7 @@ async def internal_tool_hook(body: Dict[str, Any]):
     return {"ok": True, "run_id": run_id}
 
 
-@api_router.get("/api/runs/{run_id}/events", dependencies=[Depends(require_auth)])
+@api_router.get("/api/runs/{run_id}/events", dependencies=[Depends(require_run(any_perm="run:view:any", own_perm="run:view:own"))])
 def get_run_events(run_id: str, since_seq: int = 0, limit: int = 100):
     events = GLOBAL_REPO.get_events(run_id=run_id, since_seq=since_seq, limit=limit)
     next_seq = events[-1]["seq"] if events else since_seq
@@ -1066,14 +1297,46 @@ async def websocket_events(
     since_seq: int = 0,
     token: Optional[str] = None,
 ):
-    expected = _expected_token()
     auth_hdr = websocket.headers.get("authorization", "")
     supplied = token or (auth_hdr[len("Bearer "):].strip() if auth_hdr.startswith("Bearer ") else "")
-    if not supplied or not hmac.compare_digest(supplied, expected):
+    client_ip = websocket.client.host if websocket.client else None
+    if not supplied:
+        GLOBAL_AUDIT.append(
+            actor_uid="anonymous", role="anonymous", action="auth.denied",
+            outcome="denied", resource="/ws/events", run_id=run_id, ip=client_ip,
+            details={"reason": "ws_missing_token"},
+        )
+        await websocket.close(code=4401)
+        return
+    try:
+        verifier_factory = websocket.app.dependency_overrides.get(get_verifier, get_verifier)
+        verifier = verifier_factory()
+        claims = await verifier.verify(supplied)
+        ws_user = provision_or_load(GLOBAL_REPO, claims, settings=_SETTINGS)
+    except (AuthError, HTTPException):
+        GLOBAL_AUDIT.append(
+            actor_uid="anonymous", role="anonymous", action="auth.denied",
+            outcome="denied", resource="/ws/events", run_id=run_id, ip=client_ip,
+            details={"reason": "ws_invalid_token"},
+        )
         await websocket.close(code=4401)
         return
     if not run_id:
         await websocket.close(code=4400)
+        return
+
+    run_rec = GLOBAL_REPO.get_run(run_id)
+    if not run_rec:
+        await websocket.close(code=4403)
+        return
+    has_access = can(ws_user, "run:view:any") or (can(ws_user, "run:view:own") and run_rec.get("owner_uid") == ws_user.uid)
+    if not has_access:
+        GLOBAL_AUDIT.append(
+            actor_uid=ws_user.uid, role=ws_user.role, action="authz.denied",
+            outcome="denied", resource="/ws/events", run_id=run_id, ip=client_ip,
+            details={"required": "run:view:any", "own_perm": "run:view:own", "role": ws_user.role},
+        )
+        await websocket.close(code=4403)
         return
 
     await websocket.accept()
@@ -1123,14 +1386,40 @@ async def websocket_events(
             if not isinstance(cmd, dict):
                 continue
             if cmd.get("type") == "run.control":
+                if not can(ws_user, "pr:merge"):
+                    GLOBAL_AUDIT.append(
+                        actor_uid=ws_user.uid, role=ws_user.role, action="authz.denied",
+                        outcome="denied", resource="ws:run.control", run_id=run_id, ip=client_ip,
+                        details={"required": "pr:merge", "role": ws_user.role},
+                    )
+                    await websocket.send_json({"type": "error", "code": 403, "required": "pr:merge", "role": ws_user.role})
+                    continue
                 runner = ACTIVE_OFFICE_RUNS.get(run_id)
                 if runner is not None:
                     runner.run_branch_control(str(cmd.get("action", "")), str(cmd.get("branch", "")))
+                GLOBAL_AUDIT.append(
+                    actor_uid=ws_user.uid, role=ws_user.role, action="pr.merge",
+                    outcome="ok", resource="ws:run.control", run_id=run_id, ip=client_ip,
+                    details={"action": str(cmd.get("action", ""))},
+                )
             elif cmd.get("type") == "permission.respond":
+                if not can(ws_user, "permission:respond"):
+                    GLOBAL_AUDIT.append(
+                        actor_uid=ws_user.uid, role=ws_user.role, action="authz.denied",
+                        outcome="denied", resource="ws:permission.respond", run_id=run_id, ip=client_ip,
+                        details={"required": "permission:respond", "role": ws_user.role},
+                    )
+                    await websocket.send_json({"type": "error", "code": 403, "required": "permission:respond", "role": ws_user.role})
+                    continue
                 req_id = str(cmd.get("request_id") or "")
                 decision = str(cmd.get("decision") or "reject")
                 if decision in ("once", "always", "reject"):
                     resolve_permission_request(run_id, req_id, decision)  # type: ignore[arg-type]
+                    GLOBAL_AUDIT.append(
+                        actor_uid=ws_user.uid, role=ws_user.role, action="permission.respond",
+                        outcome="ok", resource=f"perm:{req_id}", run_id=run_id, ip=client_ip,
+                        details={"decision": decision},
+                    )
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
@@ -1141,20 +1430,26 @@ async def websocket_events(
             await asyncio.gather(sender_task, return_exceptions=True)
 
 # ---- WP-18 / WP-19 / WP-22: Internal Plugin Hooks, Policy & FinOps Telemetry ----
-@api_router.get("/api/telemetry", dependencies=[Depends(require_auth)])
-def get_telemetry():
+@api_router.get("/api/telemetry")
+def get_telemetry(_user: AuthedUser = Depends(require_perm("ops:view"))):
     return GLOBAL_TELEMETRY.summary()
 
 
-@api_router.post("/api/telemetry/budget", dependencies=[Depends(require_auth)])
-def set_telemetry_budget(payload: Dict[str, Any]):
+@api_router.post("/api/telemetry/budget")
+def set_telemetry_budget(
+    payload: Dict[str, Any],
+    _user: AuthedUser = Depends(require_perm("ops:write")),
+):
     cap = float(payload.get("budget_cap_usd", GLOBAL_TELEMETRY.budget_cap_usd))
     GLOBAL_TELEMETRY.budget_cap_usd = max(0.01, cap)
     return GLOBAL_TELEMETRY.summary()
 
 
-@api_router.post("/api/policy/evaluate", dependencies=[Depends(require_auth)])
-def evaluate_policy(payload: Dict[str, Any]):
+@api_router.post("/api/policy/evaluate")
+def evaluate_policy(
+    payload: Dict[str, Any],
+    _user: AuthedUser = Depends(require_perm("ops:view")),
+):
     dec = GLOBAL_POLICY_ENGINE.evaluate(
         action=str(payload.get("action", "")),
         resource=str(payload.get("resource", "")),
@@ -1165,14 +1460,24 @@ def evaluate_policy(payload: Dict[str, Any]):
     return {"effect": dec.effect, "rule_id": dec.rule_id, "reason": dec.reason, "matched_rules": dec.matched_rules}
 
 
-@api_router.post("/api/runs/{run_id}/permission", dependencies=[Depends(require_auth)])
-async def resolve_permission_rest(run_id: str, payload: Dict[str, Any]):
+@api_router.post("/api/runs/{run_id}/permission")
+async def resolve_permission_rest(
+    run_id: str,
+    payload: Dict[str, Any],
+    request: Request,
+    user: AuthedUser = Depends(require_run(any_perm="permission:respond")),
+):
     req_id = str(payload.get("request_id", ""))
     decision = str(payload.get("decision", "reject"))
     if decision not in ("once", "always", "reject"):
         raise HTTPException(status_code=400, detail="Invalid permission decision")
     if not resolve_permission_request(run_id, req_id, decision):
         raise HTTPException(status_code=404, detail="Permission request not found")
+    GLOBAL_AUDIT.append(
+        actor_uid=user.uid, role=user.role, action="permission.respond",
+        outcome="ok", resource=f"perm:{req_id}", run_id=run_id, ip=_client_ip(request),
+        details={"decision": decision},
+    )
     return {"ok": True, "request_id": req_id, "decision": decision}
 
 
@@ -1183,7 +1488,7 @@ def _active_hook_run_id(payload: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-@api_router.post("/internal/audit")
+@api_router.post("/internal/audit", dependencies=[Depends(require_service)])
 async def internal_audit_hook(payload: Dict[str, Any]):
     rid = _active_hook_run_id(payload)
     agent_id = str(payload.get("agent_id", "W_backend_0"))
@@ -1199,7 +1504,7 @@ async def internal_audit_hook(payload: Dict[str, Any]):
     return {"ok": True, "recorded": len(rows)}
 
 
-@api_router.post("/internal/context")
+@api_router.post("/internal/context", dependencies=[Depends(require_service)])
 async def internal_context_hook(payload: Dict[str, Any]):
     rid = _active_hook_run_id(payload)
     agent_id = str(payload.get("agent_id", "W_backend_0"))

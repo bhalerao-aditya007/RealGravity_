@@ -19,6 +19,9 @@ SECRET_PATTERNS = [
     (re.compile(r"AIza[0-9A-Za-z_\-]{30,}", re.ASCII), "<GOOGLE_KEY_REDACTED>"),
     (re.compile(r"csk-[a-zA-Z0-9_\-]{20,}", re.IGNORECASE), "<CEREBRAS_KEY_REDACTED>"),
     (re.compile(r"AKIA[0-9A-Z]{16}", re.ASCII), "<AWS_KEY_REDACTED>"),
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), "<GITHUB_SECRET_REDACTED>"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), "<GITHUB_SECRET_REDACTED>"),
+    (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), "<JWT_SECRET_REDACTED>"),
     (
         re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[^-]+-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.DOTALL),
         "<PRIVATE_KEY_REDACTED>",

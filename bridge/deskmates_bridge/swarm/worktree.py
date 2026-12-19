@@ -10,7 +10,8 @@ import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
-from .planner import assert_path_in_scope
+from ..security.sandbox import PathViolation, safe_write_text
+from .planner import PathGuardViolation, assert_path_in_scope
 
 
 class AuditLogTailer:
@@ -174,9 +175,10 @@ class GitWorktreeManager:
         written: List[str] = []
         for rel_path, content in files.items():
             clean_rel = str(rel_path).lstrip("/\\")
-            dest = assert_path_in_scope(base, clean_rel)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(content, encoding="utf-8")
+            try:
+                safe_write_text(base, clean_rel, content, context="worktree")
+            except PathViolation as v:
+                raise PathGuardViolation(str(v)) from v
             written.append(clean_rel)
         return written
 

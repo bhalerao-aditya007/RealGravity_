@@ -162,7 +162,9 @@ class SwarmController:
         max_context_chars: int = 48000,
         homog_family: Optional[str] = None,
         seat_models: Optional[List[str]] = None,
+        owner_uid: Optional[str] = None,
     ) -> None:
+        self.owner_uid = owner_uid
         self.run_id = run_id
         self.requested_n = n
         self.n = n
@@ -324,6 +326,7 @@ class SwarmController:
             supervisor_policy=self.config.swarm.supervisor.policy,
             task_kind=self.task_kind,
             budget={"run_tokens": self.config.swarm.budgets.run_tokens},
+            owner_uid=self.owner_uid,
         )
         self.events.emit(
             "swarm.run_started",
@@ -1111,7 +1114,7 @@ class SwarmController:
 
         self.set_state("INTEGRATING")
         applied_files: List[str] = []
-        if (self.workspace_mode == "live_repo" or self.auto_apply) and verified_cells > 0:
+        if (self.workspace_mode in ("live_repo", "pr") or self.auto_apply) and verified_cells > 0:
             wt_mgr = GitWorktreeManager(self.root_path, self.run_id)
             if wt_mgr.is_git_repo:
                 ckpt = wt_mgr.setup_run_branch()
@@ -1125,7 +1128,14 @@ class SwarmController:
                 if files_list and code_src:
                     verified_map[str(files_list[0])] = code_src
             if verified_map:
-                applied_files = wt_mgr.write_verified_files(verified_map, self.root_path)
+                if self.workspace_mode == "pr" and wt_mgr.is_git_repo:
+                    wt = wt_mgr.create_worker_worktree("W_integrator")
+                    applied_files = wt_mgr.write_verified_files(verified_map, wt)
+                    wt_mgr.commit_worker_changes("W_integrator", f"swarm({self.run_id}): verified patches")
+                    wt_mgr.merge_worker_worktree("W_integrator")
+                    wt_mgr.cleanup()
+                else:
+                    applied_files = wt_mgr.write_verified_files(verified_map, self.root_path)
                 for rel in applied_files:
                     self.events.emit("file.edit", {"agent_id": "M0", "path": rel, "line_ranges": [[1, len(verified_map[rel].splitlines())]]})
 

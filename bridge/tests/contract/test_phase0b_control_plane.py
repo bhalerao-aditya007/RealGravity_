@@ -22,22 +22,33 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA = json.loads((REPO_ROOT / "schema" / "events.schema.json").read_text(encoding="utf-8"))
 
 
-def test_bearer_auth_and_per_run_ws_replay_and_schema(tmp_path, monkeypatch):
+def test_bearer_auth_and_per_run_ws_replay_and_schema(tmp_path, monkeypatch, make_auth_headers):
+    from deskmates_bridge.security import deps as sec_deps
+    from deskmates_bridge.security.audit import AuditChain
+
     db_path = tmp_path / "test_wal.db"
     test_repo = SwarmRepository(db_path)
     monkeypatch.setattr(swarm_api, "GLOBAL_REPO", test_repo)
+    monkeypatch.setattr(sec_deps, "_DEFAULT_REPO", test_repo)
+    monkeypatch.setattr(sec_deps, "_DEFAULT_AUDIT", AuditChain(test_repo))
     monkeypatch.setenv("BRIDGE_TOKEN", "test-secret-token")
+
+    admin_hdr = make_auth_headers("admin", uid="ws-replay-admin")
+    ws_tok = "test:ws-replay-admin:ws-replay-admin@t.dev:true"
 
     client = TestClient(app)
 
     # 1. Public health succeeds without auth
     assert client.get("/api/health").status_code == 200
 
-    # 2. Protected routes reject missing/invalid token (S10)
+    # 2. Protected routes reject missing/invalid token & BRIDGE_TOKEN (S10, MC-3)
     assert client.get("/api/runs").status_code == 401
     assert client.get("/api/runs", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/api/runs", headers={"Authorization": "Bearer test-secret-token"}).status_code == 401
 
-    # 3. Seed events for two separate runs before WS connects (C2)
+    # 3. Seed runs & events for two separate runs before WS connects (C2)
+    test_repo.create_run("run_alpha", "swarm", 10, "free_with_redaction", ".")
+    test_repo.create_run("run_beta", "swarm", 10, "free_with_redaction", ".")
     swarm_api.emit_and_broadcast("run_alpha", "task.created", {"goal": "Alpha goal"})
     swarm_api.emit_and_broadcast("run_alpha", "swarm.started", {"size": 10, "topic": "Alpha", "moderator_id": "M0"})
     swarm_api.emit_and_broadcast("run_beta", "task.created", {"goal": "Beta secret goal"})
@@ -50,7 +61,7 @@ def test_bearer_auth_and_per_run_ws_replay_and_schema(tmp_path, monkeypatch):
 
     # 5. Connect with since_seq=1 -> receives seq 2 and 3 ONLY for run_alpha (zero gaps, zero dupes, no run_beta leak)
     received = []
-    with client.websocket_connect("/ws/events?run_id=run_alpha&since_seq=1&token=test-secret-token") as ws:
+    with client.websocket_connect(f"/ws/events?run_id=run_alpha&since_seq=1&token={ws_tok}") as ws:
         received.append(ws.receive_json())
         received.append(ws.receive_json())
 
@@ -62,7 +73,7 @@ def test_bearer_auth_and_per_run_ws_replay_and_schema(tmp_path, monkeypatch):
     # 6. HTTP events endpoint agrees
     r = client.get(
         "/api/runs/run_alpha/events?since_seq=0",
-        headers={"Authorization": "Bearer test-secret-token"},
+        headers=admin_hdr,
     )
     assert r.status_code == 200
     body = r.json()

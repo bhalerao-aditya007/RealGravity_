@@ -1,5 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '@/state/store';
+import { apiFetch } from '@/auth/apiFetch';
+import { useAuthStore } from '@/auth/authStore';
 import { OfficeCanvas } from '@/three/OfficeCanvas';
 import { Toolbar } from './Toolbar';
 import { LeftPanel } from './LeftPanel';
@@ -11,6 +13,8 @@ import { SettingsModal } from './SettingsModal';
 import { Minimap } from './Minimap';
 import { TriageBanner } from './TriageBanner';
 import { PermissionPanel } from './PermissionPanel';
+import { PrCiPanel } from './PrCiPanel';
+import { AdminPanel } from './AdminPanel';
 import { HttpClient } from '@/api/client';
 import { director } from '@/sim/director';
 import { cameraCtl } from '@/three/cameraCtl';
@@ -30,6 +34,10 @@ export function Workspace() {
   const runId = useStore((s) => (s as any).currentRunId ?? s.runEvents[0]?.run_id ?? 'local');
   const premortem = useStore((s) => s.premortem);
   const planReview = useStore((s) => s.planReview);
+  const authRole = useAuthStore((s) => s.role);
+  const logout = useAuthStore((s) => s.logout);
+  const [prOpen, setPrOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -42,10 +50,9 @@ export function Workspace() {
           if ((s as any).pauseState !== 'pausing' && (s as any).pauseState !== 'resuming') {
             useStore.setState({ pauseState: isPaused ? 'resuming' : 'pausing' } as any);
             if ((s as any).runId) {
-              fetch(`/api/runs/${(s as any).runId}/steer`, {
+              apiFetch(`/api/runs/${(s as any).runId}/steer`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: isPaused ? 'resume' : 'pause' }),
+                body: JSON.stringify({ type: isPaused ? 'resume' : 'pause' }),
               }).then(() => {
                 useStore.setState({ pauseState: isPaused ? 'playing' : 'paused', paused: !isPaused } as any);
               }).catch(() => {
@@ -79,12 +86,48 @@ export function Workspace() {
           {appMode !== 'swarm' && <TriageBanner />}
           <PermissionPanel />
           {!drawerOpen && (
-            <button
-              onClick={() => useStore.setState({ drawerOpen: true, inspectorOpen: false })}
-              className="absolute top-4 right-4 z-20 rounded-xl px-3 py-2 text-xs font-heading text-white shadow-md flex items-center gap-1.5"
-              style={{ background: 'var(--accent)' }}>
-              <Icon d={appMode === 'swarm' ? I.users : I.chart} size={13} /> {appMode === 'swarm' ? 'Swarm Panel' : 'Compute & Cost'}
-            </button>
+            <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
+              <span className="rounded-xl px-2.5 py-2 text-[10px] font-heading uppercase bg-white/90 border border-ink/15 text-ink shadow-sm">
+                {authRole ?? 'anon'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPrOpen((v) => !v)}
+                className="rounded-xl px-3 py-2 text-xs font-heading bg-white/90 border border-ink/15 text-ink shadow-sm hover:bg-white"
+              >
+                PR / CI
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminOpen((v) => !v)}
+                className="rounded-xl px-3 py-2 text-xs font-heading bg-white/90 border border-ink/15 text-ink shadow-sm hover:bg-white"
+              >
+                Admin
+              </button>
+              <button
+                type="button"
+                onClick={() => logout()}
+                className="rounded-xl px-2.5 py-2 text-xs font-heading bg-white/90 border border-ink/15 text-ink/70 shadow-sm hover:bg-white"
+              >
+                Sign out
+              </button>
+              <button
+                onClick={() => useStore.setState({ drawerOpen: true, inspectorOpen: false })}
+                className="rounded-xl px-3 py-2 text-xs font-heading text-white shadow-md flex items-center gap-1.5"
+                style={{ background: 'var(--accent)' }}>
+                <Icon d={appMode === 'swarm' ? I.users : I.chart} size={13} /> {appMode === 'swarm' ? 'Swarm Panel' : 'Compute & Cost'}
+              </button>
+            </div>
+          )}
+          {prOpen && (
+            <div className="absolute top-16 right-4 z-30 w-96">
+              <PrCiPanel runId={runId} onClose={() => setPrOpen(false)} />
+            </div>
+          )}
+          {adminOpen && (
+            <div className="absolute top-16 right-4 z-30 w-[560px] max-w-[92vw]">
+              <AdminPanel onClose={() => setAdminOpen(false)} />
+            </div>
           )}
           <Inspector />
           {appMode === 'swarm' ? <SwarmPanel /> : <ComputeDrawer />}

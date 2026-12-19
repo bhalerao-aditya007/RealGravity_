@@ -9,6 +9,8 @@ protected_paths:
   - "*.key"
   - ".git/**"
   - "**/.git/**"
+  - ".github/**"
+  - "**/.github/**"
   - "backend/hosted-allowed.txt"
 
 rules:
@@ -17,6 +19,12 @@ rules:
     actions: ["write", "edit", "patch", "delete", "read"]
     resources: [".env", ".env.*", "*.pem", "*.key", ".git/**"]
     reason: "Access to credential or git internal files is prohibited by policy."
+
+  - id: forbid-github-workflow-writes
+    effect: forbid
+    actions: ["write", "edit", "patch", "delete"]
+    resources: [".github/**", "**/.github/**"]
+    reason: "Modifying GitHub workflows or CI definitions is prohibited by policy."
 
   - id: forbid-destructive-shell
     effect: forbid

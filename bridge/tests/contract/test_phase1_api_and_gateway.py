@@ -70,11 +70,17 @@ async def test_gateway_learns_headers_and_emits_by_provider():
     assert "by_provider" in gs and "groq" in gs["by_provider"]
 
 
-def test_control_plane_endpoints_dag_edit_and_v1_proxy(tmp_path, monkeypatch):
+def test_control_plane_endpoints_dag_edit_and_v1_proxy(tmp_path, monkeypatch, make_auth_headers):
+    from deskmates_bridge.security import deps as sec_deps
+    from deskmates_bridge.security.audit import AuditChain
+
     monkeypatch.setenv("BRIDGE_TOKEN", "p1-token")
     monkeypatch.setenv("REALGRAVITY_OUTPUT_DIR", str(tmp_path))
     repo = SwarmRepository(tmp_path / "p1.db")
+    repo.create_run("run_p1", "office", 1, "free_with_redaction", str(tmp_path))
     monkeypatch.setattr(swarm_api, "GLOBAL_REPO", repo)
+    monkeypatch.setattr(sec_deps, "_DEFAULT_REPO", repo)
+    monkeypatch.setattr(sec_deps, "_DEFAULT_AUDIT", AuditChain(repo))
 
     runner = OfficeRunner("run_p1", "Build REST API with auth and tests", None, lambda r, t, p, **kw: repo.append_event(r, t, p, **kw))
     runner.nodes = [
@@ -93,7 +99,8 @@ def test_control_plane_endpoints_dag_edit_and_v1_proxy(tmp_path, monkeypatch):
     monkeypatch.setattr(swarm_api.GLOBAL_GATEWAY, "call", fake_gw_call)
 
     client = TestClient(app)
-    hdr = {"Authorization": "Bearer p1-token"}
+    hdr = make_auth_headers("admin", uid="p1-admin")
+    svc_hdr = {"Authorization": "Bearer p1-token"}
 
     assert client.get("/api/org?run_id=run_p1", headers=hdr).json()["agents"][0]["id"] == "M0"
     assert client.get("/api/tasks/run_p1", headers=hdr).json()["run_id"] == "run_p1"
@@ -132,11 +139,11 @@ def test_control_plane_endpoints_dag_edit_and_v1_proxy(tmp_path, monkeypatch):
     assert controller.root_path == tmp_path
 
     # OpenAI-compatible /v1/chat/completions proxy (non-stream & SSE stream)
-    v1 = client.post("/v1/chat/completions", headers=hdr, json={"model": "code", "messages": [{"role": "user", "content": "hi"}]})
+    v1 = client.post("/v1/chat/completions", headers=svc_hdr, json={"model": "code", "messages": [{"role": "user", "content": "hi"}]})
     assert v1.status_code == 200
     assert v1.json()["choices"][0]["message"]["content"] == "proxy-reply"
 
-    v1s = client.post("/v1/chat/completions", headers=hdr, json={"model": "code", "messages": [{"role": "user", "content": "hi"}], "stream": True})
+    v1s = client.post("/v1/chat/completions", headers=svc_hdr, json={"model": "code", "messages": [{"role": "user", "content": "hi"}], "stream": True})
     assert v1s.status_code == 200
     assert "chat.completion.chunk" in v1s.text
 

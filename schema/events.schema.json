@@ -82,6 +82,12 @@
         "swarm.consent",
         "swarm.report_ready",
         "assurance.case_ready",
+        "github.pr_opened",
+        "ci.started",
+        "ci.completed",
+        "ci.fix_round",
+        "github.rate_limited",
+        "pr.merged",
         "protocol_violation"
       ]
     },

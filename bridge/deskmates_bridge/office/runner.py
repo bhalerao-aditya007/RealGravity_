@@ -261,10 +261,10 @@ def compute_triage_plan(
         intensity = "standard"
 
     selected_dept_ids: List[str] = []
-    if has_ui:
-        selected_dept_ids.append("frontend")
     if has_api or not (has_ui or has_research or has_docs or has_data):
         selected_dept_ids.append("backend")
+    if has_ui:
+        selected_dept_ids.append("frontend")
     if has_research:
         selected_dept_ids.append("research")
     if has_data:
@@ -1282,7 +1282,7 @@ class OfficeRunner:
                     "<complete file content>\n"
                     "=== END FILE ===\n"
                     "Engineering rules: stay strictly faithful to the exact goal domain (do NOT invent unrelated login/auth endpoints unless requested, while implementing every explicit entity, transition rule, and filter named in the goal); "
-                    "validate enum/priority/status fields explicitly via Pydantic `Literal` or 400/422 validation errors (and enforce valid state transitions when transitions are requested); "
+                    "validate enum/priority/status fields explicitly via Pydantic `Literal` or 400/422 validation errors (and use Pydantic v2 `Field(pattern=...)`, NEVER removed v1 `regex=...`; enforce valid state transitions when transitions are requested); "
                     f"{layout_rule}"
                     "no truncation, no placeholders or TODOs; "
                     f"{auth_rule}"
@@ -1531,13 +1531,30 @@ class OfficeRunner:
                     validation_ok = True
                     break
 
+                def _compact_err(text: str, limit: int = 1600) -> str:
+                    raw = (text or "").strip()
+                    if len(raw) <= limit:
+                        return raw
+                    key_lines = [
+                        ln for ln in raw.splitlines()
+                        if ln.startswith(("E ", "ERROR", "FAILED", "SyntaxError", "ImportError", "ModuleNotFoundError"))
+                        or "short test summary info" in ln
+                    ]
+                    if key_lines:
+                        joined = "\n".join(key_lines[:40])
+                        if len(joined) <= limit:
+                            return joined + "\n---\n" + raw[-(limit - len(joined) - 5):]
+                        return joined[:limit]
+                    return raw[: limit // 3] + "\n...\n" + raw[-(limit - (limit // 3) - 5):]
+
                 t2_done = False
                 reasons = [r for r in (local_err, None if qa_ok else qa_reason) if r]
                 failure_reason = " | ".join(reasons) or "Validation failed"
+                ui_reason = _compact_err(failure_reason, 600)
                 self.emit(
                     self.run_id,
                     "validation.failed",
-                    {"task_id": "T2", "validator": "qa_review", "reason": failure_reason[:240]},
+                    {"task_id": "T2", "validator": "qa_review", "reason": ui_reason},
                     agent_id=qa_worker_id,
                     task_id="T2",
                 )
@@ -1566,21 +1583,6 @@ class OfficeRunner:
                 )
                 only_tests_need_rework = app_clean_now and not app_truncated and (not valid_tests_now or is_test_mismatch)
                 test_feedback = (local_err or failure_reason)[:800] if only_tests_need_rework else ""
-                def _compact_err(text: str, limit: int = 1600) -> str:
-                    raw = (text or "").strip()
-                    if len(raw) <= limit:
-                        return raw
-                    key_lines = [
-                        ln for ln in raw.splitlines()
-                        if ln.startswith(("E ", "ERROR", "FAILED", "SyntaxError", "ImportError", "ModuleNotFoundError"))
-                        or "short test summary info" in ln
-                    ]
-                    if key_lines:
-                        joined = "\n".join(key_lines[:40])
-                        if len(joined) <= limit:
-                            return joined + "\n---\n" + raw[-(limit - len(joined) - 5):]
-                        return joined[:limit]
-                    return raw[: limit // 3] + "\n...\n" + raw[-(limit - (limit // 3) - 5):]
 
                 if attempt < self.max_rework:
                     rework_tid = "T2" if only_tests_need_rework else "T1"
@@ -1592,7 +1594,7 @@ class OfficeRunner:
                     self.emit(
                         self.run_id,
                         "task.rework",
-                        {"task_id": rework_tid, "reason": failure_reason[:240]},
+                        {"task_id": rework_tid, "reason": ui_reason},
                         agent_id="M0",
                         task_id=rework_tid,
                     )

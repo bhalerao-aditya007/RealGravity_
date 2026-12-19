@@ -1402,19 +1402,23 @@ class OfficeRunner:
                         (self.output_dir / stale_test).unlink(missing_ok=True)
                     parse_errors = [err for err in parse_errors if "test_" not in err and "_test.py" not in err]
                     retry_hint = f"\nPrevious test attempt failed:\n{test_feedback}\nFix this and keep the file shorter.\n" if test_feedback else ""
+                    req_match = re.search(r"(?:tests/)?test_[a-zA-Z0-9_]+\.py", self.goal or "")
+                    target_test_path = req_match.group(0) if req_match else "tests/test_app.py"
+                    if "/" not in target_test_path:
+                        target_test_path = f"tests/{target_test_path}"
                     test_out = await self._call_llm(
                         "qa",
                         qa_worker_id,
                         "qa",
-                        f'Write a concise, complete `pytest` behavioral test suite in `tests/test_app.py` for goal: "{self.goal}".{retry_hint}\n'
-                        "Keep `tests/test_app.py` compact (4-6 focused tests, ~50-100 lines max) so it NEVER truncates; always end with `=== END FILE ===`.\n"
+                        f'Write a concise, complete `pytest` behavioral test suite in `{target_test_path}` for goal: "{self.goal}".{retry_hint}\n'
+                        f"Keep `{target_test_path}` compact (4-6 focused tests, ~50-100 lines max) so it NEVER truncates; always end with `=== END FILE ===`.\n"
                         "ALWAYS use synchronous `from fastapi.testclient import TestClient` (`client = TestClient(app)`) for FastAPI apps (NEVER `httpx.AsyncClient(app=app)`); "
                         "NEVER call `time.sleep()` > 1s; NEVER call `os.remove()` on a sqlite file inside fixtures (it causes Windows WinError 32 file-lock errors) — instead use `tmp_path / 'test.db'` or clean tables via SQL `DELETE`; "
                         "for stateful APIs verify create -> read -> update/toggle -> delete; "
                         "if HTML/JS is served, verify controls and JS fetch payload keys match backend routes; isolate sqlite via `tmp_path`/`monkeypatch`.\n"
-                        "Output ONLY `=== FILE: tests/test_app.py ===` ... `=== END FILE ===`.\n\n"
+                        f"Output ONLY `=== FILE: {target_test_path} ===` ... `=== END FILE ===`.\n\n"
                         f"Application files:\n{self._format_files_for_review(6000)}",
-                        "You are Nisha, QA automation engineer. Output complete, concise pytest tests using `=== FILE: tests/test_app.py ===` and `=== END FILE ===`.",
+                        f"You are Nisha, QA automation engineer. Output complete, concise pytest tests using `=== FILE: {target_test_path} ===` and `=== END FILE ===`.",
                         max_tokens=3600,
                         temperature=0.15,
                     )

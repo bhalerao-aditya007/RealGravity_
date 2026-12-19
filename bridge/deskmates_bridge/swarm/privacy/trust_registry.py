@@ -21,6 +21,7 @@ DEFAULT_TRUST_REGISTRY: Dict[str, ProviderTrust] = {
     "cerebras": ProviderTrust("cerebras", retention_days=30, trains_on_prompts=True),
     "nvidia": ProviderTrust("nvidia", retention_days=30, trains_on_prompts=True),
     "openrouter": ProviderTrust("openrouter", retention_days=30, trains_on_prompts=True),
+    "nvidia_openrouter": ProviderTrust("nvidia_openrouter", retention_days=30, trains_on_prompts=True),
     "mistral": ProviderTrust("mistral", retention_days=30, trains_on_prompts=True),
     "gemini": ProviderTrust("gemini", retention_days=30, trains_on_prompts=True),
     "google_ai_studio": ProviderTrust("google_ai_studio", retention_days=30, trains_on_prompts=True),

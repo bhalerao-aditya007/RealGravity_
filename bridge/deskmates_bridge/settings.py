@@ -52,6 +52,7 @@ def refresh_provider_env() -> List[str]:
     env_to_provider = {
         "GROQ_API_KEY": "groq",
         "OPENROUTER_API_KEY": "openrouter",
+        "OPENROUTER_NVIDIA_API_KEY": "nvidia_openrouter",
         "NVIDIA_API_KEY": "nvidia",
         "GO_API_KEY": "go",
         "GOOGLE_AI_STUDIO_API_KEY": "google_ai_studio",
@@ -134,6 +135,7 @@ def get_provider_api_key(provider: str) -> str:
     mapping = {
         "groq": ("GROQ_API_KEY",),
         "openrouter": ("OPENROUTER_API_KEY",),
+        "nvidia_openrouter": ("OPENROUTER_NVIDIA_API_KEY",),
         "nvidia": ("NVIDIA_API_KEY",),
         "go": ("GO_API_KEY",),
         "google_ai_studio": ("GOOGLE_AI_STUDIO_API_KEY", "GEMINI_API_KEY"),

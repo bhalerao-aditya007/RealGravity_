@@ -8,6 +8,9 @@ models:
   - { id: "openrouter/google/gemma-4-31b-it:free",                             provider: openrouter, upstream_id: "google/gemma-4-31b-it:free",                         context: 128000 }
   - { id: "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", provider: openrouter, upstream_id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", context: 128000 }
   - { id: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",           provider: openrouter, upstream_id: "nvidia/nemotron-3-ultra-550b-a55b:free",               context: 128000 }
+  - { id: "nvidia_openrouter/nvidia/nemotron-3.5-super-vl:free",           provider: nvidia_openrouter, upstream_id: "nvidia/nemotron-3.5-super-vl:free",             context: 128000 }
+  - { id: "nvidia_openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", provider: nvidia_openrouter, upstream_id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", context: 128000 }
+  - { id: "nvidia_openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",    provider: nvidia_openrouter, upstream_id: "nvidia/nemotron-3-ultra-550b-a55b:free",        context: 128000 }
   - { id: "nvidia/minimaxai/minimax-m3.1-flash",                         provider: nvidia,     upstream_id: "minimaxai/minimax-m3.1-flash",                         context: 128000 }
   - { id: "nvidia/stepfun-ai/step-5-preview",                            provider: nvidia,     upstream_id: "stepfun-ai/step-5-preview",                            context: 128000 }
   - { id: "nvidia/thinkingmachines/inkling-2-small",                     provider: nvidia,     upstream_id: "thinkingmachines/inkling-2-small",                     context: 128000 }

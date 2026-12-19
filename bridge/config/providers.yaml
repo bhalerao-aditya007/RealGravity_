@@ -21,6 +21,14 @@ openrouter:
   daily: 40
   concurrency: 2
   scope: per_key
+nvidia_openrouter:   # display name: nvidia(openrouter)
+  base_url: https://openrouter.ai/api/v1
+  key_env: OPENROUTER_NVIDIA_API_KEY
+  rpm: 15
+  burst: 2
+  daily: 40
+  concurrency: 2
+  scope: per_key
 nvidia:
   base_url: https://integrate.api.nvidia.com/v1
   key_env: NVIDIA_API_KEY

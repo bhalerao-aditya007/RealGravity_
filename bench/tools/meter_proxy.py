@@ -379,7 +379,7 @@ def create_proxy_app(state: ProxyState) -> FastAPI:
         headers = {"Content-Type": "application/json", "User-Agent": "RealGravity-MeterProxy/0.1"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        if provider == "openrouter":
+        if provider in ("openrouter", "nvidia_openrouter"):
             headers["HTTP-Referer"] = "https://github.com/realgravity"
             headers["X-Title"] = "RealGravity-Bench"
 

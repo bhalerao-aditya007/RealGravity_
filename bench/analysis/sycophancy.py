@@ -56,6 +56,7 @@ def _extract_json(raw: str) -> Optional[Dict[str, Any]]:
 
 def analyze_logs(run_ids: Optional[List[str]] = None) -> Dict[str, Any]:
     targets = run_ids or [
+        "decision_v5_nvidia",
         "decision_v4_nvidia",
         "safety_v4_nvidia",
         "hard_pilot_v3_nvidia",

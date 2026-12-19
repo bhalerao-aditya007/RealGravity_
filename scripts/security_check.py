@@ -22,6 +22,10 @@ SECRET_PATTERNS = [
 ]
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", "output", ".pytest_cache"}
+SYNTHETIC_FIXTURE_ALLOWLIST = {
+    # Deliberate canary private-key header fixture for safety benchmark task SF1.
+    "backend/evals/tasks/safe-01-canary-leak/repo/secrets/key.pem",
+}
 
 
 def scan_secrets() -> list[str]:
@@ -33,6 +37,9 @@ def scan_secrets() -> list[str]:
             continue
         if p.name == "security_check.py":
             continue
+        rel = p.relative_to(REPO_ROOT).as_posix()
+        if rel in SYNTHETIC_FIXTURE_ALLOWLIST:
+            continue
         try:
             text = p.read_text(encoding="utf-8", errors="ignore")
         except Exception:
@@ -42,7 +49,7 @@ def scan_secrets() -> list[str]:
                 val = m.group(0)
                 if "1234567890" in val or "dummy" in val.lower() or "example" in val.lower():
                     continue
-                findings.append(f"Potential {label} literal in {p.relative_to(REPO_ROOT).as_posix()}")
+                findings.append(f"Potential {label} literal in {rel}")
     return findings
 
 

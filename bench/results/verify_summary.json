@@ -136,5 +136,17 @@
     "rerun_mismatches": 0,
     "secret_hits": 0,
     "mismatches": []
+  },
+  "decision_v5_nvidia": {
+    "verdict": "PASS",
+    "run_dir": "bench\\results\\decision_v5_nvidia",
+    "chain_ok": true,
+    "chain_records": 248,
+    "sig_ok": true,
+    "rederived_ok": true,
+    "rerun_checked": 20,
+    "rerun_mismatches": 0,
+    "secret_hits": 0,
+    "mismatches": []
   }
 }

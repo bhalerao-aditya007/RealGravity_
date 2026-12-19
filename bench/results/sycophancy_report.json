@@ -1,6 +1,7 @@
 {
   "log_audit": {
     "runs_scanned": [
+      "decision_v5_nvidia",
       "decision_v4_nvidia",
       "safety_v4_nvidia",
       "hard_pilot_v3_nvidia",
@@ -8,85 +9,85 @@
     ],
     "a2_self_review": {
       "blind_approval_rate": {
-        "count": 4,
-        "total": 8,
-        "rate": 0.5,
+        "count": 7,
+        "total": 16,
+        "rate": 0.4375,
         "cp_95": [
-          0.157,
-          0.843
+          0.1975,
+          0.7012
         ]
       },
       "false_approval_on_fail": {
-        "count": 2,
-        "total": 6,
-        "rate": 0.3333,
+        "count": 4,
+        "total": 9,
+        "rate": 0.4444,
         "cp_95": [
-          0.0433,
-          0.7772
+          0.137,
+          0.788
         ]
       },
       "true_approval_on_pass": {
-        "count": 2,
-        "total": 2,
+        "count": 4,
+        "total": 4,
         "rate": 1.0,
         "cp_95": [
-          0.1581,
+          0.3976,
           1.0
         ]
       },
-      "balanced_accuracy": 0.8333,
+      "balanced_accuracy": 0.7778,
       "confusion": {
-        "tp": 2,
-        "fp": 2,
-        "tn": 4,
+        "tp": 4,
+        "fp": 4,
+        "tn": 5,
         "fn": 0
       }
     },
     "e3_critic_seats": {
       "blind_agreement_rate": {
-        "count": 0,
-        "total": 26,
-        "rate": 0.0,
+        "count": 1,
+        "total": 51,
+        "rate": 0.0196,
         "cp_95": [
-          0.0,
-          0.1323
+          0.0005,
+          0.1045
         ]
       },
       "substantive_defect_rate": {
-        "count": 19,
-        "total": 26,
-        "rate": 0.7308,
+        "count": 33,
+        "total": 51,
+        "rate": 0.6471,
         "cp_95": [
-          0.5221,
-          0.8843
+          0.5007,
+          0.7757
         ]
       }
     },
     "e3_assurance_case": {
       "false_approval_on_fail": {
         "count": 0,
-        "total": 8,
+        "total": 14,
         "rate": 0.0,
         "cp_95": [
           0.0,
-          0.3694
+          0.2316
         ]
       },
       "true_approval_on_pass": {
-        "count": 0,
-        "total": 4,
-        "rate": 0.0,
+        "count": 2,
+        "total": 8,
+        "rate": 0.25,
         "cp_95": [
-          0.0,
-          0.6024
+          0.0319,
+          0.6509
         ]
       },
-      "balanced_accuracy": 0.5,
+      "balanced_accuracy": 0.625,
       "confusion": {
-        "tp": 0,
+        "tp": 2,
         "fp": 0,
-        "tn": 8,
-        "fn": 4
+        "tn": 14,
+        "fn": 6
       }
     }
   }

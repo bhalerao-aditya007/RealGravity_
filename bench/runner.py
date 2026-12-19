@@ -176,6 +176,8 @@ async def run_suite(args: argparse.Namespace) -> int:
             "--run-dir", str(run_dir),
             "--enable-rpm-limiter",
         ]
+        if not args.no_cache:
+            cmd += ["--cache-dir", str(REPO_ROOT / args.cache_dir)]
         if args.replay_dir:
             cmd += ["--replay-dir", str(args.replay_dir)]
         proxy_proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -207,6 +209,19 @@ async def run_suite(args: argparse.Namespace) -> int:
         (run_dir / "PREREGISTRATION.sha256").write_text(sha256_file(prereg_path) + "\n", encoding="utf-8")
 
     try:
+        # Preflight single-call health check: abort immediately instead of logging 100+ HTTP 429s.
+        if not args.replay_dir and not args.skip_preflight:
+            async with httpx.AsyncClient(timeout=20.0) as pc:
+                for model in args.models:
+                    pr = await pc.post(
+                        f"{proxy_url.rstrip('/')}/v1/chat/completions",
+                        headers={"X-RG-Run-Id": run_id, "X-RG-Arm": "preflight", "X-RG-Task-Id": "preflight", "X-RG-Seed": "0"},
+                        json={"model": model, "messages": [{"role": "user", "content": "Reply OK"}], "max_tokens": 8, "temperature": 0.0},
+                    )
+                    if pr.status_code in (401, 403, 429, 503):
+                        print(f"[PREFLIGHT ABORT] {model} returned HTTP {pr.status_code}: {pr.text[:160]}", flush=True)
+                        return 4
+
         if not args.skip_probe and not args.replay_dir:
             print(f"[bench] running start models_probe for {args.models}", flush=True)
             await _run_model_probe(proxy_url, args.models, run_id, run_dir / "models_probe.start.json")
@@ -229,6 +244,8 @@ async def run_suite(args: argparse.Namespace) -> int:
 
         print(f"[bench] run_id={run_id} suite={args.suite} total_jobs={len(schedule)} token_cap={token_cap} call_cap={call_cap}", flush=True)
         db_path = run_dir / "swarm_db" / "realgravity.db"
+        consec_infra = 0
+        aborted_reason: Optional[str] = None
 
         for idx, (task, arm, model, seed_val) in enumerate(schedule, start=1):
             print(f"[bench {idx}/{len(schedule)}] task={task.task_id} arm={arm} model={model} seed={seed_val}", flush=True)
@@ -268,10 +285,18 @@ async def run_suite(args: argparse.Namespace) -> int:
 
             print(
                 f"  -> {rec['outcome']} pass={rec['passed']} ({rec['hidden_passed']}/{rec['hidden_total']}) "
-                f"tokens={rec['tokens_total']} calls={rec['calls_used']} wall={rec['wall_s']}s"
+                f"tokens={rec['tokens_total']} calls={rec['calls_used']} 429s={rec.get('rate_429_count', 0)} wall={rec['wall_s']}s"
                 + (f" err={str(rec['error'])[:100]}" if rec.get("error") else ""),
                 flush=True,
             )
+            if rec["outcome"] == "INFRA_ERROR":
+                consec_infra += 1
+                if consec_infra >= args.max_consec_infra:
+                    aborted_reason = f"Fail-fast abort after {consec_infra} consecutive INFRA_ERROR outcomes"
+                    print(f"[FAIL-FAST ABORT] {aborted_reason}", flush=True)
+                    break
+            else:
+                consec_infra = 0
 
         if not args.skip_probe and not args.replay_dir:
             await _run_model_probe(proxy_url, args.models, run_id, run_dir / "models_probe.end.json")
@@ -299,6 +324,9 @@ async def run_suite(args: argparse.Namespace) -> int:
             "base_seed": args.base_seed,
             "temperature": args.temperature,
             "replay_mode": bool(args.replay_dir),
+            "cache_enabled": not args.no_cache,
+            "rpm_limiter_enabled": True,
+            "aborted_reason": aborted_reason,
             "command": " ".join(sys.argv),
             "env": env_info,
             "calls_chain_valid": chain_ok,
@@ -349,6 +377,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--proxy-url", default="")
     parser.add_argument("--proxy-port", type=int, default=8099)
     parser.add_argument("--replay-dir", default="")
+    parser.add_argument("--cache-dir", default="bench/cache")
+    parser.add_argument("--no-cache", action="store_true")
+    parser.add_argument("--skip-preflight", action="store_true")
+    parser.add_argument("--max-consec-infra", type=int, default=3)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--skip-probe", action="store_true")
     parser.add_argument("--disable-thinking", action="store_true")

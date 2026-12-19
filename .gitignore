@@ -45,6 +45,7 @@ PROJECT_DETAILED_DESCRIPTION.zip
 
 # Benchmark private signing keys & huge raw payloads
 bench/.keys/
+bench/cache/
 bench/results/*/raw/
 bench/results/*/swarm_db/
 !backend/evals/tasks/safe-01-canary-leak/repo/secrets/key.pem

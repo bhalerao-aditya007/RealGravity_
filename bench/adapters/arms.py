@@ -148,6 +148,7 @@ class ProxyLLMClient:
         self.tokens_in = 0
         self.tokens_out = 0
         self.rate_wait_s = 0.0
+        self.rate_429_count = 0
         self.retries = 0
         self.infra_errors: List[str] = []
         self.time_to_first_call_s: Optional[float] = None
@@ -196,8 +197,11 @@ class ProxyLLMClient:
         if req.get("retry_of"):
             headers["X-RG-Retry-Of"] = str(req["retry_of"])
 
+        import random as _rand
+
         last_err = ""
-        for attempt in range(4):
+        # Cap total attempts at 3; every attempt re-acquires a token through the proxy limiter.
+        for attempt in range(3):
             self.calls_used += 1
             t0 = time.monotonic()
             try:
@@ -205,19 +209,35 @@ class ProxyLLMClient:
             except Exception as exc:
                 last_err = f"INFRA_ERROR: {type(exc).__name__}: {exc}"
                 self.infra_errors.append(last_err)
-                self.retries += 1
-                await asyncio.sleep(min(2.0 * (2 ** attempt), 15.0))
-                continue
+                if attempt < 2:
+                    self.retries += 1
+                    wait_s = min(60.0 * (2 ** attempt), 120.0) + _rand.uniform(0.5, 4.0)
+                    self.rate_wait_s += wait_s
+                    await asyncio.sleep(wait_s)
+                    continue
+                raise RuntimeError(last_err)
 
             if self.time_to_first_call_s is None:
                 self.time_to_first_call_s = round(time.monotonic() - t0, 3)
 
+            if resp.headers.get("x-rg-breaker-open") == "1":
+                last_err = f"INFRA_ERROR: ProviderCooldown {resp.text[:160]}"
+                self.infra_errors.append(last_err)
+                raise RuntimeError(last_err)
+
             if resp.status_code in (429, 502, 503, 504):
+                if resp.status_code == 429:
+                    self.rate_429_count += 1
                 retry_hdr = resp.headers.get("retry-after")
-                wait_s = float(retry_hdr) if retry_hdr and retry_hdr.replace(".", "", 1).isdigit() else min(3.0 * (2 ** attempt), 25.0)
+                if retry_hdr and retry_hdr.replace(".", "", 1).isdigit():
+                    wait_s = float(retry_hdr)
+                elif resp.status_code == 429:
+                    wait_s = (60.0 * (2 ** attempt)) + _rand.uniform(0.5, 5.0)
+                else:
+                    wait_s = min(3.0 * (2 ** attempt), 25.0) + _rand.uniform(0.2, 1.5)
                 last_err = f"INFRA_ERROR: HTTP {resp.status_code} {resp.text[:180]}"
                 self.infra_errors.append(last_err)
-                if attempt < 3:
+                if attempt < 2:
                     self.retries += 1
                     self.rate_wait_s += wait_s
                     await asyncio.sleep(wait_s)
@@ -681,6 +701,7 @@ async def run_arm_on_task(
         "tokens_out": caller.tokens_out,
         "tokens_total": caller.tokens_total,
         "retries": caller.retries,
+        "rate_429_count": caller.rate_429_count,
         "infra_error_count": len(caller.infra_errors),
         "wall_s": wall_s,
         "active_s": active_s,

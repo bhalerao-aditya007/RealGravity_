@@ -24,9 +24,10 @@ openrouter:
 nvidia:
   base_url: https://integrate.api.nvidia.com/v1
   key_env: NVIDIA_API_KEY
-  rpm: 40
+  rpm: 30
+  burst: 3
   credits: 1000
-  concurrency: 4
+  concurrency: 2
   scope: per_key
 google_ai_studio:
   base_url: https://generativelanguage.googleapis.com/v1beta/openai

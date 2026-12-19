@@ -333,6 +333,7 @@ def build_default_gateway(
             tpm=float(p_cfg["tpm"]) if p_cfg.get("tpm") is not None else None,
             daily=int(p_cfg["daily"]) if p_cfg.get("daily") is not None else None,
             concurrency=int(p_cfg.get("concurrency", 2)),
+            burst=int(p_cfg.get("burst", 1)),
             safety=safety,
         )
 

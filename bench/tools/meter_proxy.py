@@ -45,19 +45,22 @@ def _estimate_tokens(text: str) -> int:
     return max(1, len(text) // 4) if text else 0
 
 
-def _load_providers() -> Tuple[Dict[str, str], Dict[str, str], Dict[str, float]]:
-    """Return (provider_urls, model_to_provider, provider_rpm) from bridge/config/."""
+def _load_providers() -> Tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, float]]]:
+    """Return (provider_urls, model_to_provider, provider_limits) from bridge/config/."""
     prov_cfg = yaml.safe_load((BRIDGE_DIR / "config" / "providers.yaml").read_text(encoding="utf-8")) or {}
     model_cfg = yaml.safe_load((BRIDGE_DIR / "config" / "models.yaml").read_text(encoding="utf-8")) or {}
     urls: Dict[str, str] = {}
-    rpms: Dict[str, float] = {}
+    limits: Dict[str, Dict[str, float]] = {}
     for pname, meta in prov_cfg.items():
         if pname == "global" or not isinstance(meta, dict):
             continue
         if meta.get("base_url"):
             urls[pname] = str(meta["base_url"]).rstrip("/")
-        if meta.get("rpm"):
-            rpms[pname] = float(meta["rpm"])
+        limits[pname] = {
+            "rpm": float(meta.get("rpm", 15)),
+            "burst": float(meta.get("burst", 3)),
+            "concurrency": float(meta.get("concurrency", 2)),
+        }
     model_map: Dict[str, str] = {}
     for m in (model_cfg.get("models") or []):
         mid = str(m.get("id") or "")
@@ -67,34 +70,68 @@ def _load_providers() -> Tuple[Dict[str, str], Dict[str, str], Dict[str, float]]
             model_map[mid] = prov
         if up and prov:
             model_map.setdefault(up, prov)
-    return urls, model_map, rpms
+    return urls, model_map, limits
 
 
-class _AsyncRateBucket:
-    """Simple async pacing bucket (RPM * safety) for fair baseline throttling."""
+class _TokenBucketLimiter:
+    """Async token-bucket limiter with burst capacity and concurrency semaphore."""
 
-    def __init__(self, rpm: float, safety: float = 0.9) -> None:
+    def __init__(self, rpm: float, burst: float = 3.0, concurrency: int = 2, safety: float = 0.9) -> None:
         eff_rpm = max(1.0, rpm * safety)
-        self.interval_s = 60.0 / eff_rpm
+        self.rate_per_s = eff_rpm / 60.0
+        self.capacity = max(1.0, burst)
+        self.tokens = self.capacity
+        self.last_ts = time.monotonic()
         self._lock = asyncio.Lock()
-        self._next_ts = 0.0
+        self.sem = asyncio.Semaphore(max(1, concurrency))
 
-    async def acquire(self) -> float:
+    async def acquire_token(self) -> float:
         waited = 0.0
-        async with self._lock:
-            now = time.monotonic()
-            if self._next_ts > now:
-                waited = self._next_ts - now
-                await asyncio.sleep(waited)
+        while True:
+            async with self._lock:
                 now = time.monotonic()
-            self._next_ts = now + self.interval_s
-        return waited
+                self.tokens = min(self.capacity, self.tokens + (now - self.last_ts) * self.rate_per_s)
+                self.last_ts = now
+                if self.tokens >= 1.0:
+                    self.tokens -= 1.0
+                    return waited
+                need_s = (1.0 - self.tokens) / self.rate_per_s
+            await asyncio.sleep(need_s)
+            waited += need_s
+
+
+class _ProviderCircuitBreaker:
+    """Opens for cooldown_s (default 300s) after consecutive_threshold (default 2) HTTP 429s."""
+
+    def __init__(self, consecutive_threshold: int = 2, cooldown_s: float = 300.0) -> None:
+        self.threshold = consecutive_threshold
+        self.cooldown_s = cooldown_s
+        self.consecutive_429: Dict[str, int] = {}
+        self.open_until: Dict[str, float] = {}
+
+    def remaining_cooldown(self, provider: str) -> float:
+        rem = self.open_until.get(provider, 0.0) - time.monotonic()
+        return max(0.0, rem)
+
+    def record_429(self, provider: str, retry_after_s: float = 0.0) -> float:
+        cnt = self.consecutive_429.get(provider, 0) + 1
+        self.consecutive_429[provider] = cnt
+        if cnt >= self.threshold:
+            cd = max(self.cooldown_s, retry_after_s)
+            self.open_until[provider] = time.monotonic() + cd
+            return cd
+        return 0.0
+
+    def record_success(self, provider: str) -> None:
+        self.consecutive_429[provider] = 0
+        self.open_until.pop(provider, None)
 
 
 @dataclass
 class ProxyState:
     run_dir: Path
     replay_dir: Optional[Path] = None
+    cache_dir: Optional[Path] = None
     default_context: Dict[str, Any] = field(default_factory=lambda: {
         "run_id": "manual",
         "arm": "unknown",
@@ -102,23 +139,29 @@ class ProxyState:
         "seed": 0,
     })
     enable_rpm_limiter: bool = False
+    breaker_cooldown_s: float = 300.0
     call_counter: int = 0
+    cache_hits: int = 0
     last_hash: str = ""
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     replay_index: Dict[str, List[Path]] = field(default_factory=dict)
     provider_urls: Dict[str, str] = field(default_factory=dict)
     model_to_provider: Dict[str, str] = field(default_factory=dict)
-    provider_rpms: Dict[str, float] = field(default_factory=dict)
-    buckets: Dict[str, _AsyncRateBucket] = field(default_factory=dict)
+    provider_limits: Dict[str, Dict[str, float]] = field(default_factory=dict)
+    buckets: Dict[str, _TokenBucketLimiter] = field(default_factory=dict)
+    breaker: _ProviderCircuitBreaker = field(default_factory=_ProviderCircuitBreaker)
     client: Optional[httpx.AsyncClient] = None
 
     def __post_init__(self) -> None:
         Settings.from_env()
         self.run_dir.mkdir(parents=True, exist_ok=True)
         (self.run_dir / "raw").mkdir(parents=True, exist_ok=True)
+        if self.cache_dir is not None:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.breaker = _ProviderCircuitBreaker(consecutive_threshold=2, cooldown_s=self.breaker_cooldown_s)
         self.calls_log = self.run_dir / "calls.jsonl"
         self.last_hash = read_last_hash(self.calls_log)
-        self.provider_urls, self.model_to_provider, self.provider_rpms = _load_providers()
+        self.provider_urls, self.model_to_provider, self.provider_limits = _load_providers()
         if self.replay_dir:
             self._build_replay_index(self.replay_dir)
 
@@ -284,14 +327,53 @@ def create_proxy_app(state: ProxyState) -> FastAPI:
             )
             return JSONResponse(resp_obj, status_code=200)
 
+        # Read-through hash cache (never pay twice for identical model+messages+params)
+        cache_path = (state.cache_dir / f"{req_sha}.json.gz") if (state.cache_dir and not body.get("stream")) else None
+        if cache_path and cache_path.is_file():
+            saved = json.loads(gzip.decompress(cache_path.read_bytes()).decode("utf-8"))
+            resp_obj = saved.get("response") or {}
+            usage = resp_obj.get("usage") if isinstance(resp_obj, dict) else {}
+            t_in = int((usage or {}).get("prompt_tokens", 0))
+            t_out = int((usage or {}).get("completion_tokens", 0))
+            t_cached = int((((usage or {}).get("prompt_tokens_details") or {}).get("cached_tokens")) or 0)
+            state.cache_hits += 1
+            await state.record_call(
+                call_id=call_id, ctx=ctx, provider=provider, model=raw_model, upstream_model=upstream_model,
+                ts_start=ts_start, ts_end=time.time(), rate_wait_s=0.0, status=200,
+                req_payload=body, resp_obj=resp_obj, tokens_in=t_in, tokens_out=t_out, cached_tokens=t_cached,
+                approx=(usage is None or not usage), system_fingerprint=(resp_obj.get("system_fingerprint") if isinstance(resp_obj, dict) else None),
+                retry_of=retry_of, replayed=True,
+            )
+            return JSONResponse(resp_obj, status_code=200, headers={"x-rg-cache-hit": "1"})
+
+        # Check circuit breaker before acquiring/sending
+        cd_rem = state.breaker.remaining_cooldown(provider)
+        if cd_rem > 0:
+            await state.record_call(
+                call_id=call_id, ctx=ctx, provider=provider, model=raw_model, upstream_model=upstream_model,
+                ts_start=ts_start, ts_end=time.time(), rate_wait_s=0.0, status=503,
+                req_payload=body, resp_obj={"error": {"message": f"ProviderCooldown: {provider} breaker open for {round(cd_rem, 1)}s"}},
+                tokens_in=0, tokens_out=0, cached_tokens=0, approx=True, system_fingerprint=None, retry_of=retry_of, replayed=False,
+            )
+            return JSONResponse(
+                {"error": {"message": f"ProviderCooldown: {provider} breaker open for {round(cd_rem, 1)}s"}},
+                status_code=503,
+                headers={"retry-after": str(int(cd_rem) + 1), "x-rg-breaker-open": "1"},
+            )
+
         api_key = get_provider_api_key(provider)
         if not api_key and provider not in ("ollama_local", "local"):
             return JSONResponse({"error": {"message": f"Missing API key for provider {provider}"}}, status_code=401)
 
         rate_wait_s = 0.0
-        if state.enable_rpm_limiter and provider in state.provider_rpms:
-            bucket = state.buckets.setdefault(provider, _AsyncRateBucket(state.provider_rpms[provider]))
-            rate_wait_s = await bucket.acquire()
+        bucket: Optional[_TokenBucketLimiter] = None
+        if state.enable_rpm_limiter and provider in state.provider_limits:
+            lim = state.provider_limits[provider]
+            bucket = state.buckets.setdefault(
+                provider,
+                _TokenBucketLimiter(rpm=lim["rpm"], burst=lim["burst"], concurrency=int(lim["concurrency"])),
+            )
+            rate_wait_s = await bucket.acquire_token()
 
         base_url = state.provider_urls[provider]
         headers = {"Content-Type": "application/json", "User-Agent": "RealGravity-MeterProxy/0.1"}
@@ -353,7 +435,11 @@ def create_proxy_app(state: ProxyState) -> FastAPI:
             return StreamingResponse(_stream_gen(), media_type="text/event-stream")
 
         try:
-            resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=up_payload)
+            if bucket is not None:
+                async with bucket.sem:
+                    resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=up_payload)
+            else:
+                resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=up_payload)
         except httpx.TimeoutException as exc:
             await state.record_call(
                 call_id=call_id, ctx=ctx, provider=provider, model=raw_model, upstream_model=upstream_model,
@@ -363,10 +449,21 @@ def create_proxy_app(state: ProxyState) -> FastAPI:
             )
             return JSONResponse({"error": {"message": f"Upstream timeout: {exc}"}}, status_code=504)
 
+        if resp.status_code == 429:
+            ra_hdr = resp.headers.get("retry-after")
+            ra_s = float(ra_hdr) if ra_hdr and ra_hdr.replace(".", "", 1).isdigit() else 0.0
+            state.breaker.record_429(provider, retry_after_s=ra_s)
+        elif 200 <= resp.status_code < 300:
+            state.breaker.record_success(provider)
+
         try:
             resp_obj = resp.json()
         except Exception:
             resp_obj = {"raw_text": resp.text[:4000]}
+        # Write-through cache for successful responses
+        if cache_path and resp.status_code == 200:
+            blob = redact_secrets(json.dumps({"request": body, "response": resp_obj, "provider": provider, "model": raw_model}, ensure_ascii=False))
+            cache_path.write_bytes(gzip.compress(blob.encode("utf-8")))
         usage = resp_obj.get("usage") if isinstance(resp_obj, dict) else None
         approx = not isinstance(usage, dict) or not usage
         content_str = ""
@@ -401,13 +498,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--port", type=int, default=8099)
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--replay-dir", default="")
+    parser.add_argument("--cache-dir", default="")
     parser.add_argument("--enable-rpm-limiter", action="store_true")
+    parser.add_argument("--breaker-cooldown-s", type=float, default=300.0)
     args = parser.parse_args(argv)
 
     state = ProxyState(
         run_dir=Path(args.run_dir),
         replay_dir=Path(args.replay_dir) if args.replay_dir else None,
+        cache_dir=Path(args.cache_dir) if args.cache_dir else None,
         enable_rpm_limiter=args.enable_rpm_limiter,
+        breaker_cooldown_s=args.breaker_cooldown_s,
     )
     app = create_proxy_app(state)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

@@ -34,17 +34,38 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
   const runEvents = useStore((s) => s.runEvents);
   const [pr, setPr] = useState<PrRunRec | null>(null);
   const [rounds, setRounds] = useState<CiRoundRec[]>([]);
+  const [ghStatus, setGhStatus] = useState<{
+    configured: boolean; auth_mode: string | null; repo: string | null; base_branch: string | null;
+  } | null>(null);
+  const [repoInput, setRepoInput] = useState('');
+  const [baseBranchInput, setBaseBranchInput] = useState('main');
+  const [tokenInput, setTokenInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!runId || runId === 'local') return;
     try {
-      const data = await apiFetch<{ pr: PrRunRec | null; ci_rounds: CiRoundRec[] }>(
-        `/api/runs/${encodeURIComponent(runId)}/pr`,
-      );
+      const [data, st] = await Promise.all([
+        apiFetch<{ pr: PrRunRec | null; ci_rounds: CiRoundRec[] }>(
+          `/api/runs/${encodeURIComponent(runId)}/pr`,
+        ),
+        apiFetch<{ configured: boolean; auth_mode?: string | null; repo?: string | null; base_branch?: string | null }>(
+          '/api/github/status',
+        ).catch(() => null),
+      ]);
       setPr(data.pr);
       setRounds(data.ci_rounds ?? []);
+      if (st) {
+        setGhStatus({
+          configured: st.configured,
+          auth_mode: st.auth_mode ?? null,
+          repo: st.repo ?? null,
+          base_branch: st.base_branch ?? 'main',
+        });
+        setRepoInput((prev) => prev || data.pr?.repo || st.repo || '');
+        setBaseBranchInput((prev) => (prev && prev !== 'main') ? prev : (data.pr?.base_branch || st.base_branch || 'main'));
+      }
     } catch (err: any) {
       setMsg(err?.message ?? t('run:pr.loadFailed'));
     }
@@ -62,11 +83,27 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
   const fixEvents = runEvents.filter((e) => e.type === 'ci.fix_round').slice(-5);
 
   const openPr = async () => {
+    const trimmedRepo = repoInput.trim();
+    const trimmedToken = tokenInput.trim();
+    if (!trimmedRepo) {
+      setMsg(t('run:pr.repoRequiredMsg'));
+      return;
+    }
+    if (!trimmedToken && !ghStatus?.configured) {
+      setMsg(t('run:pr.tokenRequiredMsg'));
+      return;
+    }
     setBusy(true);
     setMsg(null);
     try {
-      await apiFetch(`/api/runs/${encodeURIComponent(runId)}/pr`, { method: 'POST' });
-      setMsg(t('run:pr.startedMsg'));
+      const branch = baseBranchInput.trim() || 'main';
+      const payload: Record<string, string> = { repo: trimmedRepo, base_branch: branch };
+      if (trimmedToken) payload.github_token = trimmedToken;
+      await apiFetch(`/api/runs/${encodeURIComponent(runId)}/pr`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setMsg(t('run:pr.startedForMsg', { repo: trimmedRepo, branch }));
       await load();
     } catch (err: any) {
       setMsg(err?.message ?? t('run:pr.openFailed'));
@@ -79,7 +116,11 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
     setBusy(true);
     setMsg(null);
     try {
-      await apiFetch(`/api/runs/${encodeURIComponent(runId)}/pr/merge`, { method: 'POST' });
+      const trimmedToken = tokenInput.trim();
+      await apiFetch(`/api/runs/${encodeURIComponent(runId)}/pr/merge`, {
+        method: 'POST',
+        body: JSON.stringify(trimmedToken ? { github_token: trimmedToken } : {}),
+      });
       setMsg(t('run:pr.mergedMsg'));
       await load();
     } catch (err: any) {
@@ -141,6 +182,57 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
           {msg}
         </div>
       )}
+
+      {ghStatus && (
+        <div
+          className={`rounded-lg border px-3 py-2 text-xs ${
+            ghStatus.configured
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+              : 'bg-amber-50 border-amber-300 text-amber-900'
+          }`}
+        >
+          {ghStatus.configured
+            ? t('run:pr.ghConnected', { mode: ghStatus.auth_mode === 'app' ? 'GitHub App' : 'GITHUB_TOKEN' })
+            : t('run:pr.ghNotSet')}
+        </div>
+      )}
+
+      <div className="space-y-2 rounded-xl bg-paper p-3 border border-ink/15">
+        <div className="font-heading font-semibold text-xs text-ink/80">{t('run:pr.targetRepoHeading')}</div>
+        <label htmlFor="pr-repo-input" className="sr-only">{t('run:pr.repoPlaceholder')}</label>
+        <input
+          id="pr-repo-input"
+          type="text"
+          value={repoInput}
+          onChange={(e) => setRepoInput(e.target.value)}
+          placeholder={t('run:pr.repoPlaceholder')}
+          className="w-full min-h-[44px] rounded-lg border border-ink/25 bg-white px-2.5 py-1.5 text-sm font-mono outline-none focus:border-ink/50"
+        />
+        <label htmlFor="pr-token-input" className="sr-only">{t('run:pr.tokenPlaceholder')}</label>
+        <input
+          id="pr-token-input"
+          type="password"
+          value={tokenInput}
+          onChange={(e) => setTokenInput(e.target.value)}
+          autoComplete="off"
+          placeholder={ghStatus?.configured ? t('run:pr.tokenOptionalPlaceholder') : t('run:pr.tokenPlaceholder')}
+          className="w-full min-h-[44px] rounded-lg border border-ink/25 bg-white px-2.5 py-1.5 text-sm font-mono outline-none focus:border-ink/50"
+        />
+        <div className="flex items-center gap-2">
+          <label htmlFor="pr-base-branch" className="text-xs text-ink/75 whitespace-nowrap">
+            {t('run:pr.baseBranchLabel')}
+          </label>
+          <input
+            id="pr-base-branch"
+            type="text"
+            value={baseBranchInput}
+            onChange={(e) => setBaseBranchInput(e.target.value)}
+            placeholder="main"
+            className="flex-1 min-h-[44px] rounded-lg border border-ink/25 bg-white px-2.5 py-1.5 text-sm font-mono outline-none focus:border-ink/50"
+          />
+        </div>
+        <div className="text-xs text-ink/70 leading-snug">{t('run:pr.tokenNote')}</div>
+      </div>
 
       {pr ? (
         <div className="space-y-2 rounded-xl bg-paper p-3 border border-ink/15">

@@ -151,7 +151,18 @@
     "mergePrTitle": "Squash-merge verified PR (SHA-pinned)",
     "approvePlanTitle": "Approve run plan",
     "needsDevRole": "Requires developer or admin role (click to test 403)",
-    "needsReviewerRole": "Requires reviewer or admin role (click to test 403)"
+    "needsReviewerRole": "Requires reviewer or admin role (click to test 403)",
+    "ghConnected": "GitHub connected ({{mode}})",
+    "ghNotSet": "GitHub token not set yet — add GITHUB_TOKEN (or GITHUB_APP_*) to bridge/.env.",
+    "targetRepoHeading": "Target GitHub Repository & Token",
+    "repoPlaceholder": "owner/repo or https://github.com/owner/repo",
+    "tokenOptionalPlaceholder": "GitHub token (optional — using .env default)",
+    "tokenPlaceholder": "GitHub token (ghp_... / github_pat_...)",
+    "baseBranchLabel": "Base branch:",
+    "tokenNote": "Token is sent over the API for this PR request only — never saved to localStorage, database, or audit logs.",
+    "repoRequiredMsg": "Please enter the target GitHub repository (e.g. 'owner/repo' or full GitHub URL) before opening a PR.",
+    "tokenRequiredMsg": "Please paste a GitHub Personal Access Token (or configure GITHUB_TOKEN in bridge/.env).",
+    "startedForMsg": "PR pipeline started for {{repo}} ({{branch}})."
   },
   "admin": {
     "title": "Admin · Users & Audit Chain",

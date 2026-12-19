@@ -101,10 +101,11 @@ class Settings:
     # MC-3 Auth / RBAC
     firebase_project_id: str = ""
     admin_emails: List[str] = field(default_factory=list)
-    # MC-3 GitHub App PR + CI loop
+    # MC-3 GitHub App / Token PR + CI loop
     github_app_id: str = ""
     github_app_installation_id: str = ""
     github_app_private_key_path: str = ""
+    github_token: str = ""
     github_repo: str = ""
     github_base_branch: str = "main"
     ci_max_fix_rounds: int = 3
@@ -155,6 +156,7 @@ class Settings:
             github_app_id=os.environ.get("GITHUB_APP_ID", "").strip(),
             github_app_installation_id=os.environ.get("GITHUB_APP_INSTALLATION_ID", "").strip(),
             github_app_private_key_path=os.environ.get("GITHUB_APP_PRIVATE_KEY_PATH", "").strip(),
+            github_token=os.environ.get("GITHUB_TOKEN", "").strip(),
             github_repo=os.environ.get("GITHUB_REPO", "").strip(),
             github_base_branch=os.environ.get("GITHUB_BASE_BRANCH", "main").strip() or "main",
             ci_max_fix_rounds=max(0, int(os.environ.get("CI_MAX_FIX_ROUNDS", "3") or "3")),

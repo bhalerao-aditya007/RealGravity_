@@ -113,3 +113,23 @@ class GitHubAppAuth:
 
     def __repr__(self) -> str:
         return "GitHubAppAuth(<redacted>)"
+
+
+class GitHubTokenAuth:
+    """Static token auth adapter (reads GITHUB_TOKEN from .env; never leaks in repr)."""
+
+    def __init__(self, token: str) -> None:
+        clean = (token or "").strip()
+        if not clean:
+            raise GitHubAuthError("GITHUB_TOKEN is empty")
+        self._tok = clean
+
+    async def token(self) -> str:
+        return self._tok
+
+    def invalidate(self) -> None:
+        # Static PAT cannot be refreshed automatically.
+        pass
+
+    def __repr__(self) -> str:
+        return "GitHubTokenAuth(<redacted>)"

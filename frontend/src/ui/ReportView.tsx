@@ -6,7 +6,7 @@ import { fmtEffort } from '@/state/events';
 import { engine } from '@/state/engine';
 import { downloadProjectZip, downloadMarkdownReport, downloadSingleFile } from '@/services/projectBundle';
 import { HttpClient } from '@/api/client';
-import { PRODUCT_NAME } from '@/config/env';
+import { PRODUCT_NAME, USE_MOCK } from '@/config/env';
 import { AssuranceView } from './AssuranceView';
 import { formatNumber } from '@/i18n/format';
 import { speakSummary, stopSpeech } from '@/audio/speech';
@@ -46,6 +46,9 @@ export function ReportView() {
   const agents = useStore((s) => s.agents);
   const tasks = useStore((s) => s.tasks);
   const checkpoint = useStore((s) => s.checkpoint);
+  const currentRunId = useStore((s) => (s as any).currentRunId as string | undefined);
+  const demoMode = useStore((s) => s.demoMode);
+  const isSimulation = USE_MOCK || demoMode;
   const [branchStatus, setBranchStatus] = useState<'idle' | 'merged' | 'discarded'>('idle');
 
   const [activeTab, setActiveTab] = useState<'report' | 'files' | 'assurance'>('report');
@@ -55,22 +58,33 @@ export function ReportView() {
   const [zipping, setZipping] = useState(false);
 
   const dirMatch = report?.report_markdown?.match(/\*\*Output Directory:\*\*\s*`([^`]+)`/);
+  const firstSourceUrl = report?.sources?.[0]?.url ?? '';
   const localOutputDir = dirMatch
-    ? dirMatch[1]
-    : (report?.sources?.[0]?.url
-      ? report.sources[0].url.replace(/^file:\/\/\/?/, '').replace(/\/[^/]+$/, '').replace(/\//g, '\\')
+    ? dirMatch[1].trim()
+    : (firstSourceUrl.startsWith('file://')
+      ? decodeURIComponent(firstSourceUrl.replace(/^file:\/\/\/?/, '')).replace(/\/[^/]+$/, '').replace(/\//g, '\\')
       : '');
   const projectName = localOutputDir.split(/[\\/]/).filter(Boolean).pop() || `${PRODUCT_NAME}-Output`;
 
   const [realFiles, setRealFiles] = useState<Record<string, string>>({});
+  const [deliverablesError, setDeliverablesError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open || !localOutputDir) {
+    if (!open) return;
+    if (isSimulation) {
       setRealFiles({});
+      setDeliverablesError(null);
       return;
     }
+    const useRunId = Boolean(currentRunId && currentRunId !== 'local');
+    if (!useRunId && !localOutputDir) {
+      setRealFiles({});
+      setDeliverablesError(null);
+      return;
+    }
+    setDeliverablesError(null);
     new HttpClient()
-      .getDeliverables(localOutputDir)
+      .getDeliverables(useRunId ? currentRunId! : localOutputDir, useRunId ? 'run_id' : 'dir')
       .then((d) => {
         if (d.files && Object.keys(d.files).length > 0) {
           setRealFiles(d.files);
@@ -79,8 +93,11 @@ export function ReportView() {
           setRealFiles({});
         }
       })
-      .catch(() => setRealFiles({}));
-  }, [open, localOutputDir]);
+      .catch((err: any) => {
+        setRealFiles({});
+        setDeliverablesError(err?.message ?? t('result:deliverablesFetchFailed'));
+      });
+  }, [open, isSimulation, currentRunId, localOutputDir, t]);
 
   const files = realFiles;
   const fileKeys = useMemo(() => Object.keys(files), [files]);
@@ -252,7 +269,13 @@ export function ReportView() {
         <div className="px-4 sm:px-6 py-2.5 bg-amber-500/10 border-b border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2 text-ink/85 font-mono min-w-0 flex-1">
             <span className="font-semibold text-amber-900 shrink-0">{t('result:outputFolder')}</span>
-            <span lang="en" className="bg-paper px-2 py-0.5 rounded border border-ink/15 rg-wrap">{localOutputDir || '—'}</span>
+            {localOutputDir ? (
+              <span lang="en" className="bg-paper px-2 py-0.5 rounded border border-ink/15 rg-wrap">{localOutputDir}</span>
+            ) : (
+              <span className="text-ink/70 italic rg-wrap">
+                {isSimulation ? t('result:outputDirSimulation') : t('result:outputDirNone')}
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {checkpoint?.branch && (
@@ -282,13 +305,15 @@ export function ReportView() {
                 )}
               </div>
             )}
-            <button
-              type="button"
-              onClick={handleCopyPath}
-              className="min-h-[36px] text-xs font-heading font-semibold text-amber-900 underline decoration-dotted px-2"
-            >
-              {copied ? t('result:pathCopied') : t('result:copyPath')}
-            </button>
+            {localOutputDir && (
+              <button
+                type="button"
+                onClick={handleCopyPath}
+                className="min-h-[36px] text-xs font-heading font-semibold text-amber-900 underline decoration-dotted px-2"
+              >
+                {copied ? t('result:pathCopied') : t('result:copyPath')}
+              </button>
+            )}
           </div>
         </div>
 
@@ -344,7 +369,13 @@ export function ReportView() {
           ) : fileKeys.length === 0 ? (
             <div className="min-h-[220px] flex flex-col items-center justify-center text-center border border-dashed border-ink/25 rounded-xl bg-ink/2 px-4 py-8">
               <p className="font-heading font-semibold text-sm text-ink/85">{t('result:noFilesTitle')}</p>
-              <p className="font-body text-xs text-ink/70 mt-1 max-w-md">{t('result:noFilesBody')}</p>
+              <p className="font-body text-xs text-ink/70 mt-1 max-w-md rg-wrap">
+                {deliverablesError
+                  ? t('result:deliverablesLoadError', { error: deliverablesError })
+                  : isSimulation
+                    ? t('result:noFilesSimulation')
+                    : t('result:noFilesBody')}
+              </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:h-[440px]">

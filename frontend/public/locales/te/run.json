@@ -152,7 +152,18 @@
     "mergePrTitle": "తనిఖీ చేసిన PRను విలీనం చేయండి",
     "approvePlanTitle": "రన్ ప్లాన్‌ను ఆమోదించండి",
     "needsDevRole": "డెవలపర్ లేదా అడ్మిన్ రోల్ అవసరం",
-    "needsReviewerRole": "రివ్యూయర్ లేదా అడ్మిన్ రోల్ అవసరం"
+    "needsReviewerRole": "రివ్యూయర్ లేదా అడ్మిన్ రోల్ అవసరం",
+    "ghConnected": "GitHub కనెక్ట్ అయింది ({{mode}})",
+    "ghNotSet": "GitHub టోకెన్ ఇంకా సెట్ చేయలేదు — bridge/.envలో GITHUB_TOKEN జోడించండి.",
+    "targetRepoHeading": "టార్గెట్ GitHub రిపోజిటరీ & టోకెన్",
+    "repoPlaceholder": "owner/repo లేదా https://github.com/owner/repo",
+    "tokenOptionalPlaceholder": "GitHub టోకెన్ (ఐచ్ఛికం — .env డిఫాల్ట్ వాడుతోంది)",
+    "tokenPlaceholder": "GitHub టోకెన్ (ghp_... / github_pat_...)",
+    "baseBranchLabel": "బేస్ బ్రాంచ్:",
+    "tokenNote": "టోకెన్ ఈ PR రిక్వెస్ట్ కోసం మాత్రమే API ద్వారా పంపబడుతుంది — localStorage, డేటాబేస్ లేదా ఆడిట్ లాగ్స్‌లో సేవ్ కాదు.",
+    "repoRequiredMsg": "PR తెరవడానికి ముందు టార్గెట్ GitHub రిపోజిటరీని నమోదు చేయండి.",
+    "tokenRequiredMsg": "దయచేసి GitHub Personal Access Token పేస్ట్ చేయండి (లేదా bridge/.envలో GITHUB_TOKEN సెట్ చేయండి).",
+    "startedForMsg": "{{repo}} ({{branch}}) కోసం PR పైప్‌లైన్ ప్రారంభమైంది."
   },
   "admin": {
     "title": "అడ్మిన్ · వినియోగదారులు & ఆడిట్ చైన్",

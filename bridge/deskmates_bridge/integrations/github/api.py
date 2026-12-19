@@ -5,17 +5,20 @@ Feature degrades cleanly to 503 if GitHub App env vars are incomplete (never cra
 from __future__ import annotations
 
 import asyncio
+import os
+import re
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from pydantic import BaseModel
 
 from ...security.audit import AuditChain
 from ...security.deps import AuthedUser, get_audit, get_repo, get_settings, require_perm, require_run
 from ...security.ratelimit import limiter
-from ...settings import Settings
-from .app_auth import GitHubAppAuth, GitHubAuthError, load_private_key_pem
+from ...settings import Settings, load_repo_dotenv
+from .app_auth import GitHubAppAuth, GitHubAuthError, GitHubTokenAuth, load_private_key_pem
 from .client import GitHubClient, GitHubError
 from .git_ops import GitOpError
 from .pipeline import PrPipeline
@@ -25,15 +28,91 @@ github_router = APIRouter()
 _CLIENT_CACHE: Optional[GitHubClient] = None
 _HTTP_CACHE: Optional[httpx.AsyncClient] = None
 _ACTIVE_PR_TASKS: Dict[str, asyncio.Task[Any]] = {}
+_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_BRANCH_NAME_RE = re.compile(r"^[A-Za-z0-9_./-]{1,100}$")
 
 
-def is_github_configured(settings: Settings) -> bool:
+class OpenPrRequest(BaseModel):
+    repo: Optional[str] = None
+    base_branch: Optional[str] = None
+    github_token: Optional[str] = None
+
+
+class MergePrRequest(BaseModel):
+    github_token: Optional[str] = None
+
+
+def _build_rate_limit_hook(audit: AuditChain):
+    def _on_rl(info: Dict[str, Any]) -> None:
+        audit.append(
+            actor_uid="system",
+            role="system",
+            action="github.rate_limited",
+            outcome="ok",
+            resource=str(info.get("path") or ""),
+            run_id=info.get("run_id"),
+            details=info,
+        )
+
+    return _on_rl
+
+
+def normalize_github_repo(raw: str) -> str:
+    """Normalize 'owner/repo' or 'https://github.com/owner/repo(.git)' -> 'owner/repo'."""
+    val = (raw or "").strip().rstrip("/")
+    val = re.sub(r"^https?://github\.com/", "", val, flags=re.IGNORECASE)
+    val = re.sub(r"^git@github\.com:", "", val, flags=re.IGNORECASE)
+    val = re.sub(r"\.git$", "", val, flags=re.IGNORECASE)
+    if not _REPO_SLUG_RE.match(val):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid GitHub repository. Use 'owner/repo' or 'https://github.com/owner/repo'.",
+        )
+    return val
+
+
+def _current_github_token(settings: Settings) -> str:
+    load_repo_dotenv(override_changed=True)
+    return (os.environ.get("GITHUB_TOKEN", "") or settings.github_token or "").strip()
+
+
+def _is_app_configured(settings: Settings) -> bool:
     return bool(
         settings.github_app_id
         and settings.github_app_installation_id
         and settings.github_app_private_key_path
         and settings.github_repo
     )
+
+
+def github_auth_mode(settings: Settings) -> Optional[str]:
+    if _is_app_configured(settings):
+        return "app"
+    if _current_github_token(settings):
+        return "token"
+    return None
+
+
+def is_github_configured(settings: Settings) -> bool:
+    return github_auth_mode(settings) is not None
+
+
+def _resolve_run_root(run_id: str, run_rec: Dict[str, Any], settings: Settings) -> Path:
+    root_str = str(run_rec.get("root_path") or "").strip()
+    if root_str and root_str != ".":
+        return Path(root_str).resolve()
+    if settings.workspace_root.is_dir():
+        matches = sorted(
+            (
+                p for p in settings.workspace_root.iterdir()
+                if p.is_dir() and not p.is_symlink() and p.name.endswith(f"_{run_id}")
+            ),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if matches:
+            return matches[0].resolve()
+    return Path(root_str or ".")
 
 
 def get_github_client(
@@ -43,20 +122,27 @@ def get_github_client(
     global _CLIENT_CACHE, _HTTP_CACHE
     if _CLIENT_CACHE is not None:
         return _CLIENT_CACHE
-    if not is_github_configured(settings):
-        raise HTTPException(status_code=503, detail="GitHub App integration is not configured")
-    try:
-        pem = load_private_key_pem(settings.github_app_private_key_path)
-    except GitHubAuthError as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
+    mode = github_auth_mode(settings)
+    if mode is None:
+        raise HTTPException(
+            status_code=503,
+            detail="GitHub credentials missing. Set GITHUB_TOKEN (or GITHUB_APP_*) in bridge/.env.",
+        )
     _HTTP_CACHE = httpx.AsyncClient(timeout=20.0)
-    auth = GitHubAppAuth(
-        app_id=settings.github_app_id,
-        pem=pem,
-        installation_id=settings.github_app_installation_id,
-        repo_full_name=settings.github_repo,
-        http=_HTTP_CACHE,
-    )
+    if mode == "app":
+        try:
+            pem = load_private_key_pem(settings.github_app_private_key_path)
+        except GitHubAuthError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        auth: Any = GitHubAppAuth(
+            app_id=settings.github_app_id,
+            pem=pem,
+            installation_id=settings.github_app_installation_id,
+            repo_full_name=settings.github_repo,
+            http=_HTTP_CACHE,
+        )
+    else:
+        auth = GitHubTokenAuth(_current_github_token(settings))
 
     def _on_rl(info: Dict[str, Any]) -> None:
         audit.append(
@@ -83,11 +169,14 @@ def github_status(
     _user: AuthedUser = Depends(require_perm("ops:view")),
     settings: Settings = Depends(get_settings),
 ):
-    configured = is_github_configured(settings)
+    mode = github_auth_mode(settings)
+    configured = mode is not None
     rate = _CLIENT_CACHE.rate_status() if _CLIENT_CACHE is not None else {"remaining": None, "reset": None}
     return {
         "configured": configured,
-        "repo": settings.github_repo if configured else None,
+        "auth_mode": mode,
+        "repo": settings.github_repo or None,
+        "base_branch": settings.github_base_branch or "main",
         "rate": rate,
     }
 
@@ -110,11 +199,11 @@ def get_pr_status(
 async def open_pr(
     run_id: str,
     request: Request,
+    body: Optional[OpenPrRequest] = Body(default=None),
     user: AuthedUser = Depends(require_run(any_perm="pr:open:any", own_perm="pr:open:own")),
     repo: Any = Depends(get_repo),
     audit: AuditChain = Depends(get_audit),
     settings: Settings = Depends(get_settings),
-    client: GitHubClient = Depends(get_github_client),
 ):
     run_rec = repo.get_run(run_id)
     if not run_rec:
@@ -124,14 +213,37 @@ async def open_pr(
     assurance = repo.get_assurance_case(run_id)
     if assurance is not None and not bool(assurance.get("passed")):
         raise HTTPException(status_code=409, detail="Run assurance check did not pass")
-    root_path = Path(str(run_rec.get("root_path") or "."))
+    root_path = _resolve_run_root(run_id, run_rec, settings)
     if not root_path.is_dir():
         raise HTTPException(status_code=409, detail="Run repository directory unavailable")
 
+    raw_repo = ((body.repo if body else None) or settings.github_repo or "").strip()
+    if not raw_repo:
+        raise HTTPException(
+            status_code=400,
+            detail="Target GitHub repository is required (e.g. 'owner/repo').",
+        )
+    target_repo = normalize_github_repo(raw_repo)
+    base_branch = ((body.base_branch if body else None) or settings.github_base_branch or "main").strip()
+    if not _BRANCH_NAME_RE.match(base_branch) or ".." in base_branch:
+        raise HTTPException(status_code=400, detail="Invalid base branch name.")
+
+    supplied_token = ((body.github_token if body else None) or "").strip()
+    per_req_http: Optional[httpx.AsyncClient] = None
+    if supplied_token:
+        per_req_http = httpx.AsyncClient(timeout=20.0)
+        client = GitHubClient(
+            GitHubTokenAuth(supplied_token),
+            per_req_http,
+            on_rate_limit=_build_rate_limit_hook(audit),
+        )
+    else:
+        client = get_github_client(settings=settings, audit=audit)
+
     pipe = PrPipeline(
         client=client,
-        repo_full=settings.github_repo,
-        base_branch=settings.github_base_branch,
+        repo_full=target_repo,
+        base_branch=base_branch,
         swarm_repo=repo,
         audit=audit,
         emit=_get_emitter(),
@@ -144,8 +256,8 @@ async def open_pr(
         goal = ACTIVE_OFFICE_RUNS[run_id].goal
 
     repo.upsert_pr_run(
-        run_id, repo=settings.github_repo, branch=f"agent/{run_id}",
-        base_branch=settings.github_base_branch, state="PUSHING",
+        run_id, repo=target_repo, branch=f"agent/{run_id}",
+        base_branch=base_branch, state="PUSHING",
     )
 
     async def _runner() -> None:
@@ -161,23 +273,26 @@ async def open_pr(
             )
         except (GitOpError, GitHubError) as exc:
             repo.upsert_pr_run(
-                run_id, repo=settings.github_repo, branch=f"agent/{run_id}",
-                base_branch=settings.github_base_branch, state="ERROR",
+                run_id, repo=target_repo, branch=f"agent/{run_id}",
+                base_branch=base_branch, state="ERROR",
             )
             audit.append(
                 actor_uid=user.uid, role=user.role, action="pr.open",
-                outcome="error", resource=f"{settings.github_repo}:agent/{run_id}",
+                outcome="error", resource=f"{target_repo}:agent/{run_id}",
                 run_id=run_id, details={"error": str(exc)[:300]},
             )
         except Exception:
             repo.upsert_pr_run(
-                run_id, repo=settings.github_repo, branch=f"agent/{run_id}",
-                base_branch=settings.github_base_branch, state="ERROR",
+                run_id, repo=target_repo, branch=f"agent/{run_id}",
+                base_branch=base_branch, state="ERROR",
             )
+        finally:
+            if per_req_http is not None:
+                await per_req_http.aclose()
 
     task = asyncio.create_task(_runner())
     _ACTIVE_PR_TASKS[run_id] = task
-    return {"run_id": run_id, "state": "PUSHING", "branch": f"agent/{run_id}"}
+    return {"run_id": run_id, "state": "PUSHING", "repo": target_repo, "base_branch": base_branch, "branch": f"agent/{run_id}"}
 
 
 @github_router.post("/api/runs/{run_id}/pr/merge")
@@ -185,16 +300,30 @@ async def open_pr(
 async def merge_pr(
     run_id: str,
     request: Request,
+    body: Optional[MergePrRequest] = Body(default=None),
     user: AuthedUser = Depends(require_run(any_perm="pr:merge")),
     repo: Any = Depends(get_repo),
     audit: AuditChain = Depends(get_audit),
     settings: Settings = Depends(get_settings),
-    client: GitHubClient = Depends(get_github_client),
 ):
+    supplied_token = ((body.github_token if body else None) or "").strip()
+    per_req_http: Optional[httpx.AsyncClient] = None
+    if supplied_token:
+        per_req_http = httpx.AsyncClient(timeout=20.0)
+        client = GitHubClient(
+            GitHubTokenAuth(supplied_token),
+            per_req_http,
+            on_rate_limit=_build_rate_limit_hook(audit),
+        )
+    else:
+        client = get_github_client(settings=settings, audit=audit)
+    pr_rec = repo.get_pr_run(run_id)
+    target_repo = str((pr_rec or {}).get("repo") or settings.github_repo or "")
+    base_branch = str((pr_rec or {}).get("base_branch") or settings.github_base_branch or "main")
     pipe = PrPipeline(
         client=client,
-        repo_full=settings.github_repo,
-        base_branch=settings.github_base_branch,
+        repo_full=target_repo,
+        base_branch=base_branch,
         swarm_repo=repo,
         audit=audit,
         emit=_get_emitter(),
@@ -203,3 +332,6 @@ async def merge_pr(
         return await pipe.merge(run_id, reviewer_uid=user.uid, reviewer_role=user.role)
     except GitHubError as exc:
         raise HTTPException(status_code=exc.status or 502, detail=str(exc))
+    finally:
+        if per_req_http is not None:
+            await per_req_http.aclose()

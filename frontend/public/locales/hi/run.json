@@ -152,7 +152,18 @@
     "mergePrTitle": "जांचा गया PR मर्ज करें",
     "approvePlanTitle": "रन प्लान मंज़ूर करें",
     "needsDevRole": "डेवलपर या एडमिन रोल चाहिए",
-    "needsReviewerRole": "रिव्यूअर या एडमिन रोल चाहिए"
+    "needsReviewerRole": "रिव्यूअर या एडमिन रोल चाहिए",
+    "ghConnected": "GitHub कनेक्ट है ({{mode}})",
+    "ghNotSet": "GitHub टोकन अभी सेट नहीं है — bridge/.env में GITHUB_TOKEN जोड़ें।",
+    "targetRepoHeading": "लक्ष्य GitHub रिपॉजिटरी और टोकन",
+    "repoPlaceholder": "owner/repo या https://github.com/owner/repo",
+    "tokenOptionalPlaceholder": "GitHub टोकन (वैकल्पिक — .env डिफ़ॉल्ट इस्तेमाल होगा)",
+    "tokenPlaceholder": "GitHub टोकन (ghp_... / github_pat_...)",
+    "baseBranchLabel": "बेस ब्रांच:",
+    "tokenNote": "टोकन सिर्फ़ इस PR अनुरोध के लिए API पर भेजा जाता है — localStorage, डेटाबेस या ऑडिट लॉग में सेव नहीं होता।",
+    "repoRequiredMsg": "PR खोलने से पहले लक्ष्य GitHub रिपॉजिटरी दर्ज करें।",
+    "tokenRequiredMsg": "कृपया GitHub Personal Access Token पेस्ट करें (या bridge/.env में GITHUB_TOKEN सेट करें)।",
+    "startedForMsg": "{{repo}} ({{branch}}) के लिए PR पाइपलाइन शुरू हुई।"
   },
   "admin": {
     "title": "एडमिन · यूज़र और ऑडिट चेन",

@@ -109,9 +109,11 @@ export function applyEvent(e: Envelope, instant = false) {
     }
     case 'worker.hired': {
       const a: AgentUI = { ...p.agent, pending: 0, done: 0, failed: 0, outputs: [] };
+      const curState = useStore.getState();
+      if (curState.agents[a.id]) break;
       useStore.setState({
-        agents: { ...useStore.getState().agents, [a.id]: a },
-        order: [...useStore.getState().order, a.id],
+        agents: { ...curState.agents, [a.id]: a },
+        order: curState.order.includes(a.id) ? curState.order : [...curState.order, a.id],
       });
       // the manager is already at her desk when the day starts — she does not walk in from reception
       director.spawn(defFromHire(p), instant || a.role === 'manager');

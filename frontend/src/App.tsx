@@ -57,14 +57,18 @@ export default function App() {
     }
   }, []);
 
-  // Deep-link runs into workspace; otherwise loop the local ambient simulation on landing.
+  // Deep-link runs into workspace once on mount; otherwise loop ambient simulation on landing.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const deepRunId = params.get('run_id');
     if (deepRunId && typeof (engine as any).attachToRun === 'function') {
       (engine as any).attachToRun(deepRunId);
-      return;
     }
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('run_id')) return;
     if (phase === 'landing') {
       ambientEngine.start(appMode === 'swarm' ? 'Best go-to-market plan for a student-run coffee cart' : GOLDEN_GOAL);
       ambientEngine.setSpeed(2);

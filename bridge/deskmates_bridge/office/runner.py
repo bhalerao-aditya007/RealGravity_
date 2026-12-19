@@ -1336,7 +1336,7 @@ class OfficeRunner:
                         "worker",
                         coder_prompt,
                         coder_system,
-                        max_tokens=4800 if attempt == 0 else 5600,
+                        max_tokens=6144 if attempt == 0 else 8192,
                         temperature=0.15,
                     )
                     parsed_files, parse_errors = _parse_generated_files(code_out)

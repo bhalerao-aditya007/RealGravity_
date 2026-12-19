@@ -117,6 +117,8 @@ class LiveEngine implements RunEngine {
   private stream: EventStream | null = null;
   private client: ApiClient = new HttpClient();
   private currentRunId: string | null = null;
+  private attachingRunId: string | null = null;
+  private attachGen = 0;
   private replayTimer: ReturnType<typeof setTimeout> | null = null;
   private replayPaused = false;
   private replaySpeed = 1;
@@ -257,8 +259,18 @@ class LiveEngine implements RunEngine {
       useStore.setState({ offline: true });
     }
   }
+  private disconnectStream() {
+    this.clearReplayTimer();
+    this.clearFlushTimer();
+    this.stream?.stop();
+    this.stream = null;
+  }
   async attachToRun(runId: string) {
-    this.stop();
+    // Never cancel the backend task or double-apply backlog when React StrictMode re-mounts.
+    if (this.currentRunId === runId && (this.stream || this.attachingRunId === runId)) return;
+    const gen = ++this.attachGen;
+    this.attachingRunId = runId;
+    this.disconnectStream();
     director.reset();
     useStore.getState().resetRun(`Attached run ${runId}`);
     this.replayTape = [];
@@ -266,19 +278,28 @@ class LiveEngine implements RunEngine {
     useStore.setState({ phase: 'workspace', mode: 'replay', currentRunId: runId, offline: false, demoMode: false } as any);
     try {
       const backlog = await this.client.getEvents(runId, 0, 1000);
+      if (this.attachGen !== gen) return;
       let lastSeq = 0;
+      const seenSeq = new Set<number>();
       for (const rawEv of backlog.events || []) {
         const ev = parseEvent(rawEv);
-        if (!ev) continue;
+        if (!ev || seenSeq.has(ev.seq)) continue;
+        seenSeq.add(ev.seq);
         this.replayTape.push(ev);
         applyEvent(ev, false);
         lastSeq = Math.max(lastSeq, ev.seq);
       }
       useStore.setState({ runEvents: this.replayTape.slice(-600) });
       this.stream = new HttpStream();
-      this.stream.start(runId, lastSeq, (e) => this.enqueueLiveEvent(e));
+      this.stream.start(runId, lastSeq, (e) => {
+        if (e.seq != null && seenSeq.has(e.seq)) return;
+        if (e.seq != null) seenSeq.add(e.seq);
+        this.enqueueLiveEvent(e);
+      });
     } catch {
-      useStore.setState({ offline: true });
+      if (this.attachGen === gen) useStore.setState({ offline: true });
+    } finally {
+      if (this.attachGen === gen) this.attachingRunId = null;
     }
   }
   stop() {

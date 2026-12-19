@@ -112,5 +112,17 @@
     "rerun_mismatches": 0,
     "secret_hits": 0,
     "mismatches": []
+  },
+  "verify_v5_dec03_or": {
+    "verdict": "PASS",
+    "run_dir": "bench\\results\\verify_v5_dec03_or",
+    "chain_ok": true,
+    "chain_records": 26,
+    "sig_ok": true,
+    "rederived_ok": true,
+    "rerun_checked": 1,
+    "rerun_mismatches": 0,
+    "secret_hits": 0,
+    "mismatches": []
   }
 }

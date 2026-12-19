@@ -97,6 +97,10 @@ class CoderAgent(BaseAgent):
                 code_text = re.sub(r"^```[a-zA-Z0-9_-]*\s*\n?", "", code_text)
                 code_text = re.sub(r"\n?```\s*$", "", code_text).strip()
 
+        if code_text.strip().startswith("```"):
+            code_text = re.sub(r"^```[a-zA-Z0-9_-]*\s*\n?", "", code_text.strip())
+            code_text = re.sub(r"\n?```\s*$", "", code_text).strip()
+
         if use_patch_blocks and "<<<SEARCH" in code_text:
             patched = _apply_search_replace(existing_code, code_text)
             if patched:

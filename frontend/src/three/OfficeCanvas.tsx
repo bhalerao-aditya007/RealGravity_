@@ -171,13 +171,18 @@ function WhiteboardSync() {
 
 export function OfficeCanvas({ ambient = false }: { ambient?: boolean }) {
   const post = useStore((s) => s.settings.post);
-  const dpr = useStore((s) => (s.settings.shadows === 'high' ? [1, 2] : [1, 1.5]));
+  const storeDpr = useStore((s) => (s.settings.shadows === 'high' ? [1, 2] : [1, 1.5]));
+  const isLowEnd =
+    typeof window !== 'undefined' &&
+    (window.innerWidth <= 767 || ((navigator as any).deviceMemory && (navigator as any).deviceMemory <= 4));
+  const useShadows = !ambient && !isLowEnd;
+  const effectiveDpr: number | [number, number] = ambient || isLowEnd ? 1 : (storeDpr as [number, number]);
   return (
     <Canvas
-      shadows={!ambient}
-      dpr={ambient ? 1 : (dpr as [number, number])}
+      shadows={useShadows}
+      dpr={effectiveDpr}
       camera={{ position: PRESETS.iso.pos, fov: 42, near: 0.5, far: 400 }}
-      gl={{ antialias: !ambient, powerPreference: 'high-performance' }}
+      gl={{ antialias: !ambient && !isLowEnd, powerPreference: isLowEnd ? 'low-power' : 'high-performance' }}
       onCreated={({ gl }) => {
         gl.toneMapping = post ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
         gl.toneMappingExposure = 1.05;

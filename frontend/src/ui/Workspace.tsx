@@ -23,6 +23,8 @@ import { SwarmPanel, SwarmRoster } from '@/swarm/SwarmPanel';
 import PreMortemCard from './PreMortemCard';
 import PlanReview from './PlanReview';
 import { useIsMobile } from './useIsMobile';
+import { MobileAgentList } from './MobileAgentList';
+import { MobileBottomNav } from './MobileBottomNav';
 
 const OfficeCanvas = lazy(() => import('@/three/OfficeCanvas').then((m) => ({ default: m.OfficeCanvas })));
 const SwarmCanvas = lazy(() => import('@/swarm/SwarmCanvas').then((m) => ({ default: m.SwarmCanvas })));
@@ -43,6 +45,7 @@ export function Workspace() {
   const logout = useAuthStore((s) => s.logout);
   const [prOpen, setPrOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [mobileShow3d, setMobileShow3d] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -87,11 +90,25 @@ export function Workspace() {
       <div className="flex-1 flex min-h-0 relative">
         {appMode === 'swarm' ? <SwarmRoster /> : <LeftPanel />}
 
-        <main id="main-content" className="flex-1 relative min-w-0">
-          {!isMobile && (
-            <Suspense fallback={null}>
-              {appMode === 'swarm' ? <SwarmCanvas /> : <OfficeCanvas />}
-            </Suspense>
+        <main id="main-content" className="flex-1 relative min-w-0 flex flex-col">
+          {isMobile && !mobileShow3d ? (
+            <MobileAgentList show3d={false} onToggle3d={() => setMobileShow3d(true)} />
+          ) : (
+            <div className="flex-1 relative min-w-0 min-h-[260px]">
+              <Suspense fallback={null}>
+                {appMode === 'swarm' ? <SwarmCanvas /> : <OfficeCanvas />}
+              </Suspense>
+              {isMobile && (
+                <button
+                  type="button"
+                  onClick={() => setMobileShow3d(false)}
+                  className="absolute top-3 left-3 z-20 min-h-[44px] rounded-xl border border-ink/25 bg-white/95 px-3 py-2 text-xs font-heading font-semibold text-ink shadow-md flex items-center gap-1.5"
+                >
+                  <Icon d={I.list} size={15} />
+                  <span>{t('common:actions.view2d')}</span>
+                </button>
+              )}
+            </div>
           )}
           {appMode !== 'swarm' && <Minimap />}
           {appMode !== 'swarm' && <TriageBanner />}
@@ -213,7 +230,13 @@ export function Workspace() {
         </main>
       </div>
 
-      <EventLog />
+      <div className="pb-16 md:pb-0">
+        <EventLog />
+      </div>
+      <MobileBottomNav
+        onTogglePr={() => { setPrOpen((v) => !v); setAdminOpen(false); }}
+        onToggleAdmin={() => { setAdminOpen((v) => !v); setPrOpen(false); }}
+      />
     </div>
   );
 }

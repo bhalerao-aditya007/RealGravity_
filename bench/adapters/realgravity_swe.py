@@ -64,6 +64,51 @@ def check_swebench_installed() -> Dict[str, Any]:
         return {"available": False, "reason": str(exc)}
 
 
+async def run_instance_with_realgravity(
+    instance: Dict[str, Any],
+    repo_dir: Path,
+    llm_caller: Any,
+    *,
+    model_name: str = "realgravity-bash",
+    max_steps: int = 8,
+    cmd_timeout_s: float = 20.0,
+) -> Dict[str, str]:
+    """
+    Solve one SWE-bench instance using the sandboxed `BashAgent` ReAct loop over
+    a checked-out `repo_dir` at `base_commit`, returning a standard SWE-bench prediction dict.
+    Never accesses hidden `FAIL_TO_PASS` test patches.
+    """
+    bridge_dir = REPO_ROOT / "bridge"
+    if str(bridge_dir) not in sys.path:
+        sys.path.insert(0, str(bridge_dir))
+    from deskmates_bridge.swarm.agents.bash_agent import BashAgent
+
+    instance_id = str(instance.get("instance_id") or "unknown")
+    problem = str(instance.get("problem_statement") or "")
+    hints = str(instance.get("hints_text") or "").strip()
+    goal = problem if not hints else f"{problem}\n\nHints:\n{hints[:1200]}"
+    hits = localize_files(repo_dir, goal, top_k=6)
+    targets = [p for p, _ in hits]
+
+    orig_files: Dict[str, str] = {}
+    for rel in targets:
+        p = repo_dir / rel
+        if p.is_file():
+            orig_files[rel] = p.read_text(encoding="utf-8", errors="replace")
+
+    agent = BashAgent(llm_caller, max_steps=max_steps, cmd_timeout_s=cmd_timeout_s)
+    updated_files, _meta = await agent.solve(goal=goal, repo_dir=repo_dir, allowed_files=targets)
+
+    # Read originals for any newly modified file outside initial localized set.
+    for rel in updated_files:
+        if rel not in orig_files:
+            p = repo_dir / rel
+            orig_files[rel] = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+
+    patch_diff = files_to_unified_diff(orig_files, updated_files) if updated_files else ""
+    return build_prediction_record(instance_id, model_name, patch_diff)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="RealGravity SWE-bench Adapter Status / Manifest Helper")
     parser.add_argument("--check", action="store_true")

@@ -41,6 +41,7 @@ class ComplexityAssessment:
     recommended_alias: str
     reason: str
     factors: Dict[str, Any] = field(default_factory=dict)
+    recommended_arm: str = "A0"
 
 
 def _shannon_entropy(text: str) -> float:
@@ -122,6 +123,7 @@ def assess_complexity(
             recommended_alias="fast",
             reason="low_complexity_single_agent_sufficient",
             factors={"words": len(words), "entropy": round(entropy, 3), "sec_hits": sec_hits, "arch_hits": arch_hits, **scope},
+            recommended_arm="A0",
         )
 
     if score < 0.65:
@@ -132,8 +134,9 @@ def assess_complexity(
             worthy=True,
             recommended_n=rec_n,
             recommended_alias="code" if task_kind == "build" else "lead",
-            reason="moderate_complexity_capped_swarm",
+            reason="moderate_complexity_lean_het_verify",
             factors={"words": len(words), "entropy": round(entropy, 3), "sec_hits": sec_hits, "arch_hits": arch_hits, **scope},
+            recommended_arm="E2-het-fast" if task_kind == "build" else "E3-het",
         )
 
     return ComplexityAssessment(
@@ -144,4 +147,5 @@ def assess_complexity(
         recommended_alias="manager_escalation",
         reason="high_complexity_or_security_risk",
         factors={"words": len(words), "entropy": round(entropy, 3), "sec_hits": sec_hits, "arch_hits": arch_hits, **scope},
+        recommended_arm="E3-het",
     )

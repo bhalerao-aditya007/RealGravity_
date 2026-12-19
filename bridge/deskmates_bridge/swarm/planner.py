@@ -44,6 +44,74 @@ class SwarmCell:
     token_cap: int = BudgetsConfig().cell_tokens
 
 
+def build_execution_brief(
+    synthesis_approach: Dict[str, Any],
+    *,
+    premortem_risks: Optional[List[str]] = None,
+    critiques: Optional[List[Dict[str, Any]]] = None,
+    constraints: Optional[List[str]] = None,
+    max_chars: int = 2400,
+) -> Dict[str, Any]:
+    """Package deliberation outputs (synthesis, pre-mortem risks, high critiques) for build agents."""
+    summary = str(synthesis_approach.get("synthesis_summary") or "").strip()
+    risks = [str(r).strip() for r in (premortem_risks or []) if str(r).strip()][:6]
+
+    high_crits: List[Dict[str, str]] = []
+    for c in (critiques or []):
+        sev = str(c.get("severity") or "").lower()
+        if sev not in ("high", "blocker", "medium"):
+            continue
+        obj = str(c.get("objection") or "").strip()
+        if not obj or obj.startswith("```"):
+            continue
+        entry: Dict[str, str] = {"severity": sev, "objection": obj[:260]}
+        fix = str(c.get("fix") or "").strip()
+        if fix:
+            entry["fix"] = fix[:180]
+        cex = str(c.get("counterexample") or "").strip()
+        if cex:
+            entry["counterexample"] = cex[:180]
+        high_crits.append(entry)
+    # Prioritize blocker/high before medium, cap at 5 items to keep prompts lean.
+    sev_rank = {"blocker": 0, "high": 1, "medium": 2}
+    high_crits.sort(key=lambda x: sev_rank.get(x["severity"], 3))
+    high_crits = high_crits[:5]
+
+    default_constraints = {"Must be verifiable and modular"}
+    clean_constraints = [
+        str(x).strip()
+        for x in (constraints or [])
+        if str(x).strip() and str(x).strip() not in default_constraints
+    ][:8]
+
+    sections: List[str] = []
+    if summary:
+        sections.append(f"Selected architecture synthesis:\n{summary[:900]}")
+    if risks:
+        sections.append("Mandatory risk invariants to prevent:\n" + "\n".join(f"- {r}" for r in risks))
+    if high_crits:
+        crit_lines: List[str] = []
+        for item in high_crits:
+            line = f"- [{item['severity'].upper()}] {item['objection']}"
+            if item.get("counterexample"):
+                line += f" (Counterexample: {item['counterexample']})"
+            if item.get("fix"):
+                line += f" | Fix: {item['fix']}"
+            crit_lines.append(line)
+        sections.append("Key adversarial findings to satisfy:\n" + "\n".join(crit_lines))
+    if clean_constraints:
+        sections.append("Active constraints:\n" + "\n".join(f"- {c}" for c in clean_constraints))
+
+    rendered = "\n\n".join(sections).strip()[:max_chars]
+    return {
+        "summary": summary[:900],
+        "premortem_risks": risks,
+        "high_critiques": high_crits,
+        "constraints": clean_constraints,
+        "rendered": rendered,
+    }
+
+
 class TaskPlanner:
     def __init__(self, root_path: str | Path) -> None:
         self.root = Path(root_path).resolve()
@@ -70,8 +138,12 @@ class TaskPlanner:
         goal: str,
         synthesis_approach: Dict[str, Any],
         target_files: Optional[List[str]] = None,
+        *,
+        premortem_risks: Optional[List[str]] = None,
+        critiques: Optional[List[Dict[str, Any]]] = None,
+        constraints: Optional[List[str]] = None,
     ) -> List[SwarmCell]:
-        """Creates non-overlapping cells using explicit targets, synthesis paths, or repo discovery (H2 fix)."""
+        """Creates non-overlapping cells carrying deliberation synthesis, risks, and critiques."""
         files = list(target_files or [])
         if not files:
             synth_targets = synthesis_approach.get("target_files")
@@ -82,6 +154,13 @@ class TaskPlanner:
         if not files:
             files = ["solution.py"]
         cells: List[SwarmCell] = []
+
+        exec_brief = build_execution_brief(
+            synthesis_approach,
+            premortem_risks=premortem_risks,
+            critiques=critiques,
+            constraints=constraints,
+        )
 
         for f in files:
             assert_path_in_scope(self.root, f)
@@ -103,6 +182,9 @@ class TaskPlanner:
                     "write_set": [file_path],
                     "interface": f"Updates to {file_path}",
                     "acceptance_tests": [f"test_contract_{cell_id}_acceptance"],
+                    "execution_brief": exec_brief["rendered"],
+                    "invariants": exec_brief["premortem_risks"],
+                    "critiques": exec_brief["high_critiques"],
                 },
             )
             cells.append(cell)

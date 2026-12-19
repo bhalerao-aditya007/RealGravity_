@@ -145,7 +145,7 @@ const payloadFor: Record<string, z.ZodTypeAny> = {
     eta_sim_s: z.number().optional(),
   }).passthrough(),
   'agent.break_start': z.object({ agent_id: z.string(), kind: z.enum(['coffee', 'breakfast', 'lunch', 'dinner', 'chill']), duration_sim_s: z.number(), reason: z.string().optional() }).passthrough(),
-  'agent.chat': z.object({ agent_id: z.string(), with_agent_id: z.string(), duration_ms: z.number(), line: z.string() }).passthrough(),
+  'agent.chat': z.object({ agent_id: z.string().optional(), with_agent_id: z.string(), duration_ms: z.number(), line: z.string() }).passthrough(),
   'agent.break_end': z.object({ agent_id: z.string() }).passthrough(),
   'message.sent': z.object({ from_agent_id: z.string(), to_agent_id: z.string(), kind: z.enum(['task', 'result', 'note']), preview: z.string() }).passthrough(),
   'blackboard.note': z.object({ id: z.string(), author_agent_id: z.string(), topic: z.string(), note: z.string(), ts: z.string() }).passthrough(),

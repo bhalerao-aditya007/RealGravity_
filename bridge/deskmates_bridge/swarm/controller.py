@@ -40,7 +40,7 @@ from .verify.pipeline import SandboxedTestRunner, VerificationPipeline, build_sa
 from .verify.score import SelectionScorer
 
 
-_SKIP_COPY_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
+_SKIP_COPY_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".hypothesis", ".mypy_cache"}
 
 
 def run_visible_tests(
@@ -68,7 +68,7 @@ def run_visible_tests(
     if not visible_tests:
         return True, "no visible tests", []
 
-    with tempfile.TemporaryDirectory(prefix="rg_vis_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="rg_vis_", ignore_cleanup_errors=True) as tmp:
         work = Path(tmp)
         for p in root.rglob("*"):
             if any(part in _SKIP_COPY_DIRS for part in p.parts):

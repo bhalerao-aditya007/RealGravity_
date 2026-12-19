@@ -31,17 +31,36 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
   const runEvents = useStore((s) => s.runEvents);
   const [pr, setPr] = useState<PrRunRec | null>(null);
   const [rounds, setRounds] = useState<CiRoundRec[]>([]);
+  const [ghStatus, setGhStatus] = useState<{ configured: boolean; auth_mode: string | null; repo: string | null; base_branch: string | null } | null>(null);
+  const [repoInput, setRepoInput] = useState('');
+  const [baseBranchInput, setBaseBranchInput] = useState('main');
+  const [tokenInput, setTokenInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!runId || runId === 'local') return;
     try {
-      const data = await apiFetch<{ pr: PrRunRec | null; ci_rounds: CiRoundRec[] }>(
-        `/api/runs/${encodeURIComponent(runId)}/pr`,
-      );
+      const [data, st] = await Promise.all([
+        apiFetch<{ pr: PrRunRec | null; ci_rounds: CiRoundRec[] }>(
+          `/api/runs/${encodeURIComponent(runId)}/pr`,
+        ),
+        apiFetch<{ configured: boolean; auth_mode?: string | null; repo?: string | null; base_branch?: string | null }>(
+          '/api/github/status',
+        ).catch(() => null),
+      ]);
       setPr(data.pr);
       setRounds(data.ci_rounds ?? []);
+      if (st) {
+        setGhStatus({
+          configured: st.configured,
+          auth_mode: st.auth_mode ?? null,
+          repo: st.repo ?? null,
+          base_branch: st.base_branch ?? 'main',
+        });
+        setRepoInput((prev) => prev || data.pr?.repo || st.repo || '');
+        setBaseBranchInput((prev) => (prev && prev !== 'main') ? prev : (data.pr?.base_branch || st.base_branch || 'main'));
+      }
     } catch (err: any) {
       setMsg(err?.message ?? 'Failed to load PR status');
     }
@@ -59,11 +78,29 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
   const fixEvents = runEvents.filter((e) => e.type === 'ci.fix_round').slice(-5);
 
   const openPr = async () => {
+    const trimmedRepo = repoInput.trim();
+    const trimmedToken = tokenInput.trim();
+    if (!trimmedRepo) {
+      setMsg("Please enter the target GitHub repository (e.g. 'owner/repo' or full GitHub URL) before opening a PR.");
+      return;
+    }
+    if (!trimmedToken && !ghStatus?.configured) {
+      setMsg('Please paste a GitHub Personal Access Token (or configure GITHUB_TOKEN in bridge/.env).');
+      return;
+    }
     setBusy(true);
     setMsg(null);
     try {
-      await apiFetch(`/api/runs/${encodeURIComponent(runId)}/pr`, { method: 'POST' });
-      setMsg('PR pipeline started.');
+      const payload: Record<string, string> = {
+        repo: trimmedRepo,
+        base_branch: baseBranchInput.trim() || 'main',
+      };
+      if (trimmedToken) payload.github_token = trimmedToken;
+      await apiFetch(`/api/runs/${encodeURIComponent(runId)}/pr`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setMsg(`PR pipeline started for ${trimmedRepo} (${baseBranchInput.trim() || 'main'}).`);
       await load();
     } catch (err: any) {
       setMsg(err?.message ?? 'Failed to open PR');
@@ -76,7 +113,11 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
     setBusy(true);
     setMsg(null);
     try {
-      await apiFetch(`/api/runs/${encodeURIComponent(runId)}/pr/merge`, { method: 'POST' });
+      const trimmedToken = tokenInput.trim();
+      await apiFetch(`/api/runs/${encodeURIComponent(runId)}/pr/merge`, {
+        method: 'POST',
+        body: JSON.stringify(trimmedToken ? { github_token: trimmedToken } : {}),
+      });
       setMsg('Pull request merged.');
       await load();
     } catch (err: any) {
@@ -133,6 +174,52 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
           {msg}
         </div>
       )}
+
+      {ghStatus && (
+        <div
+          className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+            ghStatus.configured
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-amber-50 border-amber-200 text-amber-800'
+          }`}
+        >
+          {ghStatus.configured
+            ? `GitHub connected (${ghStatus.auth_mode === 'app' ? 'GitHub App' : 'GITHUB_TOKEN'})`
+            : 'GitHub token not set yet — add GITHUB_TOKEN (or GITHUB_APP_*) to bridge/.env.'}
+        </div>
+      )}
+
+      <div className="space-y-2 rounded-xl bg-paper p-3 border border-ink/10">
+        <div className="font-heading font-semibold text-[10px] uppercase text-ink/60">Target GitHub Repository & Token</div>
+        <input
+          type="text"
+          value={repoInput}
+          onChange={(e) => setRepoInput(e.target.value)}
+          placeholder="owner/repo or https://github.com/owner/repo"
+          className="w-full rounded-lg border border-ink/20 bg-white px-2.5 py-1.5 text-[11px] font-mono outline-none focus:border-ink/50"
+        />
+        <input
+          type="password"
+          value={tokenInput}
+          onChange={(e) => setTokenInput(e.target.value)}
+          autoComplete="off"
+          placeholder={ghStatus?.configured ? 'GitHub token (optional — using .env default)' : 'GitHub token (ghp_... / github_pat_...)'}
+          className="w-full rounded-lg border border-ink/20 bg-white px-2.5 py-1.5 text-[11px] font-mono outline-none focus:border-ink/50"
+        />
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] text-ink/60 whitespace-nowrap">Base branch:</span>
+          <input
+            type="text"
+            value={baseBranchInput}
+            onChange={(e) => setBaseBranchInput(e.target.value)}
+            placeholder="main"
+            className="flex-1 rounded-lg border border-ink/20 bg-white px-2 py-1 text-[11px] font-mono outline-none focus:border-ink/50"
+          />
+        </div>
+        <div className="text-[10px] text-ink/50">
+          Token is sent over the API for this PR request only — never saved to localStorage, database, or audit logs.
+        </div>
+      </div>
 
       {pr ? (
         <div className="space-y-2 rounded-xl bg-paper p-3 border border-ink/10">

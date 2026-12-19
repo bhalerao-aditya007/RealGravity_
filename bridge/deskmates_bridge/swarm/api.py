@@ -801,16 +801,30 @@ def get_deliverables(
             target = ACTIVE_OFFICE_RUNS[run_id].output_dir.resolve()
         else:
             rec = GLOBAL_REPO.get_run(run_id)
-            root_str = str(rec.get("root_path") or "") if rec else ""
-            if not root_str:
+            root_str = str(rec.get("root_path") or "").strip() if rec else ""
+            if root_str and root_str != ".":
+                target = Path(root_str).resolve()
+            elif _SETTINGS.workspace_root.is_dir():
+                matches = sorted(
+                    (
+                        p for p in _SETTINGS.workspace_root.iterdir()
+                        if p.is_dir() and not p.is_symlink() and p.name.endswith(f"_{run_id}")
+                    ),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                if not matches:
+                    return {"files": {}}
+                target = matches[0].resolve()
+            else:
                 return {"files": {}}
-            target = Path(root_str).resolve()
     elif dir:
         try:
             target = resolve_in_root(
                 _SETTINGS.workspace_root,
                 dir,
                 mode="read",
+                allow_absolute_inside=True,
                 context=f"deliverables:{user.uid}",
             )
         except PathViolation as v:

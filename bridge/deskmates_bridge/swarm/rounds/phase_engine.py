@@ -18,6 +18,28 @@ from .personas import SwarmSeat, compute_distinctness
 from .tally import SwarmBallot, VoteTallyEngine
 
 
+async def _gather_with_quorum(
+    coros: List[Any],
+    *,
+    phase: str,
+    min_fraction: float = 0.5,
+) -> None:
+    """Run seat coroutines tolerating isolated rate-limit/upstream errors when quorum is met."""
+    if not coros:
+        return
+    results = await asyncio.gather(*coros, return_exceptions=True)
+    errors = [r for r in results if isinstance(r, BaseException)]
+    if not errors:
+        return
+    for e in errors:
+        if isinstance(e, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
+            raise e
+    succeeded = len(results) - len(errors)
+    needed = max(1, int(len(results) * min_fraction + 0.9999))
+    if succeeded < needed:
+        raise errors[0]
+
+
 def _extract_json_obj(raw: str) -> Optional[Dict[str, Any]]:
     try:
         m = re.search(r"\{.*\}", raw, re.DOTALL)
@@ -275,7 +297,7 @@ class PhaseEngine:
             conf = max(0.05, min(1.0, float(parsed.get("confidence", 0.7))))
             self.record_proposal(seat.seat_id, title, approach, assumptions, risks, conf)
 
-        await asyncio.gather(*[_run_seat(s) for s in self.seats])
+        await _gather_with_quorum([_run_seat(s) for s in self.seats], phase="diverge", min_fraction=0.5)
         self.finalize_diverge()
 
     def finalize_diverge(self) -> Tuple[bool, float]:
@@ -413,7 +435,7 @@ class PhaseEngine:
                         "content": f"Cluster {c.id} ({c.name}): {c.summary[:1600]}",
                     },
                 ],
-                "max_tokens": 1200,
+                "max_tokens": 600,
                 "temperature": seat.temperature,
             }
             res = await llm_caller(req, agent_id=seat.seat_id, role="critic")
@@ -452,7 +474,7 @@ class PhaseEngine:
             for c_id, assigned_seats in assignments.items()
             for s in assigned_seats
         ]
-        await asyncio.gather(*coros)
+        await _gather_with_quorum(coros, phase="critique", min_fraction=0.5)
         self.finalize_critique()
 
     def finalize_critique(self) -> None:
@@ -577,7 +599,7 @@ class PhaseEngine:
                 veto_objection=str(veto_o) if veto_o else None,
             )
 
-        await asyncio.gather(*[_run_vote(s) for s in self.seats])
+        await _gather_with_quorum([_run_vote(s) for s in self.seats], phase="vote", min_fraction=0.5)
         return self.finalize_vote()
 
     def finalize_vote(self) -> Any:

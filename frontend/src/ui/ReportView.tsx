@@ -5,7 +5,7 @@ import { fmtEffort } from '@/state/events';
 import { engine } from '@/state/engine';
 import { downloadProjectZip, downloadMarkdownReport, downloadSingleFile } from '@/services/projectBundle';
 import { HttpClient } from '@/api/client';
-import { PRODUCT_NAME } from '@/config/env';
+import { PRODUCT_NAME, USE_MOCK } from '@/config/env';
 import { AssuranceView } from './AssuranceView';
 
 function Md({ text }: { text: string }) {
@@ -40,6 +40,9 @@ export function ReportView() {
   const agents = useStore((s) => s.agents);
   const tasks = useStore((s) => s.tasks);
   const checkpoint = useStore((s) => s.checkpoint);
+  const currentRunId = useStore((s) => (s as any).currentRunId as string | undefined);
+  const demoMode = useStore((s) => s.demoMode);
+  const isSimulation = USE_MOCK || demoMode;
   const [branchStatus, setBranchStatus] = useState<'idle' | 'merged' | 'discarded'>('idle');
 
   const [activeTab, setActiveTab] = useState<'report' | 'files' | 'assurance'>('report');
@@ -49,22 +52,33 @@ export function ReportView() {
   const [zipping, setZipping] = useState(false);
 
   const dirMatch = report?.report_markdown?.match(/\*\*Output Directory:\*\*\s*`([^`]+)`/);
+  const firstSourceUrl = report?.sources?.[0]?.url ?? '';
   const localOutputDir = dirMatch
-    ? dirMatch[1]
-    : (report?.sources?.[0]?.url
-      ? report.sources[0].url.replace(/^file:\/\/\/?/, '').replace(/\/[^/]+$/, '').replace(/\//g, '\\')
+    ? dirMatch[1].trim()
+    : (firstSourceUrl.startsWith('file://')
+      ? decodeURIComponent(firstSourceUrl.replace(/^file:\/\/\/?/, '')).replace(/\/[^/]+$/, '').replace(/\//g, '\\')
       : '');
   const projectName = localOutputDir.split(/[\\/]/).filter(Boolean).pop() || `${PRODUCT_NAME}-Output`;
 
   const [realFiles, setRealFiles] = useState<Record<string, string>>({});
+  const [deliverablesError, setDeliverablesError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open || !localOutputDir) {
+    if (!open) return;
+    if (isSimulation) {
       setRealFiles({});
+      setDeliverablesError(null);
       return;
     }
+    const useRunId = Boolean(currentRunId && currentRunId !== 'local');
+    if (!useRunId && !localOutputDir) {
+      setRealFiles({});
+      setDeliverablesError(null);
+      return;
+    }
+    setDeliverablesError(null);
     new HttpClient()
-      .getDeliverables(localOutputDir)
+      .getDeliverables(useRunId ? currentRunId! : localOutputDir, useRunId ? 'run_id' : 'dir')
       .then((d) => {
         if (d.files && Object.keys(d.files).length > 0) {
           setRealFiles(d.files);
@@ -73,10 +87,11 @@ export function ReportView() {
           setRealFiles({});
         }
       })
-      .catch(() => {
+      .catch((err: any) => {
         setRealFiles({});
+        setDeliverablesError(err?.message ?? 'Failed to load deliverables from control plane');
       });
-  }, [open, localOutputDir]);
+  }, [open, isSimulation, currentRunId, localOutputDir]);
 
   const files = realFiles;
   const fileKeys = useMemo(() => Object.keys(files), [files]);
@@ -216,7 +231,13 @@ export function ReportView() {
         <div className="px-6 py-2.5 bg-amber-500/10 border-b border-amber-500/20 flex items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2 text-ink/80 font-mono min-w-0 flex-1">
             <span className="font-semibold text-amber-700 whitespace-nowrap shrink-0">Output Folder:</span>
-            <span className="bg-paper px-2 py-0.5 rounded border border-ink/10 truncate max-w-[340px]" title={localOutputDir}>{localOutputDir}</span>
+            {localOutputDir ? (
+              <span className="bg-paper px-2 py-0.5 rounded border border-ink/10 truncate max-w-[340px]" title={localOutputDir}>{localOutputDir}</span>
+            ) : (
+              <span className="text-ink/55 italic truncate">
+                {isSimulation ? 'Simulation mode — no files written to disk (set VITE_USE_MOCK=false for live runs)' : 'No local output directory recorded for this run'}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-3 shrink-0">
             {checkpoint?.branch && (
@@ -242,12 +263,14 @@ export function ReportView() {
                 )}
               </div>
             )}
-            <button
-              onClick={handleCopyPath}
-              className="text-[11px] font-heading font-medium text-amber-800 hover:text-amber-950 underline decoration-dotted whitespace-nowrap shrink-0"
-            >
-              {copied ? 'Path Copied!' : 'Copy Local Path'}
-            </button>
+            {localOutputDir && (
+              <button
+                onClick={handleCopyPath}
+                className="text-[11px] font-heading font-medium text-amber-800 hover:text-amber-950 underline decoration-dotted whitespace-nowrap shrink-0"
+              >
+                {copied ? 'Path Copied!' : 'Copy Local Path'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -309,7 +332,11 @@ export function ReportView() {
             <div className="h-[240px] flex flex-col items-center justify-center text-center border border-dashed border-ink/15 rounded-xl bg-ink/2 px-6">
               <p className="font-heading font-semibold text-sm text-ink/75">No files produced in this run</p>
               <p className="font-body text-xs text-ink/50 mt-1 max-w-md">
-                Deliverables appear here only when the control plane produces real verified workspace files.
+                {deliverablesError
+                  ? `Could not load deliverables: ${deliverablesError}`
+                  : isSimulation
+                    ? 'You are running in SIMULATION mode (fake events only). Set VITE_USE_MOCK=false and start the backend control plane to generate real project files.'
+                    : 'Deliverables appear here only when the control plane produces real verified workspace files.'}
               </p>
             </div>
           ) : (

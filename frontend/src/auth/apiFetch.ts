@@ -53,7 +53,9 @@ export async function apiFetch<T = any>(path: string, init?: RequestInit, _retri
   if (!r.ok) {
     let body: any = null;
     try { body = await r.json(); } catch { /* ignore */ }
-    throw new ApiError(r.status, `${path} -> ${r.status}`, body?.detail ?? body);
+    const detail = body?.detail ?? body;
+    const msg = typeof detail === 'string' && detail.trim() ? detail : `${path} -> ${r.status}`;
+    throw new ApiError(r.status, msg, detail);
   }
 
   return r.json();

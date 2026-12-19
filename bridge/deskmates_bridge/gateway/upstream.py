@@ -146,6 +146,12 @@ class OpenAICompatUpstream(Upstream):
         # coding/structured calls do not burn max_tokens on <think> and return empty content.
         if model.provider == "nvidia" and request.get("enable_thinking") is not True:
             payload["chat_template_kwargs"] = {"enable_thinking": False}
+        elif (
+            model.provider == "openrouter"
+            and request.get("enable_thinking") is not True
+            and ("reasoning" in model.upstream_id.lower() or "nemotron" in model.upstream_id.lower())
+        ):
+            payload["reasoning"] = {"effort": "low", "exclude": True}
         elif request.get("chat_template_kwargs") is not None:
             payload["chat_template_kwargs"] = request["chat_template_kwargs"]
         if request.get("response_format") is not None:
@@ -223,6 +229,12 @@ class OpenAICompatUpstream(Upstream):
         }
         if model.provider == "nvidia" and request.get("enable_thinking") is not True:
             payload["chat_template_kwargs"] = {"enable_thinking": False}
+        elif (
+            model.provider == "openrouter"
+            and request.get("enable_thinking") is not True
+            and ("reasoning" in model.upstream_id.lower() or "nemotron" in model.upstream_id.lower())
+        ):
+            payload["reasoning"] = {"effort": "low", "exclude": True}
         elif request.get("chat_template_kwargs") is not None:
             payload["chat_template_kwargs"] = request["chat_template_kwargs"]
         async with httpx.AsyncClient(timeout=self.timeout_s, trust_env=(not is_local)) as client:

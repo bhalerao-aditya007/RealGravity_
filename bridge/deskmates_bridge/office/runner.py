@@ -185,12 +185,35 @@ def _goal_is_webui(goal: str) -> bool:
     return _has_word(lower, "ui", "web", "html", "css", "frontend", "dashboard", "kanban", "board", "dark", "portal", "page")
 
 
+def _goal_is_static_web(goal: str) -> bool:
+    """True when the user asks for an HTML/CSS/JS frontend without requesting a backend/API/DB."""
+    lower = (goal or "").lower()
+    wants_web = _has_word(lower, "html", "css", "javascript", "js")
+    wants_backend = _has_word(
+        lower, "python", "fastapi", "flask", "django", "backend", "server",
+        "api", "rest", "sqlite", "postgres", "database", "db", "sql", "node", "express",
+    )
+    return wants_web and not wants_backend
+
+
 def _is_test_file(rel_path: str) -> bool:
     name = Path(rel_path).name
     return (
         (rel_path.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")))
         or rel_path.endswith((".test.ts", ".test.tsx", ".spec.ts"))
     )
+
+
+def _has_pytest_tests(code: str) -> bool:
+    """Return True if Python source parses cleanly and defines at least one test_* function."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+            return True
+    return False
 
 
 def _has_word(text: str, *terms: str) -> bool:
@@ -1266,6 +1289,7 @@ class OfficeRunner:
 
             goal_l = (self.goal or "").lower()
             is_systems_lang = _has_word(goal_l, "rust", "cargo", "c++", "cpp", "golang", "zig")
+            is_static_web = _goal_is_static_web(self.goal)
             is_webui = _goal_is_webui(self.goal)
             if is_systems_lang:
                 coder_system = (
@@ -1280,6 +1304,22 @@ class OfficeRunner:
                 base_coder_prompt = (
                     f'Build a complete implementation in the exact requested language for: "{self.goal}".\n'
                     "Keep files compact (~120-200 lines across 2-3 clean files such as `Cargo.toml`, `src/lib.rs`, `tests/...`) and 100% complete. "
+                    "Output ONLY `=== FILE: path/to/filename ===` and `=== END FILE ===` blocks."
+                )
+            elif is_static_web:
+                coder_system = (
+                    "You are Rohan, senior frontend engineer. You have NO tools or shell access here — NEVER emit <tool_call>, <function=...>, or prose explanations. "
+                    "Output ONLY file blocks in this exact format:\n"
+                    "=== FILE: <relative/filename.ext> ===\n"
+                    "<complete file content>\n"
+                    "=== END FILE ===\n"
+                    "Engineering rules: build strictly a clean static HTML/CSS/JavaScript application (`index.html`, `styles.css`, `app.js`) using `localStorage` for persistence — do NOT invent an unrequested Python/FastAPI backend or `requirements.txt`; "
+                    "escape rendered user values to prevent XSS, wire every interactive button/form/filter to real client-side state, and include zero placeholders or TODOs."
+                )
+                base_coder_prompt = (
+                    f'Build a complete, runnable static web application for: "{self.goal}".\n'
+                    "Split cleanly into `index.html`, `styles.css`, and `app.js` (no backend needed; persist data in `localStorage`). "
+                    "Make every file 100% complete and end every file with `=== END FILE ===`. "
                     "Output ONLY `=== FILE: path/to/filename ===` and `=== END FILE ===` blocks."
                 )
             else:
@@ -1302,7 +1342,7 @@ class OfficeRunner:
                     "<complete file content>\n"
                     "=== END FILE ===\n"
                     "Engineering rules: stay strictly faithful to the exact goal domain (do NOT invent unrelated login/auth endpoints unless requested, while implementing every explicit entity, transition rule, and filter named in the goal); "
-                    "validate enum/priority/status fields explicitly via Pydantic `Literal` or 400/422 validation errors (and use Pydantic v2 `Field(pattern=...)`, NEVER removed v1 `regex=...`; enforce valid state transitions when transitions are requested); "
+                    "validate enum/priority/status fields explicitly via Pydantic `Literal` imported from `typing` (`from typing import Literal, Optional, List` — NEVER `from pydantic import Literal`) or 400/422 validation errors (and use Pydantic v2 `Field(pattern=...)`, NEVER removed v1 `regex=...`; enforce valid state transitions when transitions are requested); "
                     f"{layout_rule}"
                     "no truncation, no placeholders or TODOs; "
                     f"{auth_rule}"
@@ -1356,10 +1396,37 @@ class OfficeRunner:
                         "worker",
                         coder_prompt,
                         coder_system,
-                        max_tokens=6144 if attempt == 0 else 8192,
+                        max_tokens=4096,
                         temperature=0.15,
                     )
                     parsed_files, parse_errors = _parse_generated_files(code_out)
+                    # Auto-continue a truncated trailing file once instead of discarding it.
+                    if parsed_files and parse_errors and any("Output truncated inside" in e for e in parse_errors):
+                        trunc_err = next(e for e in parse_errors if "Output truncated inside" in e)
+                        m_trunc = re.search(r"`([^`]+)`", trunc_err)
+                        trunc_path = m_trunc.group(1) if m_trunc else list(parsed_files.keys())[-1]
+                        partial = parsed_files.get(trunc_path, "")
+                        if partial:
+                            tail_hint = partial[-600:]
+                            cont_prompt = (
+                                f"Continue the file `{trunc_path}` strictly from where it stopped. "
+                                f"Do NOT repeat any earlier lines; output ONLY the remaining text followed by `=== END FILE ===`.\n\n"
+                                f"Last part already written:\n{tail_hint}"
+                            )
+                            cont_out = await self._call_llm(
+                                "code",
+                                primary_worker_id,
+                                "worker",
+                                cont_prompt,
+                                "Continue the truncated file cleanly from the exact next character and end with `=== END FILE ===`. No prose, no markdown fences.",
+                                max_tokens=4096,
+                                temperature=0.1,
+                            )
+                            cont_clean = _strip_code_fences(cont_out)
+                            if "=== END FILE ===" in cont_clean:
+                                remainder = cont_clean.split("=== END FILE ===", 1)[0]
+                                parsed_files[trunc_path] = partial.rstrip("\n") + "\n" + remainder.lstrip("\n").rstrip() + "\n"
+                                parse_errors = [e for e in parse_errors if "Output truncated inside" not in e]
                     if parsed_files:
                         if attempt > 0:
                             kept: Dict[str, str] = {}
@@ -1409,7 +1476,7 @@ class OfficeRunner:
                 )
                 valid_test_files = [
                     p for p, b in self.files.items()
-                    if _is_test_file(p) and self._is_valid_python(b) and not test_truncated
+                    if _is_test_file(p) and self._is_valid_python(b) and _has_pytest_tests(b) and not test_truncated
                 ]
                 wants_tests = _goal_expects_tests(self.goal) or (
                     self.gateway is not None
@@ -1443,6 +1510,33 @@ class OfficeRunner:
                         temperature=0.15,
                     )
                     test_files, test_parse_err = _parse_generated_files(test_out)
+                    # Auto-continue a truncated test file once instead of failing with missing tests.
+                    if test_files and test_parse_err and any("Output truncated inside" in e for e in test_parse_err):
+                        t_trunc_path = list(test_files.keys())[-1]
+                        t_partial = test_files.get(t_trunc_path, "")
+                        if t_partial:
+                            t_cont_out = await self._call_llm(
+                                "qa",
+                                qa_worker_id,
+                                "qa",
+                                f"Continue the pytest file `{t_trunc_path}` strictly from where it stopped. "
+                                f"Make sure it contains at least 3 complete `def test_*()` functions and ends with `=== END FILE ===`.\n\n"
+                                f"Last part already written:\n{t_partial[-500:]}",
+                                "Continue the truncated pytest file cleanly and end with `=== END FILE ===`. No prose, no markdown fences.",
+                                max_tokens=3600,
+                                temperature=0.1,
+                            )
+                            t_cont_clean = _strip_code_fences(t_cont_out)
+                            if "=== END FILE ===" in t_cont_clean:
+                                t_rem = t_cont_clean.split("=== END FILE ===", 1)[0]
+                                test_files[t_trunc_path] = t_partial.rstrip("\n") + "\n" + t_rem.lstrip("\n").rstrip() + "\n"
+                                test_parse_err = [e for e in test_parse_err if "Output truncated inside" not in e]
+                    # Reject fixture-only test files that contain zero `def test_*()` functions.
+                    for tp, tb in list(test_files.items()):
+                        if tp.endswith(".py") and not _has_pytest_tests(tb):
+                            test_parse_err.append(
+                                f"Test file `{tp}` defines zero `def test_*()` functions (fixtures only). Add 4-6 concise `def test_*()` functions."
+                            )
                     if test_files:
                         written_paths = self._safe_write_files(
                             test_files,
@@ -1579,15 +1673,28 @@ class OfficeRunner:
                     task_id="T2",
                 )
                 valid_tests_now = any(
-                    _is_test_file(p) and self._is_valid_python(b)
+                    _is_test_file(p) and self._is_valid_python(b) and _has_pytest_tests(b)
                     for p, b in self.files.items()
                 ) and not test_truncated
                 app_clean_now = bool(app_py_files) and all(self._is_valid_python(b) for b in app_py_files.values())
                 err_blob = f"{local_err or ''}\n{pytest_summary or ''}"
+                # An ImportError/NameError inside app.py (e.g. `from pydantic import Literal`)
+                # is an application bug (T1), NOT a test mismatch (T2).
+                is_app_import_bug = any(
+                    tok in err_blob
+                    for tok in (
+                        "cannot import name 'Literal' from 'pydantic'",
+                        "name 'Literal' is not defined",
+                        "from pydantic import",
+                    )
+                ) or bool(re.search(r"app\.py:\d+:\s*(?:in\s+\S+\s*)?(?:ImportError|NameError|SyntaxError|TypeError|AttributeError)", err_blob))
                 test_mismatch_tokens = (
                     "ImportError while importing test module",
                     "cannot import name",
                     "ModuleNotFoundError: No module named",
+                    "no tests ran",
+                    "collected 0 items",
+                    "defines zero `def test_*()` functions",
                     "assert 201 == 200",
                     "assert 200 == 201",
                     "assert 204 == 200",
@@ -1596,12 +1703,18 @@ class OfficeRunner:
                 )
                 is_test_mismatch = (
                     not local_ok
+                    and not is_app_import_bug
                     and valid_tests_now
                     and app_clean_now
                     and not app_truncated
                     and any(tok in err_blob for tok in test_mismatch_tokens)
                 )
-                only_tests_need_rework = app_clean_now and not app_truncated and (not valid_tests_now or is_test_mismatch)
+                only_tests_need_rework = (
+                    app_clean_now
+                    and not app_truncated
+                    and not is_app_import_bug
+                    and (not valid_tests_now or is_test_mismatch)
+                )
                 test_feedback = (local_err or failure_reason)[:800] if only_tests_need_rework else ""
 
                 if attempt < self.max_rework:

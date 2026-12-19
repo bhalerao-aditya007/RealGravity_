@@ -33,7 +33,7 @@ export interface ApiClient {
   getRuns(): Promise<any[]>;
   getEvents(runId: string, sinceSeq: number, limit: number): Promise<{ events: Envelope[]; next_seq: number }>;
   getSwarmEstimate(n: number, kind?: string): Promise<any>;
-  getDeliverables(runIdOrDir: string): Promise<{ files: Record<string, string> }>;
+  getDeliverables(runIdOrDir: string, mode?: 'run_id' | 'dir'): Promise<{ files: Record<string, string> }>;
   getAssuranceCase(runId: string): Promise<any>;
   sendDirective(runId: string, prompt: string, system?: string): Promise<{ reply: string }>;
   editPlan(runId: string, edits: Record<string, unknown>): Promise<any>;
@@ -93,8 +93,9 @@ export class HttpClient implements ApiClient {
   getSwarmEstimate(n: number, kind = 'deliberative') {
     return this.req(`/api/swarm/estimate?n=${n}&kind=${encodeURIComponent(kind)}`);
   }
-  getDeliverables(runIdOrDir: string) {
-    return this.req(`/api/deliverables?dir=${encodeURIComponent(runIdOrDir)}`);
+  getDeliverables(runIdOrDir: string, mode?: 'run_id' | 'dir') {
+    const param = mode ?? (/^run_[A-Za-z0-9_-]+$/.test(runIdOrDir) ? 'run_id' : 'dir');
+    return this.req(`/api/deliverables?${param}=${encodeURIComponent(runIdOrDir)}`);
   }
   getAssuranceCase(runId: string) {
     return this.req(`/api/assurance/${encodeURIComponent(runId)}`);

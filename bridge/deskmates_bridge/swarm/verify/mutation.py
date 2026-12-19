@@ -29,8 +29,9 @@ class MutationGateResult:
 class _SingleMutator(ast.NodeTransformer):
     """Applies exactly one AST mutation at target_index."""
 
-    def __init__(self, target_index: int) -> None:
+    def __init__(self, target_index: int, *, include_return_none: bool = False) -> None:
         self.target_index = target_index
+        self.include_return_none = include_return_none
         self.seen = 0
         self.applied_desc = ""
 
@@ -64,6 +65,39 @@ class _SingleMutator(ast.NodeTransformer):
                 node.ops[0] = ast.GtE()
             elif isinstance(op, ast.Gt) and self._hit("Gt->LtE"):
                 node.ops[0] = ast.LtE()
+            elif isinstance(op, ast.LtE) and self._hit("LtE->Lt"):
+                node.ops[0] = ast.Lt()
+            elif isinstance(op, ast.GtE) and self._hit("GtE->Gt"):
+                node.ops[0] = ast.Gt()
+            elif isinstance(op, ast.Is) and self._hit("Is->IsNot"):
+                node.ops[0] = ast.IsNot()
+            elif isinstance(op, ast.IsNot) and self._hit("IsNot->Is"):
+                node.ops[0] = ast.Is()
+        return node
+
+    def visit_BoolOp(self, node: ast.BoolOp) -> ast.AST:
+        self.generic_visit(node)
+        if isinstance(node.op, ast.And) and self._hit("And->Or"):
+            node.op = ast.Or()
+        elif isinstance(node.op, ast.Or) and self._hit("Or->And"):
+            node.op = ast.And()
+        return node
+
+    def visit_Return(self, node: ast.Return) -> ast.AST:
+        self.generic_visit(node)
+        if (
+            self.include_return_none
+            and node.value is not None
+            and not (isinstance(node.value, ast.Constant) and node.value.value is None)
+            and self._hit("Return->None")
+        ):
+            node.value = ast.copy_location(ast.Constant(value=None), node.value)
+        return node
+
+    def visit_Try(self, node: ast.Try) -> ast.AST:
+        self.generic_visit(node)
+        if node.finalbody and self._hit("DropFinallyCleanup"):
+            node.finalbody = [ast.copy_location(ast.Pass(), node.finalbody[0])]
         return node
 
     def visit_Constant(self, node: ast.Constant) -> ast.AST:
@@ -72,17 +106,22 @@ class _SingleMutator(ast.NodeTransformer):
         return node
 
 
-def generate_mutants(source_code: str, max_mutants: int = 12) -> List[Tuple[str, str]]:
+def generate_mutants(
+    source_code: str,
+    max_mutants: int = 12,
+    *,
+    include_return_none: bool = False,
+) -> List[Tuple[str, str]]:
     """Return list of (description, mutated_source) for a Python module."""
     tree = ast.parse(source_code)
-    counter = _SingleMutator(-1)
+    counter = _SingleMutator(-1, include_return_none=include_return_none)
     counter.visit(copy.deepcopy(tree))
     total_sites = min(counter.seen, max_mutants)
 
     mutants: List[Tuple[str, str]] = []
     for idx in range(total_sites):
         m_tree = copy.deepcopy(tree)
-        mut = _SingleMutator(idx)
+        mut = _SingleMutator(idx, include_return_none=include_return_none)
         m_tree = mut.visit(m_tree)
         ast.fix_missing_locations(m_tree)
         try:

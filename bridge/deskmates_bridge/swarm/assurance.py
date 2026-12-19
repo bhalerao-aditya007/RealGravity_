@@ -246,6 +246,12 @@ class AssuranceCaseBuilder:
                     "kind": "quarantined_tests",
                     "description": f"Quarantined 0-kill tests in {cid}: {q_tests}",
                 })
+            for a_idx, adv in enumerate(info.get("advisory_defeaters") or []):
+                defeaters.append({
+                    "id": f"D_adv_{cid}_{a_idx+1}",
+                    "kind": "advisory_test_mismatch",
+                    "description": str(adv),
+                })
             claims.append({
                 "id": f"CLM_{cid}",
                 "statement": f"Patch {info.get('cand_id', cid)} satisfies contract L0/L1/L2 verification",
@@ -254,6 +260,9 @@ class AssuranceCaseBuilder:
                     "l0_ast_scope": bool(info.get("l0")),
                     "l1_integrity_secrets": bool(info.get("l1")),
                     "l2_tests_passed": bool(info.get("l2")),
+                    "visible_tests_passed": info.get("visible_tests_passed"),
+                    "authored_tests_passed": info.get("authored_tests_passed"),
+                    "execution_brief_wired": bool(info.get("execution_brief_wired", False)),
                     "mutation_score": m_score,
                     "score": info.get("score"),
                 },

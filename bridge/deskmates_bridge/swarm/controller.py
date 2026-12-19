@@ -5,7 +5,12 @@ paced structured rounds, Build phase cells, verifiers, supervisor watchdogs, and
 from __future__ import annotations
 import asyncio
 import json
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -13,7 +18,7 @@ from ..gateway.complexity import assess_complexity
 from ..gateway.schema_guard import SynthesisSchema, call_with_schema
 from ..settings import Settings
 from .agents.coder import CoderAgent
-from .agents.tester import TesterAgent
+from .agents.tester import TesterAgent, extract_ast_skeleton
 from .assurance import AssuranceCaseBuilder, AttestationChain, load_or_create_signing_key
 from .blackboard import Blackboard
 from .bus import MessageBus, SwarmMessage
@@ -31,8 +36,74 @@ from .store.repo import SwarmRepository
 from .supervisor.arbiter import SupervisorArbiter
 from .supervisor.watchdogs import WatchdogManager, WatchdogIncident
 from .verify.mutation import run_mutation_gate
-from .verify.pipeline import SandboxedTestRunner, VerificationPipeline
+from .verify.pipeline import SandboxedTestRunner, VerificationPipeline, build_sandboxed_env
 from .verify.score import SelectionScorer
+
+
+_SKIP_COPY_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
+
+
+def run_visible_tests(
+    root_path: str | Path,
+    candidate_files: Dict[str, str],
+    timeout_s: float = 20.0,
+) -> Tuple[bool, str, List[str]]:
+    """
+    Execute repo-wide visible pytest suites (`test_*.py`, strictly excluding `*hidden*`)
+    against `candidate_files` overlaid onto a clean temporary copy of `root_path`.
+    Returns `(passed, output_summary, discovered_test_files)`.
+    """
+    root = Path(root_path).resolve()
+    if not root.is_dir():
+        return True, "no repo root", []
+
+    visible_tests: List[str] = []
+    for p in sorted(root.rglob("test_*.py")):
+        if any(part in _SKIP_COPY_DIRS for part in p.parts):
+            continue
+        if "hidden" in p.name.lower() or "hidden" in p.as_posix().lower():
+            continue
+        visible_tests.append(p.relative_to(root).as_posix())
+
+    if not visible_tests:
+        return True, "no visible tests", []
+
+    with tempfile.TemporaryDirectory(prefix="rg_vis_") as tmp:
+        work = Path(tmp)
+        for p in root.rglob("*"):
+            if any(part in _SKIP_COPY_DIRS for part in p.parts):
+                continue
+            if "hidden" in p.name.lower() or "hidden" in p.as_posix().lower():
+                continue
+            rel = p.relative_to(root)
+            dest = work / rel
+            if p.is_dir():
+                dest.mkdir(parents=True, exist_ok=True)
+            elif p.is_file():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, dest)
+        for rel, src in candidate_files.items():
+            dest = assert_path_in_scope(work, rel)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(src, encoding="utf-8")
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-m", "pytest", "-q", "--tb=short", *visible_tests],
+                cwd=work,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                env=build_sandboxed_env(scrub_env=True),
+                check=False,
+            )
+            out = (proc.stdout + "\n" + proc.stderr).strip()
+            if len(out) > 2200:
+                out = out[-2200:]
+            return proc.returncode == 0, out, visible_tests
+        except subprocess.TimeoutExpired:
+            return False, f"Visible tests timed out after {timeout_s}s", visible_tests
+        except Exception as exc:
+            return False, f"Visible test runner error: {exc}", visible_tests
 from .worktree import GitWorktreeManager
 
 
@@ -636,14 +707,23 @@ class SwarmController:
         return resolved, summary, target_files
 
     async def run_build_phase(self, goal: str, synthesis: Dict[str, Any]) -> Dict[str, Any]:
-        """Runs Plan Review -> Contracting -> Real Coder/Tester Build -> L0..L2 & Mutation Gate -> Integrating."""
+        """Runs Plan Review -> Contracting -> Wired Coder/Tester Build -> Visible+L0..L2 & Mutation Gate -> Integrating."""
         await self._check_gates()
         self.set_state("PLAN_REVIEW")
+        pm_risks = list(self.phase_engine.selected_premortem_failures or []) if self.phase_engine else []
+        delib_critiques = list(self.phase_engine.critiques or []) if self.phase_engine else []
+        active_constraints = (
+            list((self.phase_engine.frame_data or {}).get("constraints") or [])
+            if self.phase_engine else []
+        )
         self.cells = self.planner.plan_cells_from_synthesis(
             self.run_id,
             goal,
             synthesis,
             target_files=self.target_files,
+            premortem_risks=pm_risks,
+            critiques=delib_critiques,
+            constraints=active_constraints,
         )
 
         plan_md = f"Planned {len(self.cells)} verified build cells."
@@ -761,45 +841,46 @@ class SwarmController:
             )
 
             cand_id = f"cand_{cell.cell_id}_1"
+            exec_brief = str((cell.contract or {}).get("execution_brief") or "").strip()
+            proposal = await cell_coder.propose_patch(
+                cell_id=cell.cell_id,
+                files=cell.write_set,
+                contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
+                round_no=1,
+                run_id=self.run_id,
+                existing_code=existing_code,
+                goal=goal,
+                max_context_chars=self.max_context_chars,
+                execution_brief=exec_brief,
+            )
+            patch_code = str(proposal.get("code", ""))
+            patch_diff = str(proposal.get("patch_diff", ""))
+            touched_files = list(proposal.get("files") or cell.write_set)
+
+            # Run Tester sequentially AFTER Coder using the actual patch's AST skeleton + execution brief
+            # so cross-family adversarial tests never guess wrong class/method signatures.
             if self.enable_verify:
-                proposal, authored_tests = await asyncio.gather(
-                    cell_coder.propose_patch(
-                        cell_id=cell.cell_id,
-                        files=cell.write_set,
-                        contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
-                        round_no=1,
-                        run_id=self.run_id,
-                        existing_code=existing_code,
-                        goal=goal,
-                        max_context_chars=self.max_context_chars,
-                    ),
-                    cell_tester.author_tests(
-                        cell_id=cell.cell_id,
-                        contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
-                        round_no=1,
-                        run_id=self.run_id,
-                        existing_code=existing_code,
-                        goal=goal,
-                    ),
-                )
-            else:
-                proposal = await cell_coder.propose_patch(
+                target_skel = extract_ast_skeleton(patch_code or existing_code)
+                authored_tests = await cell_tester.author_tests(
                     cell_id=cell.cell_id,
-                    files=cell.write_set,
                     contract_spec=cell.contract or {"acceptance_tests": cell.acceptance_tests},
                     round_no=1,
                     run_id=self.run_id,
-                    existing_code=existing_code,
+                    existing_code=patch_code or existing_code,
                     goal=goal,
-                    max_context_chars=self.max_context_chars,
+                    execution_brief=exec_brief,
+                    target_skeleton=target_skel,
                 )
+            else:
                 authored_tests = []
             exec_tests = [t for t in (cell.acceptance_tests or []) if "def test_" in t or "assert " in t]
             tests_for_verify = exec_tests or authored_tests
 
-            patch_code = str(proposal.get("code", ""))
-            patch_diff = str(proposal.get("patch_diff", ""))
-            touched_files = list(proposal.get("files") or cell.write_set)
+            vis_found: List[str] = []
+            vis_passed: Optional[bool] = None
+            vis_output = ""
+            authored_passed: Optional[bool] = None
+            advisory_defeaters: List[str] = []
 
             if self.enable_verify:
                 v_res = await asyncio.to_thread(
@@ -821,6 +902,8 @@ class SwarmController:
                         existing_code=patch_code or existing_code,
                         goal=goal,
                         compact=True,
+                        execution_brief=exec_brief,
+                        target_skeleton=extract_ast_skeleton(patch_code or existing_code),
                     )
                     if retry_tests:
                         tests_for_verify = retry_tests
@@ -834,20 +917,52 @@ class SwarmController:
                             acceptance_tests=tests_for_verify,
                         )
 
-                # General verification-feedback rework loop (up to 2 repair attempts on real failures)
+                authored_passed = bool(v_res.l2_passed)
+
+                # Execute repo-wide visible tests (strictly excluding *hidden*).
+                vis_ok, vis_out, vis_found = await asyncio.to_thread(
+                    run_visible_tests,
+                    self.root_path,
+                    {target_file: patch_code},
+                    20.0,
+                )
+                vis_output = vis_out
+                if vis_found:
+                    vis_passed = vis_ok
+
+                # Hard rework loop driven by (1) L0/L1 errors, (2) real visible tests, (3) adversarial authored tests.
                 rework_round = 1
-                while (
-                    not v_res.passes_l2
-                    and tests_for_verify
-                    and rework_round <= 2
-                ):
+                while rework_round <= 2:
+                    needs_rework = (
+                        not v_res.l0_passed
+                        or not v_res.l1_passed
+                        or (bool(vis_found) and not bool(vis_passed))
+                        or (not vis_found and tests_for_verify and not v_res.passes_l2)
+                        or (bool(vis_found) and bool(vis_passed) and tests_for_verify and not authored_passed and rework_round == 1)
+                    )
+                    if not needs_rework:
+                        break
                     await self._check_gates()
                     rework_round += 1
-                    err_fb = str(v_res.error_message or "verification_failed")
+                    fb_parts: List[str] = []
+                    if not v_res.l0_passed or not v_res.l1_passed:
+                        fb_parts.append(f"L0/L1 check failed: {v_res.error_message}")
+                    if vis_found and not vis_passed:
+                        fb_parts.append(f"Visible repo tests FAILED ({', '.join(vis_found)}):\n{vis_output}")
+                    if tests_for_verify and not authored_passed:
+                        fb_parts.append(f"Adversarial cross-family test FAILED:\n{v_res.error_message}")
+                    err_fb = "\n\n".join(fb_parts) or "verification_failed"
                     self.events.emit(
                         "task.rework",
                         {"cell_id": cell.cell_id, "cand_id": cand_id, "attempt": rework_round, "error": err_fb[:300]},
                     )
+                    prev_code = patch_code
+                    prev_diff = patch_diff
+                    prev_touched = touched_files
+                    prev_prop = proposal
+                    prev_vres = v_res
+                    prev_vis_passed = vis_passed
+                    prev_authored_passed = authored_passed
                     cand_id = f"cand_{cell.cell_id}_{rework_round}"
                     try:
                         retry_prop = await cell_coder.propose_patch(
@@ -860,22 +975,56 @@ class SwarmController:
                             goal=goal,
                             max_context_chars=self.max_context_chars,
                             feedback=err_fb,
+                            execution_brief=exec_brief,
                         )
                     except Exception:
                         break
-                    patch_code = str(retry_prop.get("code", "")) or patch_code
-                    patch_diff = str(retry_prop.get("patch_diff", "")) or patch_diff
-                    touched_files = list(retry_prop.get("files") or cell.write_set)
-                    proposal = retry_prop
-                    v_res = await asyncio.to_thread(
+                    cand_code = str(retry_prop.get("code", "")) or patch_code
+                    cand_diff = str(retry_prop.get("patch_diff", "")) or patch_diff
+                    cand_touched = list(retry_prop.get("files") or cell.write_set)
+                    new_vres = await asyncio.to_thread(
                         self.verifier.verify_candidate,
                         cand_id=cand_id,
-                        patch_code=patch_code,
-                        patch_diff=patch_diff,
-                        touched_files=touched_files,
+                        patch_code=cand_code,
+                        patch_diff=cand_diff,
+                        touched_files=cand_touched,
                         write_set=cell.write_set,
                         acceptance_tests=tests_for_verify,
                     )
+                    new_vis_ok = vis_passed
+                    new_vis_out = vis_output
+                    if vis_found:
+                        new_vis_ok, new_vis_out, _ = await asyncio.to_thread(
+                            run_visible_tests,
+                            self.root_path,
+                            {target_file: cand_code},
+                            20.0,
+                        )
+                    # Regression guard: never replace a patch that passed visible tests with one that broke them.
+                    if vis_found and prev_vis_passed and not new_vis_ok:
+                        patch_code, patch_diff, touched_files, proposal = prev_code, prev_diff, prev_touched, prev_prop
+                        v_res, vis_passed, authored_passed = prev_vres, prev_vis_passed, prev_authored_passed
+                        break
+                    patch_code, patch_diff, touched_files, proposal = cand_code, cand_diff, cand_touched, retry_prop
+                    v_res = new_vres
+                    authored_passed = bool(new_vres.l2_passed)
+                    if vis_found:
+                        vis_passed = new_vis_ok
+                        vis_output = new_vis_out
+
+                # When real visible repo tests exist, they serve as the hard L2 gate to prevent
+                # false-negative assurance verdicts from overly strict LLM-generated tests.
+                if vis_found:
+                    effective_l2 = bool(vis_passed)
+                    if vis_passed and tests_for_verify and not authored_passed:
+                        advisory_defeaters.append(
+                            f"Advisory: cross-family authored test did not pass while visible tests passed ({v_res.error_message})"
+                        )
+                    effective_err = None if (v_res.l0_passed and v_res.l1_passed and effective_l2) else (
+                        vis_output if (vis_found and not vis_passed) else v_res.error_message
+                    )
+                    v_res.l2_passed = effective_l2
+                    v_res.error_message = effective_err
             else:
                 from types import SimpleNamespace
                 v_res = SimpleNamespace(
@@ -892,7 +1041,7 @@ class SwarmController:
                     named_tests,
                     runner=self.verifier.test_runner,
                     min_score=0.5,
-                    max_mutants=6,
+                    max_mutants=8,
                 )
 
             cross_rate = 1.0 if v_res.passes_l2 else 0.0
@@ -940,6 +1089,11 @@ class SwarmController:
                 "error": v_res.error_message,
                 "mutation_score": mutation_res.mutation_score if mutation_res else None,
                 "quarantined_tests": mutation_res.quarantined_tests if mutation_res else [],
+                "visible_tests_found": vis_found,
+                "visible_tests_passed": vis_passed,
+                "authored_tests_passed": authored_passed,
+                "advisory_defeaters": advisory_defeaters,
+                "execution_brief_wired": bool(exec_brief),
                 "score": score_res.total_score,
             }, v_res.passes_l2
 

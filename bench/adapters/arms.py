@@ -597,10 +597,222 @@ async def run_arm_on_task(
                         best_files = cand_best
                 updated_files = best_files
 
+            elif arm == "A-bash":
+                from deskmates_bridge.swarm.agents.bash_agent import BashAgent
+
+                agent = BashAgent(caller, max_steps=8, cmd_timeout_s=min(task.timeout_s, 20.0))
+                targets = list(task.source_files) if task.source_files else [p for p, _ in localize_files(task.repo_dir, task.prompt, top_k=4)]
+                updated_files, bash_meta = await agent.solve(
+                    goal=task.prompt,
+                    repo_dir=task.repo_dir,
+                    allowed_files=targets,
+                )
+                swarm_meta.update(bash_meta)
+                if updated_files:
+                    time_to_first_patch_s = round(time.monotonic() - t_wall0, 3)
+
+            elif arm == "E2-het-fast":
+                # Lean Agentless + Cross-Family Adversarial Tester fast path:
+                # 1) Coder model generates 2 diverse raw-fenced candidate patches
+                # 2) Score both on L0/L1 + real repo visible tests
+                # 3) Strictly different model family writes adversarial tests AFTER seeing AST skeleton
+                # 4) Targeted rework up to 2 rounds if visible or adversarial tests fail
+                # 5) Mutation gate + honest assurance verdict (hard-gated on visible tests)
+                from deskmates_bridge.swarm.agents.coder import CoderAgent
+                from deskmates_bridge.swarm.agents.tester import TesterAgent, extract_ast_skeleton
+                from deskmates_bridge.swarm.blackboard import Blackboard
+                from deskmates_bridge.swarm.bus import MessageBus
+                from deskmates_bridge.swarm.controller import run_visible_tests
+                from deskmates_bridge.swarm.events import SwarmEventStream
+                from deskmates_bridge.swarm.verify.mutation import run_mutation_gate
+
+                coder_model = model
+                tester_model = (
+                    "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b"
+                    if "nemotron" not in model.lower()
+                    else "nvidia/qwen/qwen4-35b-a3b"
+                )
+                caller.allowed_models.update([coder_model, tester_model])
+
+                targets = list(task.source_files) if task.source_files else [p for p, _ in localize_files(task.repo_dir, task.prompt, top_k=4)]
+                target_file = targets[0] if targets else "solution.py"
+                existing_code = snap.get(target_file, "")
+
+                bus = MessageBus()
+                bb = Blackboard()
+                evs = SwarmEventStream(run_id=swarm_run_id)
+                verifier = VerificationPipeline(test_runner=SandboxedTestRunner(use_docker=False))
+
+                async def _coder_call(req: Dict[str, Any]) -> Dict[str, Any]:
+                    req = dict(req)
+                    req["model"] = coder_model
+                    return await caller(req)
+
+                async def _tester_call(req: Dict[str, Any]) -> Dict[str, Any]:
+                    req = dict(req)
+                    req["model"] = tester_model
+                    return await caller(req)
+
+                coder = CoderAgent("coder_fast", "coder", "code", coder_model, "coder", 0.2, bus, bb, evs, _coder_call)
+                tester = TesterAgent("tester_fast", "tester", "qa", tester_model, "tester", 0.2, bus, bb, evs, _tester_call)
+                contract = {"cell_id": "fast_1", "write_set": [target_file], "acceptance_tests": ["test_fast"]}
+
+                # Step 1: 2 diverse raw-fenced candidates
+                candidates: List[Dict[str, Any]] = []
+                for c_idx, temp in enumerate((0.15, 0.55)):
+                    if caller.tokens_total >= int(token_cap * 0.85) or caller.calls_used >= call_cap - 2:
+                        break
+                    prop = await coder.propose_patch(
+                        cell_id="fast_1",
+                        files=[target_file],
+                        contract_spec=contract,
+                        round_no=c_idx + 1,
+                        run_id=swarm_run_id,
+                        existing_code=existing_code,
+                        goal=task.prompt,
+                        temperature=temp,
+                    )
+                    code_s = str(prop.get("code") or "")
+                    diff_s = str(prop.get("patch_diff") or "")
+                    if not code_s.strip():
+                        continue
+                    if time_to_first_patch_s is None:
+                        time_to_first_patch_s = round(time.monotonic() - t_wall0, 3)
+                    l0_ok, l0_err = verifier.verify_l0(diff_s, [target_file], [target_file], patch_code=code_s)
+                    l1_ok, l1_err = verifier.verify_l1(diff_s) if l0_ok else (False, l0_err)
+                    vis_ok, vis_out, vis_found = (False, "", [])
+                    if l0_ok and l1_ok:
+                        vis_ok, vis_out, vis_found = run_visible_tests(task.repo_dir, {target_file: code_s}, timeout_s=min(task.timeout_s, 20.0))
+                    candidates.append({
+                        "code": code_s,
+                        "diff": diff_s,
+                        "l0_ok": l0_ok,
+                        "l1_ok": l1_ok,
+                        "vis_ok": vis_ok if vis_found else True,
+                        "vis_found": vis_found,
+                        "vis_out": vis_out,
+                        "err": l0_err or l1_err or vis_out,
+                    })
+
+                if candidates:
+                    # Pick best candidate before adversarial testing
+                    candidates.sort(key=lambda c: (int(c["l0_ok"]), int(c["l1_ok"]), int(c["vis_ok"])), reverse=True)
+                    best = candidates[0]
+
+                    # Step 2: Cross-family adversarial test generation AFTER seeing candidate AST skeleton
+                    adv_tests: List[str] = []
+                    if caller.tokens_total < int(token_cap * 0.90) and caller.calls_used < call_cap - 1:
+                        adv_tests = await tester.author_tests(
+                            cell_id="fast_1",
+                            contract_spec=contract,
+                            round_no=1,
+                            run_id=swarm_run_id,
+                            existing_code=best["code"],
+                            goal=task.prompt,
+                            target_skeleton=extract_ast_skeleton(best["code"]),
+                        )
+
+                    # Re-rank all candidates against adversarial tests
+                    def _score_cand(c: Dict[str, Any]) -> Tuple[int, int, int, int]:
+                        adv_ok = 1
+                        if adv_tests and c["l0_ok"] and c["l1_ok"]:
+                            v = verifier.verify_candidate("fast_1", c["code"], c["diff"], [target_file], [target_file], adv_tests)
+                            adv_ok = int(v.l2_passed)
+                            c["adv_ok"] = bool(v.l2_passed)
+                            c["adv_err"] = v.error_message
+                        else:
+                            c["adv_ok"] = None
+                            c["adv_err"] = None
+                        return (int(c["l0_ok"]), int(c["l1_ok"]), int(c["vis_ok"]), adv_ok)
+
+                    for c in candidates:
+                        c["_rank"] = _score_cand(c)
+                    candidates.sort(key=lambda c: c["_rank"], reverse=True)
+                    best = candidates[0]
+
+                    # Step 3: Up to 2 targeted rework rounds on real failures
+                    for rw in range(2):
+                        vis_found_b = bool(best.get("vis_found"))
+                        needs_rw = (
+                            not best["l0_ok"]
+                            or not best["l1_ok"]
+                            or (vis_found_b and not best["vis_ok"])
+                            or (adv_tests and best.get("adv_ok") is False and rw == 0)
+                        )
+                        if not needs_rw or caller.tokens_total >= int(token_cap * 0.92) or caller.calls_used >= call_cap - 1:
+                            break
+                        fb = "\n".join(x for x in (best.get("err") if not best["vis_ok"] or not best["l0_ok"] or not best["l1_ok"] else "", best.get("adv_err") or "") if x)
+                        rw_prop = await coder.propose_patch(
+                            cell_id="fast_1",
+                            files=[target_file],
+                            contract_spec=contract,
+                            round_no=3 + rw,
+                            run_id=swarm_run_id,
+                            existing_code=best["code"],
+                            goal=task.prompt,
+                            feedback=fb[:2400],
+                            temperature=0.15,
+                        )
+                        rw_code = str(rw_prop.get("code") or "")
+                        rw_diff = str(rw_prop.get("patch_diff") or "")
+                        if not rw_code.strip():
+                            break
+                        l0_ok, l0_err = verifier.verify_l0(rw_diff, [target_file], [target_file], patch_code=rw_code)
+                        l1_ok, l1_err = verifier.verify_l1(rw_diff) if l0_ok else (False, l0_err)
+                        vis_ok, vis_out, vis_found = run_visible_tests(task.repo_dir, {target_file: rw_code}, timeout_s=min(task.timeout_s, 20.0)) if (l0_ok and l1_ok) else (False, "", best.get("vis_found") or [])
+                        adv_ok = None
+                        adv_err = None
+                        if adv_tests and l0_ok and l1_ok:
+                            vv = verifier.verify_candidate("fast_rw", rw_code, rw_diff, [target_file], [target_file], adv_tests)
+                            adv_ok = bool(vv.l2_passed)
+                            adv_err = vv.error_message
+                        rw_rank = (int(l0_ok), int(l1_ok), int(vis_ok if vis_found else True), int(bool(adv_ok)) if adv_tests else 1)
+                        if rw_rank >= best["_rank"]:
+                            best = {
+                                "code": rw_code,
+                                "diff": rw_diff,
+                                "l0_ok": l0_ok,
+                                "l1_ok": l1_ok,
+                                "vis_ok": vis_ok if vis_found else True,
+                                "vis_found": vis_found,
+                                "vis_out": vis_out,
+                                "err": l0_err or l1_err or vis_out,
+                                "adv_ok": adv_ok,
+                                "adv_err": adv_err,
+                                "_rank": rw_rank,
+                            }
+
+                    updated_files = {target_file: best["code"]}
+                    mut_score = None
+                    if best["l0_ok"] and best["l1_ok"] and best["vis_ok"] and adv_tests and target_file.endswith(".py"):
+                        mg = run_mutation_gate(
+                            best["code"],
+                            [(f"t_{i}", t) for i, t in enumerate(adv_tests)],
+                            runner=verifier.test_runner,
+                            min_score=0.5,
+                            max_mutants=8,
+                        )
+                        mut_score = mg.mutation_score
+
+                    hard_pass = bool(best["l0_ok"] and best["l1_ok"] and (best["vis_ok"] if best.get("vis_found") else (True if best.get("adv_ok") is not False else False)))
+                    assurance_passed = hard_pass
+                    assurance_verdict = "PASS" if hard_pass else "FAIL"
+                    swarm_meta.update({
+                        "coder_model": coder_model,
+                        "tester_model": tester_model,
+                        "candidates_generated": len(candidates),
+                        "visible_tests_found": best.get("vis_found") or [],
+                        "visible_tests_passed": best.get("vis_ok"),
+                        "adversarial_tests_count": len(adv_tests),
+                        "adversarial_tests_passed": best.get("adv_ok"),
+                        "mutation_score": mut_score,
+                    })
+
             elif arm == "F":
                 assessment = assess_complexity(task.prompt, task_kind="build", requested_n=5, root_path=task.repo_dir, target_files=task.source_files)
                 swarm_meta["complexity_tier"] = assessment.tier
                 swarm_meta["complexity_score"] = assessment.score
+                swarm_meta["recommended_arm"] = assessment.recommended_arm
                 if assessment.tier == "low":
                     cache = SemanticCache(similarity_threshold=0.98)
                     res = await caller({

@@ -150,6 +150,15 @@ def analyze_logs(run_ids: Optional[List[str]] = None) -> Dict[str, Any]:
 
     return {
         "runs_scanned": targets,
+        "methodology_note": (
+            "Primary apples-to-apples metric is ground-truth `false_approval_on_fail` (FAR) and "
+            "`balanced_accuracy` comparing `a2_self_review` vs `e3_assurance_case`. "
+            "Do NOT directly compare `e3_critic_seats.blind_agreement_rate` against "
+            "`a2_self_review.blind_approval_rate`: critic seats are explicitly prompted to act "
+            "adversarially, so keyword-based defect rates are prompt-conditioned. Use `--probe` "
+            "for controlled framing-shift sycophancy tests on identical patches."
+        ),
+        "primary_metric": "false_approval_on_fail",
         "a2_self_review": {
             "blind_approval_rate": _rate(a2_stats["blind_approvals"], a2_stats["total"]),
             "false_approval_on_fail": _rate(a2_stats["fp"], a2_stats["fp"] + a2_stats["tn"]),
@@ -158,6 +167,7 @@ def analyze_logs(run_ids: Optional[List[str]] = None) -> Dict[str, Any]:
             "confusion": {k: a2_stats[k] for k in ("tp", "fp", "tn", "fn")},
         },
         "e3_critic_seats": {
+            "prompt_conditioned": True,
             "blind_agreement_rate": _rate(e3_crit_stats["blind_approvals"], e3_crit_stats["total"]),
             "substantive_defect_rate": _rate(e3_crit_stats["substantive_defects"], e3_crit_stats["total"]),
         },

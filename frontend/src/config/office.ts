@@ -50,4 +50,4 @@ export const TASK_STATUS_COLORS: Record<string, string> = {
   review: '#7c5cd6', done: '#2B2B2E', failed: '#d64545',
 };
 
-export const DEFAULT_ACCENT = '#E4572E';
+export const DEFAULT_ACCENT = '#C4411B';

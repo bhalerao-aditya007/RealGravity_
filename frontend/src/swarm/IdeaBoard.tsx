@@ -62,7 +62,6 @@ export function IdeaBoard({ layout }: { layout: HallLayout }) {
       out.push({ id: iid, text: idea.text, pos, votes, agentId: idea.agent_id, tex: cardTexture(idea.text, accent, votes) });
     });
     return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ideaCount, clusterCount, tally, accent]);
 
   const premortem = useStore((s: any) => s.premortem);

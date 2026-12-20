@@ -24,7 +24,7 @@ if (-not (Test-Path $VenvPython)) {
 
 if ($LatestReplay -and -not $ReplayDb) {
     $candidates = @(
-        (Join-Path $RootDir "bench\results\decision_v6_hetero\swarm_db\realgravity.db"),
+        (Join-Path $RootDir "bench\results\decision_v7_550b_e2fast\swarm_db\realgravity.db"),
         (Join-Path $RootDir "bench\results\decision_v5_nvidia\swarm_db\realgravity.db"),
         (Join-Path $RootDir "bench\results\decision_v4_nvidia\swarm_db\realgravity.db")
     )
@@ -55,7 +55,7 @@ try {
     $env:VITE_USE_MOCK = "false"
     $env:VITE_API_URL = "http://localhost:8000"
     $env:NODE_OPTIONS = "--dns-result-order=ipv4first"
-    npm run dev
+    npm.cmd run dev
 }
 finally {
     Write-Host "[RealGravity] Stopping Control Plane background job..." -ForegroundColor Yellow

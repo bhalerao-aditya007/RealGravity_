@@ -242,7 +242,8 @@ def test_swarm_controller_wires_brief_and_gates_on_visible_tests(tmp_path: Path)
     assert any(d["kind"] == "advisory_test_mismatch" for d in rep["assurance_defeaters"])
 
 
-def test_bash_agent_safety_and_end_to_end_pytest_fix(tmp_path: Path) -> None:
+def test_bash_agent_safety_and_end_to_end_pytest_fix(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("ALLOW_HOST_SHELL", "1")
     assert _is_blocked_command("cat hidden_tests.py") is not None
     assert _is_blocked_command("rm -rf /") is not None
     assert _is_blocked_command("pytest -q") is None

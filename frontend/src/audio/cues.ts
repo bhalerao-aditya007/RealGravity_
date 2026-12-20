@@ -104,6 +104,8 @@ const VIBRATE_PATTERNS: Record<AlertSeverity, number[]> = {
 function vibrateFor(severity: AlertSeverity): void {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      const ua = (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation;
+      if (ua && !ua.hasBeenActive) return;
       const pattern = VIBRATE_PATTERNS[severity];
       if (pattern.length > 0) navigator.vibrate(pattern);
     }

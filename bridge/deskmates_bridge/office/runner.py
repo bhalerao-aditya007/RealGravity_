@@ -69,6 +69,27 @@ def _strip_code_fences(text: str) -> str:
     return s.strip()
 
 
+def _merge_continuation(partial: str, remainder: str) -> str:
+    """Merge a truncated file with its continuation without duplicating a repeated last line."""
+    p_text = partial.rstrip("\n")
+    r_text = remainder.lstrip("\n").rstrip()
+    if not p_text:
+        return (r_text + "\n") if r_text else ""
+    if not r_text:
+        return p_text + "\n"
+    p_lines = p_text.splitlines()
+    r_lines = r_text.splitlines()
+    last_raw = p_lines[-1]
+    last_s = last_raw.strip()
+    first_s = r_lines[0].strip()
+    # If the continuation restarted from the truncated line, replace it preserving indentation.
+    if last_s and first_s and (first_s.startswith(last_s) or (len(last_s) >= 8 and last_s in first_s)):
+        indent = last_raw[: len(last_raw) - len(last_raw.lstrip())]
+        merged_first = r_lines[0] if r_lines[0].startswith(" ") else (indent + first_s)
+        return "\n".join(p_lines[:-1] + [merged_first] + r_lines[1:]) + "\n"
+    return p_text + "\n" + r_text + "\n"
+
+
 def _parse_generated_files(raw: str) -> Tuple[Dict[str, str], List[str]]:
     """
     Parse multi-file output from === FILE: path === blocks or JSON payloads.
@@ -1356,14 +1377,14 @@ class OfficeRunner:
                     "<complete file content>\n"
                     "=== END FILE ===\n"
                     "Engineering rules: stay strictly faithful to the exact goal domain (do NOT invent unrelated login/auth endpoints unless requested, while implementing every explicit entity, transition rule, and filter named in the goal); "
-                    "validate enum/priority/status fields explicitly via Pydantic `Literal` imported from `typing` (`from typing import Literal, Optional, List` — NEVER `from pydantic import Literal`) or 400/422 validation errors (and use Pydantic v2 `Field(pattern=...)`, NEVER removed v1 `regex=...`; enforce valid state transitions when transitions are requested); "
+                    "validate enum/priority/status fields explicitly via Pydantic `Literal` imported from `typing` (`from typing import Literal, Optional, List` — NEVER `from pydantic import Literal`, and NEVER subclass `Literal` like `class Status(Literal[...]):` — use `Status = Literal[...]` or `class Status(str, Enum):`) or 400/422 validation errors (and use Pydantic v2 `Field(pattern=...)`, NEVER removed v1 `regex=...`; enforce valid state transitions when transitions are requested); "
                     f"{layout_rule}"
                     "no truncation, no placeholders or TODOs; "
                     f"{auth_rule}"
                     "use `datetime.now(timezone.utc)` instead of deprecated `datetime.utcnow()`; "
                     "serialize numeric and monetary API fields as rounded JSON `float` (`round(val, 2)`), NEVER `Decimal` (Pydantic v2 serializes `Decimal` as strings like `'15.00'`); "
                     "add a brief top-of-file docstring stating the exact routes, status codes, JSON keys, and any sign convention chosen when the prompt leaves them ambiguous (e.g. positive balance = owed money vs owes money); "
-                    "use `sqlite3` persistence with plain `TEXT` columns and `try/finally: conn.close()` — NEVER pass `detect_types=sqlite3.PARSE_DECLTYPES` when storing ISO strings; include `requirements.txt`, "
+                    "use `sqlite3` persistence with plain `TEXT` columns, `try/finally: conn.close()`, and resolve `os.getenv('DB_PATH', ...)` dynamically inside `get_conn()` (so tests can isolate the DB via `monkeypatch.setenv`) — NEVER pass `detect_types=sqlite3.PARSE_DECLTYPES` when storing ISO strings; include `requirements.txt`, "
                     "when serving HTML/CSS/JS inside Python strings NEVER call `.format()` or Python f-strings on unescaped `{` CSS/JS braces — use `.replace('__DATA__', ...)` placeholders or JSON fetch endpoints plus `html.escape()` for rendered user values, "
                     "wire every interactive UI control (toggles, checkboxes, forms, filters) to real backend fields (`PATCH`/`PUT` endpoints must accept partial state like `done: Optional[bool]` and UI handlers must send the actual changed state), "
                     "and if writing tests use synchronous `fastapi.testclient.TestClient(app)` (NEVER `httpx.AsyncClient(app=app)`) and NEVER `time.sleep()` > 1s."
@@ -1440,9 +1461,14 @@ class OfficeRunner:
                                 temperature=0.1,
                             )
                             cont_clean = _strip_code_fences(cont_out)
-                            if "=== END FILE ===" in cont_clean:
+                            if "=== FILE:" in cont_clean:
+                                full_files, full_err = _parse_generated_files(cont_clean)
+                                if full_files and not full_err:
+                                    parsed_files.update(full_files)
+                                    parse_errors = [e for e in parse_errors if "Output truncated inside" not in e]
+                            elif "=== END FILE ===" in cont_clean:
                                 remainder = cont_clean.split("=== END FILE ===", 1)[0]
-                                parsed_files[trunc_path] = partial.rstrip("\n") + "\n" + remainder.lstrip("\n").rstrip() + "\n"
+                                parsed_files[trunc_path] = _merge_continuation(partial, remainder)
                                 parse_errors = [e for e in parse_errors if "Output truncated inside" not in e]
                     if parsed_files:
                         if attempt > 0:
@@ -1535,6 +1561,7 @@ class OfficeRunner:
                         "for stateful APIs verify create -> read -> update/toggle -> delete; "
                         "match `app.py`'s ACTUAL implementation for routes, status codes, JSON field names, JSON types (float vs string), and documented sign conventions (for balances/debts verify net-zero conservation and exact direction matching `app.py`, never guess an unstated sign convention); "
                         "ALWAYS use function-scoped fixtures (NEVER inject `monkeypatch` or `tmp_path` into a `scope='session'`/`'module'` fixture — that causes `ScopeMismatch`); "
+                        "isolate EVERY test with its own fresh `tmp_path / 'test.db'` (use `monkeypatch.setenv('DB_PATH', ...)` and ONLY call `monkeypatch.setattr(app_mod, 'DB_PATH', ...)` guarded by `if hasattr(app_mod, 'DB_PATH'):` — NEVER assume `app.DB_PATH` exists if `app.py` calls `get_db_path()`; call `init_db()`) so rows created in one test NEVER leak into the next test's `len(...)` assertions; "
                         "if HTML/JS is served, verify controls and JS fetch payload keys match backend routes; isolate sqlite via `tmp_path`/`monkeypatch`.\n"
                         f"Output ONLY `=== FILE: {target_test_path} ===` ... `=== END FILE ===`.\n\n"
                         f"Application files:\n{self._format_files_for_review(6000)}",
@@ -1560,9 +1587,14 @@ class OfficeRunner:
                                 temperature=0.1,
                             )
                             t_cont_clean = _strip_code_fences(t_cont_out)
-                            if "=== END FILE ===" in t_cont_clean:
+                            if "=== FILE:" in t_cont_clean:
+                                full_tf, full_terr = _parse_generated_files(t_cont_clean)
+                                if full_tf and not full_terr:
+                                    test_files.update(full_tf)
+                                    test_parse_err = [e for e in test_parse_err if "Output truncated inside" not in e]
+                            elif "=== END FILE ===" in t_cont_clean:
                                 t_rem = t_cont_clean.split("=== END FILE ===", 1)[0]
-                                test_files[t_trunc_path] = t_partial.rstrip("\n") + "\n" + t_rem.lstrip("\n").rstrip() + "\n"
+                                test_files[t_trunc_path] = _merge_continuation(t_partial, t_rem)
                                 test_parse_err = [e for e in test_parse_err if "Output truncated inside" not in e]
                     # Reject fixture-only test files that contain zero `def test_*()` functions.
                     for tp, tb in list(test_files.items()):

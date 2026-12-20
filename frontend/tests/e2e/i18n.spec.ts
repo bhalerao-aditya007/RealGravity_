@@ -3,8 +3,8 @@ import { test, expect } from '@playwright/test';
 test.describe('R5 Language Switcher & Translation Rendering', () => {
   test('switches en -> te -> hi cleanly without reload and persists html[lang]', async ({ page }) => {
     await page.addInitScript(() => {
-      localStorage.setItem('rg.onboarding.done', '1');
-      localStorage.setItem('rg.lang', 'en');
+      if (!localStorage.getItem('rg.onboarding.done')) localStorage.setItem('rg.onboarding.done', '1');
+      if (!localStorage.getItem('rg.lang')) localStorage.setItem('rg.lang', 'en');
     });
 
     await page.goto('/', { waitUntil: 'domcontentloaded' });

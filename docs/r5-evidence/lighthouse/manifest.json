@@ -1,0 +1,146 @@
+[
+  {
+    "url": "http://localhost:60684/?lng=en",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_38_20.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_38_20.report.json",
+    "summary": {
+      "performance": 0.34,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  },
+  {
+    "url": "http://localhost:60684/?lng=te",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_38_34.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_38_34.report.json",
+    "summary": {
+      "performance": 0.34,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  },
+  {
+    "url": "http://localhost:60684/?lng=hi",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_38_48.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_38_48.report.json",
+    "summary": {
+      "performance": 0.32,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  },
+  {
+    "url": "http://localhost:60684/?view=office&lng=en",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_39_01.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_39_01.report.json",
+    "summary": {
+      "performance": 0.34,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  },
+  {
+    "url": "http://localhost:60684/?view=office&lng=te",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_39_14.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_39_14.report.json",
+    "summary": {
+      "performance": 0.32,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  },
+  {
+    "url": "http://localhost:60684/?view=office&lng=hi",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_39_28.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_39_28.report.json",
+    "summary": {
+      "performance": 0.32,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  },
+  {
+    "url": "http://localhost:60684/?view=swarm&lng=en",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_39_42.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_39_42.report.json",
+    "summary": {
+      "performance": 0.34,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  },
+  {
+    "url": "http://localhost:60684/?view=swarm&lng=te",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_39_55.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_39_55.report.json",
+    "summary": {
+      "performance": 0.34,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  },
+  {
+    "url": "http://localhost:60684/?view=swarm&lng=hi",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_40_09.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_40_09.report.json",
+    "summary": {
+      "performance": 0.29,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  },
+  {
+    "url": "http://localhost:60684/?view=settings&lng=en",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_40_24.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_40_24.report.json",
+    "summary": {
+      "performance": 0.34,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  },
+  {
+    "url": "http://localhost:60684/?view=settings&lng=te",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_40_38.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_40_38.report.json",
+    "summary": {
+      "performance": 0.34,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  },
+  {
+    "url": "http://localhost:60684/?view=settings&lng=hi",
+    "isRepresentativeRun": true,
+    "htmlPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_40_52.report.html",
+    "jsonPath": "C:\\Users\\lenovo\\Downloads\\new2\\RealGravity_\\docs\\r5-evidence\\lighthouse\\localhost-_-2026_12_20_05_40_52.report.json",
+    "summary": {
+      "performance": 0.31,
+      "accessibility": 1,
+      "best-practices": 1,
+      "seo": 0.9
+    }
+  }
+]

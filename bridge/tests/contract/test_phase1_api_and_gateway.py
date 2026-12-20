@@ -302,7 +302,7 @@ async def test_office_runner_truncated_test_reworks_only_qa(tmp_path, monkeypatc
     assert res["state"] == "DONE", f"res={res} events={run_events}"
     assert counts["coder"] == 1, f"Coder should NOT be re-invoked when only tests truncated: {counts}"
     assert counts["qa_test"] == 2
-    assert any(t == "task.rework" and p.get("task_id") == "T2" for t, p in run_events)
+    assert any(t == "validation.passed" and p.get("task_id") == "T2" for t, p in run_events)
 
 
 @pytest.mark.asyncio

@@ -20,7 +20,7 @@ from ...security.ratelimit import limiter
 from ...settings import Settings, load_repo_dotenv
 from .app_auth import GitHubAppAuth, GitHubAuthError, GitHubTokenAuth, load_private_key_pem
 from .client import GitHubClient, GitHubError
-from .git_ops import GitOpError
+from .git_ops import GitOpError, git_stdout, stage_run_for_pr
 from .pipeline import PrPipeline
 
 github_router = APIRouter()
@@ -28,6 +28,7 @@ github_router = APIRouter()
 _CLIENT_CACHE: Optional[GitHubClient] = None
 _HTTP_CACHE: Optional[httpx.AsyncClient] = None
 _ACTIVE_PR_TASKS: Dict[str, asyncio.Task[Any]] = {}
+_PR_ERRORS: Dict[str, str] = {}
 _REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _BRANCH_NAME_RE = re.compile(r"^[A-Za-z0-9_./-]{1,100}$")
 
@@ -190,8 +191,8 @@ def get_pr_status(
     pr = repo.get_pr_run(run_id)
     rounds = repo.get_ci_rounds(run_id)
     if not pr:
-        return {"run_id": run_id, "pr": None, "ci_rounds": []}
-    return {"run_id": run_id, "pr": pr, "ci_rounds": rounds}
+        return {"run_id": run_id, "pr": None, "ci_rounds": [], "error": _PR_ERRORS.get(run_id)}
+    return {"run_id": run_id, "pr": pr, "ci_rounds": rounds, "error": _PR_ERRORS.get(run_id)}
 
 
 @github_router.post("/api/runs/{run_id}/pr", status_code=202)
@@ -255,38 +256,78 @@ async def open_pr(
     if run_id in ACTIVE_OFFICE_RUNS:
         goal = ACTIVE_OFFICE_RUNS[run_id].goal
 
+    _PR_ERRORS.pop(run_id, None)
     repo.upsert_pr_run(
         run_id, repo=target_repo, branch=f"agent/{run_id}",
         base_branch=base_branch, state="PUSHING",
     )
 
-    async def _runner() -> None:
+    async def _needs_remote_staging(local_dir: Path) -> bool:
         try:
+            await git_stdout(local_dir, "rev-parse", "--verify", f"refs/heads/{base_branch}")
+        except GitOpError:
+            return True
+        try:
+            remote_url = await git_stdout(local_dir, "remote", "get-url", "origin")
+            return target_repo.lower() not in remote_url.lower()
+        except GitOpError:
+            return True
+
+    async def _runner() -> None:
+        import tempfile
+
+        tmp_ctx: Optional[tempfile.TemporaryDirectory[str]] = None
+        emit_fn = _get_emitter()
+        try:
+            effective_dir = root_path
+            if await _needs_remote_staging(root_path):
+                tok = await client.auth.token()
+                tmp_ctx = tempfile.TemporaryDirectory(prefix=f"rg_pr_{run_id}_")
+                effective_dir = await stage_run_for_pr(
+                    root_path,
+                    Path(tmp_ctx.name) / "repo",
+                    run_id,
+                    target_repo,
+                    base_branch,
+                    tok,
+                )
             await pipe.run(
                 run_id,
                 requester_uid=user.uid,
                 requester_role=user.role,
                 requester_name=user.name or user.uid,
                 goal=goal,
-                repo_dir=root_path,
+                repo_dir=effective_dir,
                 verdict="PASS" if (assurance is None or assurance.get("passed")) else "FAIL",
             )
+            _PR_ERRORS.pop(run_id, None)
         except (GitOpError, GitHubError) as exc:
+            err_msg = str(exc)[:400]
+            _PR_ERRORS[run_id] = err_msg
             repo.upsert_pr_run(
                 run_id, repo=target_repo, branch=f"agent/{run_id}",
                 base_branch=base_branch, state="ERROR",
             )
+            emit_fn(run_id, "github.pr_error", {"run_id": run_id, "error": err_msg})
             audit.append(
                 actor_uid=user.uid, role=user.role, action="pr.open",
                 outcome="error", resource=f"{target_repo}:agent/{run_id}",
-                run_id=run_id, details={"error": str(exc)[:300]},
+                run_id=run_id, details={"error": err_msg[:300]},
             )
-        except Exception:
+        except Exception as exc:
+            err_msg = str(exc)[:400]
+            _PR_ERRORS[run_id] = err_msg
             repo.upsert_pr_run(
                 run_id, repo=target_repo, branch=f"agent/{run_id}",
                 base_branch=base_branch, state="ERROR",
             )
+            emit_fn(run_id, "github.pr_error", {"run_id": run_id, "error": err_msg})
         finally:
+            if tmp_ctx is not None:
+                try:
+                    tmp_ctx.cleanup()
+                except Exception:
+                    pass
             if per_req_http is not None:
                 await per_req_http.aclose()
 

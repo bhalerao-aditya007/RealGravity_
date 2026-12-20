@@ -163,7 +163,7 @@ export function speakAlert(
   langInput: string,
   opts?: { critical?: boolean; force?: boolean },
 ): boolean {
-  if (!text.trim()) return false;
+  if (!text || !text.trim()) return false;
   if (!opts?.force && !isVoiceEnabled()) return false;
 
   const api = getSpeechApi();

@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../state/store';
 import { Icon, I } from './Icons';
-import { formatNumber } from '@/i18n/format';
 
 interface PreMortemCardProps {
   reasons: Array<{ id: number; reason: string; count: number; agentIds: string[]; severity: string }>;
@@ -82,7 +81,7 @@ export default function PreMortemCard({ reasons, totalAgents, onSelect, onDismis
                     <div lang="en" dir="auto" className="font-medium text-sm text-gray-100 rg-wrap">{r.reason}</div>
                     <div className="flex flex-wrap items-center gap-2 mt-2">
                       <span className="text-xs bg-gray-900 px-2 py-1 rounded text-gray-200">
-                        {t('swarm:premortem.agentsCount', { count: formatNumber(r.count) })}
+                        {t('swarm:premortem.agentsCount', { count: r.count })}
                       </span>
                       <div className="flex-1 min-w-[60px] h-1.5 bg-gray-900 rounded-full overflow-hidden">
                         <div

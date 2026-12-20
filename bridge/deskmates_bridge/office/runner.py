@@ -87,7 +87,19 @@ def _parse_generated_files(raw: str) -> Tuple[Dict[str, str], List[str]]:
             if body.lstrip().startswith("```") and body.rstrip().endswith("```"):
                 body = _strip_code_fences(body)
             if rel_path:
-                files[rel_path] = (body.rstrip() + "\n") if body.strip() else ""
+                norm_body = (body.rstrip() + "\n") if body.strip() else ""
+                body_stripped = norm_body.lstrip()
+                if (
+                    body_stripped.startswith("@@\n")
+                    or body_stripped.startswith("@@ ")
+                    or "*** Begin Patch" in norm_body
+                    or "*** End of File ***" in norm_body
+                ):
+                    errors.append(
+                        f"File `{rel_path}` was emitted as a diff/patch instead of complete file contents. Output the FULL file."
+                    )
+                else:
+                    files[rel_path] = norm_body
         last_match = matches[-1]
         tail = cleaned[last_match.start():]
         if "=== END FILE ===" not in tail:
@@ -839,7 +851,9 @@ class OfficeRunner:
         if (self.output_dir / ".git").exists() or not shutil.which("git"):
             return
         try:
-            subprocess.run(["git", "init"], cwd=self.output_dir, capture_output=True, check=False, timeout=10)
+            init_res = subprocess.run(["git", "init", "-b", "main"], cwd=self.output_dir, capture_output=True, check=False, timeout=10)
+            if init_res.returncode != 0:
+                subprocess.run(["git", "init"], cwd=self.output_dir, capture_output=True, check=False, timeout=10)
             subprocess.run(["git", "config", "user.email", "realgravity@local"], cwd=self.output_dir, capture_output=True, check=False, timeout=5)
             subprocess.run(["git", "config", "user.name", "RealGravity"], cwd=self.output_dir, capture_output=True, check=False, timeout=5)
             readme = self.output_dir / ".realgravity-init"
@@ -1347,6 +1361,8 @@ class OfficeRunner:
                     "no truncation, no placeholders or TODOs; "
                     f"{auth_rule}"
                     "use `datetime.now(timezone.utc)` instead of deprecated `datetime.utcnow()`; "
+                    "serialize numeric and monetary API fields as rounded JSON `float` (`round(val, 2)`), NEVER `Decimal` (Pydantic v2 serializes `Decimal` as strings like `'15.00'`); "
+                    "add a brief top-of-file docstring stating the exact routes, status codes, JSON keys, and any sign convention chosen when the prompt leaves them ambiguous (e.g. positive balance = owed money vs owes money); "
                     "use `sqlite3` persistence with plain `TEXT` columns and `try/finally: conn.close()` — NEVER pass `detect_types=sqlite3.PARSE_DECLTYPES` when storing ISO strings; include `requirements.txt`, "
                     "when serving HTML/CSS/JS inside Python strings NEVER call `.format()` or Python f-strings on unescaped `{` CSS/JS braces — use `.replace('__DATA__', ...)` placeholders or JSON fetch endpoints plus `html.escape()` for rendered user values, "
                     "wire every interactive UI control (toggles, checkboxes, forms, filters) to real backend fields (`PATCH`/`PUT` endpoints must accept partial state like `done: Optional[bool]` and UI handlers must send the actual changed state), "
@@ -1382,12 +1398,13 @@ class OfficeRunner:
                 attempts_used = attempt + 1
                 self.nodes[0]["attempts"] = attempts_used
                 replan_note = f"\nOperator replan note: {self.replan_feedback}\n" if self.replan_feedback else ""
+                app_py_rewritten = False
                 if attempt == 0 or not only_tests_need_rework:
                     coder_prompt = (base_coder_prompt + replan_note) if not feedback_context else (
                         f'Goal: "{self.goal}"{replan_note}\n\n'
                         f"PREVIOUS ATTEMPT FAILED VALIDATION:\n{feedback_context}\n\n"
                         f"Output ONLY the missing, truncated, or fixed file(s) in full using `=== FILE: path/to/filename ===` and `=== END FILE ===` blocks "
-                        f"(do NOT re-output unchanged valid files).\n\n"
+                        f"(do NOT re-output unchanged valid files; NEVER output unified diffs, `@@` hunks, or `*** End of File ***` markers).\n\n"
                         f"Existing files:\n{self._format_files_for_review(2400)}"
                     )
                     code_out = await self._call_llm(
@@ -1442,6 +1459,11 @@ class OfficeRunner:
                             task_id="T1",
                             reset=(attempt == 0),
                         )
+                        app_py_rewritten = (
+                            attempt > 0
+                            and any(p.endswith(".py") and not _is_test_file(p) for p in parsed_files)
+                            and not any(_is_test_file(p) for p in parsed_files)
+                        )
                     elif attempt == 0:
                         self.files.clear()
                         written_paths = []
@@ -1483,7 +1505,7 @@ class OfficeRunner:
                     and triage_payload.get("task_class") in ("code_backend", "code_fullstack", "code_frontend", "code_engine", "hybrid")
                     and bool(app_py_files)
                 )
-                if wants_tests and (not valid_test_files or only_tests_need_rework) and app_syntax_clean and not app_truncated:
+                if wants_tests and (not valid_test_files or only_tests_need_rework or app_py_rewritten) and app_syntax_clean and not app_truncated:
                     for stale_test in [p for p in list(self.files.keys()) if _is_test_file(p)]:
                         self.files.pop(stale_test, None)
                         (self.output_dir / stale_test).unlink(missing_ok=True)
@@ -1493,15 +1515,26 @@ class OfficeRunner:
                     target_test_path = req_match.group(0) if req_match else "tests/test_app.py"
                     if "/" not in target_test_path:
                         target_test_path = f"tests/{target_test_path}"
+                    discovered_routes: List[str] = []
+                    for _ap, _ab in app_py_files.items():
+                        for _m in re.finditer(r"@app\.(get|post|put|patch|delete)\(\s*[\"']([^\"']+)[\"']", _ab):
+                            discovered_routes.append(f"{_m.group(1).upper()} {_m.group(2)}")
+                    routes_hint = (
+                        f"Exact routes defined in app.py (use ONLY these paths): {', '.join(discovered_routes[:20])}\n"
+                        if discovered_routes else ""
+                    )
                     test_out = await self._call_llm(
                         "qa",
                         qa_worker_id,
                         "qa",
                         f'Write a concise, complete `pytest` behavioral test suite in `{target_test_path}` for goal: "{self.goal}".{retry_hint}\n'
+                        f"{routes_hint}"
                         f"Keep `{target_test_path}` compact (4-6 focused tests, ~50-100 lines max) so it NEVER truncates; always end with `=== END FILE ===`.\n"
                         "ALWAYS use synchronous `from fastapi.testclient import TestClient` (`client = TestClient(app)`) for FastAPI apps (NEVER `httpx.AsyncClient(app=app)`); "
                         "NEVER call `time.sleep()` > 1s; NEVER call `os.remove()` on a sqlite file inside fixtures (it causes Windows WinError 32 file-lock errors) — instead use `tmp_path / 'test.db'` or clean tables via SQL `DELETE`; "
                         "for stateful APIs verify create -> read -> update/toggle -> delete; "
+                        "match `app.py`'s ACTUAL implementation for routes, status codes, JSON field names, JSON types (float vs string), and documented sign conventions (for balances/debts verify net-zero conservation and exact direction matching `app.py`, never guess an unstated sign convention); "
+                        "ALWAYS use function-scoped fixtures (NEVER inject `monkeypatch` or `tmp_path` into a `scope='session'`/`'module'` fixture — that causes `ScopeMismatch`); "
                         "if HTML/JS is served, verify controls and JS fetch payload keys match backend routes; isolate sqlite via `tmp_path`/`monkeypatch`.\n"
                         f"Output ONLY `=== FILE: {target_test_path} ===` ... `=== END FILE ===`.\n\n"
                         f"Application files:\n{self._format_files_for_review(6000)}",
@@ -1552,7 +1585,7 @@ class OfficeRunner:
                     )
 
                 local_ok, local_err, pytest_summary = await self._run_local_checks(parse_errors)
-                if not local_ok and attempt < self.max_rework:
+                if not local_ok:
                     qa_out = f"VERDICT: FAIL\nAutomated local verification failed before QA sign-off:\n{local_err}"
                     qa_ok, qa_reason = False, "Automated syntax/pytest check failed"
                 else:
@@ -1699,7 +1732,13 @@ class OfficeRunner:
                     "assert 200 == 201",
                     "assert 204 == 200",
                     "assert 200 == 204",
+                    "assert 404 == 200",
+                    "assert 404 == 201",
+                    "assert 404 == 204",
+                    "assert 405 == 200",
+                    "assert 405 == 201",
                     "fixture '",
+                    "ScopeMismatch",
                 )
                 is_test_mismatch = (
                     not local_ok

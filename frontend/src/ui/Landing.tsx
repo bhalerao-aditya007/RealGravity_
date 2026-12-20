@@ -39,7 +39,7 @@ const SIMULATION_ESTIMATES: Record<number, { calls: number; tokens: string; time
 };
 
 export function Landing() {
-  const { t } = useTranslation(['run', 'common', 'onboarding']);
+  const { t, i18n } = useTranslation(['run', 'common', 'onboarding']);
   const isMobile = useIsMobile();
   const models = useStore((s) => s.models);
   const modelId = useStore((s) => s.modelId);
@@ -58,11 +58,12 @@ export function Landing() {
     calls: number; tokens: string; time: string; warning?: string; source: 'live' | 'simulation';
   } | null>(null);
 
-  const profiles = useMemo(() => ([
+  const profiles = [
     { id: 'strict', label: t('run:landing.profile.strict'), hint: t('run:landing.profile.strictHint') },
     { id: 'assist', label: t('run:landing.profile.assist'), hint: t('run:landing.profile.assistHint') },
     { id: 'turbo', label: t('run:landing.profile.turbo'), hint: t('run:landing.profile.turboHint') },
-  ] as const), [t]);
+  ] as const;
+  void i18n.resolvedLanguage;
 
   useEffect(() => {
     if (mode !== 'replay' || USE_MOCK) return;

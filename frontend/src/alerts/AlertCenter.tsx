@@ -58,7 +58,7 @@ function AlertCard({ alert, onReplay, onAck }: { alert: RgAlert; onReplay: (a: R
 
   useEffect(() => {
     if (alert.sticky || alert.dismissed || paused) return;
-    const timer = setTimeout(() => onAck(alert.id), 6500);
+    const timer = setTimeout(() => onAck(alert.id), 3500);
     return () => clearTimeout(timer);
   }, [alert.id, alert.sticky, alert.dismissed, paused, onAck]);
 
@@ -69,7 +69,7 @@ function AlertCard({ alert, onReplay, onAck }: { alert: RgAlert; onReplay: (a: R
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
-      className={`shadow-2xl p-3 space-y-2 pointer-events-auto ${st.container}`}
+      className={`shadow-xl p-2.5 space-y-1.5 pointer-events-auto ${st.container}`}
     >
       <div className="flex items-start gap-3">
         <span className={`p-1.5 rounded-lg shrink-0 ${st.badge}`} aria-hidden="true">
@@ -157,8 +157,13 @@ export function AlertCenter() {
 
   const activeAlerts = alerts.filter((a) => !a.dismissed);
   const criticalAlert = activeAlerts.find((a) => a.severity === 'critical');
-  const visibleToasts = activeAlerts.filter((a) => a.id !== criticalAlert?.id).slice(0, 3);
-  const hiddenCount = Math.max(0, activeAlerts.length - visibleToasts.length - (criticalAlert ? 1 : 0));
+  // Keep routine rate-limit retries in the Alerts history drawer instead of spamming toasts.
+  const popupAlerts = activeAlerts.filter(
+    (a) => a.id !== criticalAlert?.id && (a.sticky || a.kind !== 'rate_limit'),
+  );
+  // Show at most 1 non-critical toast at a time to keep the workspace uncluttered.
+  const visibleToasts = popupAlerts.slice(0, 1);
+  const hiddenCount = Math.max(0, popupAlerts.length - visibleToasts.length);
 
   const replay = (alert: RgAlert) => {
     const lang = normalizeLang(i18n.resolvedLanguage || i18n.language);
@@ -194,11 +199,11 @@ export function AlertCenter() {
         </div>
       )}
 
-      {/* Stacked visible toasts (capped at 3 on mobile) */}
+      {/* Single compact toast (bottom-right, below modals so nothing is occluded) */}
       {visibleToasts.length > 0 && (
         <div
           aria-label={t('common:nav.alerts')}
-          className="fixed top-16 inset-x-2 md:inset-x-auto md:right-4 md:w-96 z-[55] space-y-2 pointer-events-none"
+          className="fixed bottom-16 inset-x-2 md:inset-x-auto md:right-4 md:w-80 z-30 space-y-1.5 pointer-events-none"
         >
           {visibleToasts.map((a) => (
             <AlertCard key={a.id} alert={a} onReplay={replay} onAck={acknowledge} />
@@ -261,6 +266,16 @@ export function AlertCenter() {
                         </button>
                       </div>
                       {a.bodyKey && <div className="text-xs opacity-90">{t(a.bodyKey, a.params ?? {})}</div>}
+                      {a.rawDetail && (
+                        <details className="text-xs rounded-lg bg-black/5 px-2 py-1 mt-1">
+                          <summary className="cursor-pointer font-semibold">
+                            {t('common:actions.details')}
+                          </summary>
+                          <pre lang="en" dir="auto" className="mt-1 whitespace-pre-wrap font-mono text-[11px] max-h-28 overflow-auto rg-wrap">
+                            {a.rawDetail}
+                          </pre>
+                        </details>
+                      )}
                     </div>
                   );
                 })

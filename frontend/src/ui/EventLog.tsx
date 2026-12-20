@@ -5,7 +5,6 @@ import { Icon, I } from './Icons';
 import { managerAgent } from '@/sim/managerAgent';
 import { haltEntireSystem } from '@/state/engine';
 import VoiceButton from './VoiceButton';
-import { formatNumber } from '@/i18n/format';
 
 export function EventLog() {
   const { t } = useTranslation('run');
@@ -70,7 +69,7 @@ export function EventLog() {
             className="min-h-[44px] flex items-center gap-1.5 text-xs font-heading font-semibold text-ink hover:text-ink/80 px-1"
           >
             <Icon d={open ? I.chevronDown : I.chevronUp} size={14} />
-            <span>{t('workspace.eventLog', { count: formatNumber(log.length) })}</span>
+            <span>{t('workspace.eventLog', { count: log.length })}</span>
           </button>
           <label htmlFor="event-filter" className="sr-only">{t('controls.filterPlaceholder')}</label>
           <input
@@ -178,7 +177,7 @@ export function EventLog() {
                 >
                   <span className="text-ink/65 shrink-0 select-none w-10 text-xs font-sans">{e.ts_sim}</span>
                   <span
-                    className={`text-xs font-bold shrink-0 w-28 truncate ${
+                    className={`text-xs font-bold shrink-0 w-40 truncate ${
                       isDirective ? 'text-amber-800' : isManagerResp ? 'text-emerald-800' : 'text-ink/70'
                     }`}
                   >

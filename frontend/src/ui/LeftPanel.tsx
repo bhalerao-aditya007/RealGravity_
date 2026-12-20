@@ -37,7 +37,7 @@ export function LeftPanel() {
                 role="tab"
                 aria-selected={tab === key}
                 onClick={() => setTab(key)}
-                className={`flex-1 min-h-[44px] py-1.5 px-2 text-xs font-heading font-medium rounded-lg flex items-center justify-center gap-1 transition-all ${
+                className={`flex-1 min-w-0 min-h-[40px] py-1.5 px-1.5 text-[11px] font-heading font-medium rounded-lg flex items-center justify-center gap-1 transition-all ${
                   tab === key
                     ? 'bg-white text-ink shadow-xs border border-ink/15'
                     : 'text-ink/70 hover:text-ink hover:bg-white/50'
@@ -54,7 +54,7 @@ export function LeftPanel() {
           onClick={() => setCollapsed(!collapsed)}
           title={collapsed ? t('tabs.expand') : t('tabs.collapse')}
           aria-label={collapsed ? t('tabs.expand') : t('tabs.collapse')}
-          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-ink/70 hover:text-ink hover:bg-white/80 transition-colors shrink-0"
+          className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg text-ink/70 hover:text-ink hover:bg-white/80 transition-colors shrink-0"
         >
           <Icon d={collapsed ? I.chevronRight : I.chevronLeft} size={14} />
         </button>

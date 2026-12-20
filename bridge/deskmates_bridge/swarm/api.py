@@ -604,7 +604,32 @@ async def create_task(
             triage_override=triage_override if isinstance(triage_override, dict) else None,
         )
         ACTIVE_OFFICE_RUNS[run_id] = office_runner
-        ACTIVE_TASKS[run_id] = asyncio.create_task(office_runner.run())
+
+        async def _run_office_safe() -> None:
+            try:
+                res = await office_runner.run()
+                final_state = str((res or {}).get("state") or office_runner.state or "FAILED").upper()
+                if final_state not in ("DONE", "FAILED", "CANCELLED"):
+                    final_state = "FAILED"
+                GLOBAL_REPO.update_run_state(run_id, final_state)
+            except asyncio.CancelledError:
+                try:
+                    GLOBAL_REPO.update_run_state(run_id, "CANCELLED")
+                except Exception:
+                    pass
+                emit_and_broadcast(run_id, "run.cancelled", {"run_id": run_id, "reason": "Cancelled by operator"})
+            except Exception as exc:
+                try:
+                    GLOBAL_REPO.update_run_state(run_id, "FAILED")
+                except Exception:
+                    pass
+                emit_and_broadcast(
+                    run_id,
+                    "run.error",
+                    {"run_id": run_id, "message": str(exc)[:300], "recoverable": False},
+                )
+
+        ACTIVE_TASKS[run_id] = asyncio.create_task(_run_office_safe())
         return {"task_id": run_id, "run_id": run_id, "mode": effective_mode, "status": "RUNNING"}
 
     swarm_agent_state: Dict[str, Dict[str, int]] = {}
@@ -706,7 +731,26 @@ async def create_task(
     )
 
     if effective_mode == "swarm":
-        ACTIVE_TASKS[run_id] = asyncio.create_task(controller.run_deliberation(req.goal))
+        async def _run_swarm_safe() -> None:
+            try:
+                await controller.run_deliberation(req.goal)
+            except asyncio.CancelledError:
+                GLOBAL_REPO.update_run_state(run_id, "CANCELLED")
+                emit_and_broadcast(run_id, "run.cancelled", {"run_id": run_id, "reason": "Cancelled by operator"})
+            except Exception as exc:
+                err_msg = str(exc)[:300]
+                controller.set_state("FAILED")
+                try:
+                    GLOBAL_REPO.update_run_state(run_id, "FAILED")
+                except Exception:
+                    pass
+                emit_and_broadcast(
+                    run_id,
+                    "run.error",
+                    {"run_id": run_id, "message": err_msg, "recoverable": False},
+                )
+
+        ACTIVE_TASKS[run_id] = asyncio.create_task(_run_swarm_safe())
 
     return {"task_id": run_id, "run_id": run_id, "mode": effective_mode, "status": controller.state}
 
@@ -801,9 +845,14 @@ def get_deliverables(
             target = ACTIVE_OFFICE_RUNS[run_id].output_dir.resolve()
         else:
             rec = GLOBAL_REPO.get_run(run_id)
+            if rec and str(rec.get("mode") or "") == "swarm":
+                return {"files": {}}
             root_str = str(rec.get("root_path") or "").strip() if rec else ""
             if root_str and root_str != ".":
-                target = Path(root_str).resolve()
+                cand = Path(root_str).resolve()
+                if cand in (_SETTINGS.workspace_root.parent.resolve(), Path(__file__).resolve().parents[2]):
+                    return {"files": {}}
+                target = cand
             elif _SETTINGS.workspace_root.is_dir():
                 matches = sorted(
                     (
@@ -837,6 +886,7 @@ def get_deliverables(
 
     files: Dict[str, str] = {}
     skip_dirs = {".git", ".pytest_cache", "__pycache__", "node_modules", ".venv", ".ssh"}
+    skip_exts = {".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".pyc", ".pyo", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".zip", ".pdf", ".woff", ".woff2"}
     for cur_root, dirnames, filenames in os.walk(target, followlinks=False):
         dirnames[:] = [
             d for d in sorted(dirnames)
@@ -844,6 +894,9 @@ def get_deliverables(
         ]
         for fname in sorted(filenames):
             if fname == ".realgravity-init":
+                continue
+            low_name = fname.lower()
+            if any(low_name.endswith(ext) for ext in skip_exts):
                 continue
             fpath = Path(cur_root) / fname
             if fpath.is_symlink():

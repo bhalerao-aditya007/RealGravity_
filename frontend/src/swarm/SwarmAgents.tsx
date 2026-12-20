@@ -122,7 +122,7 @@ export function SwarmAgents({ layout: _layout }: { layout: HallLayout }) {
         const rt = swarmDirector.rt(id); if (!rt) return null;
         const a = agentsRec[id];
         return (
-          <Html key={id} position={[rt.x, 2.15, rt.z]} center distanceFactor={12}>
+          <Html key={id} position={[rt.x, 2.15, rt.z]} center distanceFactor={12} zIndexRange={[10, 0]}>
             <div className="rounded-full px-2 py-0.5 border shadow-sm flex items-center gap-1"
               style={{ background: 'rgba(250,247,242,0.94)', borderColor: '#e8dfd0' }}>
               <span className="rounded-full" style={{ width: 7, height: 7, background: rt.isMod ? 'var(--accent)' : roleCss(rt.roleId) }} />
@@ -135,7 +135,7 @@ export function SwarmAgents({ layout: _layout }: { layout: HallLayout }) {
 
       {/* speech bubbles, max 3: hidden when report modal is open to prevent UI overlap */}
       {!reportOpen && !inspectorOpen && bubbleAgents.map((rt) => (
-        <Html key={`b${rt.id}`} position={[rt.x, 2.45, rt.z]} center distanceFactor={12}>
+        <Html key={`b${rt.id}`} position={[rt.x, 2.45, rt.z]} center distanceFactor={12} zIndexRange={[10, 0]}>
           <div className="max-w-[200px] rounded-lg px-2.5 py-1.5 text-[11px] leading-snug shadow-md pointer-events-none select-none"
             style={{ background: '#2B2B2E', color: '#FAF7F2' }}>
             {rt.bubble!.text.length > 80 ? rt.bubble!.text.slice(0, 80) + '...' : rt.bubble!.text}

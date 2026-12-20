@@ -9,9 +9,11 @@ from __future__ import annotations
 import hmac
 import logging
 import re
+import time
+from collections import defaultdict, deque
 from contextlib import AsyncExitStack, asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
@@ -120,6 +122,42 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title=f"{PRODUCT_NAME} Control Plane API", version="0.2.0", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+
+_DEFAULT_RL_LIMIT = 120
+_DEFAULT_RL_WINDOW_S = 60.0
+_DEFAULT_RL_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+_DEFAULT_RL_EXEMPT = {"/health", "/api/health", "/openapi.json", "/docs", "/redoc"}
+
+
+@app.middleware("http")
+async def default_rate_limit_middleware(request: Request, call_next):
+    if request.method != "OPTIONS" and request.url.path not in _DEFAULT_RL_EXEMPT and not request.url.path.startswith("/ws/"):
+        key = getattr(getattr(request.state, "user", None), "uid", None) or (request.client.host if request.client else "unknown")
+        now = time.monotonic()
+        bucket = _DEFAULT_RL_BUCKETS[f"default:{key}"]
+        while bucket and now - bucket[0] > _DEFAULT_RL_WINDOW_S:
+            bucket.popleft()
+        if len(bucket) >= _DEFAULT_RL_LIMIT:
+            retry_after = str(max(1, int(_DEFAULT_RL_WINDOW_S - (now - bucket[0]))))
+            try:
+                GLOBAL_AUDIT.append(
+                    actor_uid=str(key),
+                    role=getattr(getattr(request.state, "user", None), "role", "anonymous"),
+                    action="ratelimit.exceeded",
+                    outcome="denied",
+                    resource=request.url.path,
+                    ip=request.client.host if request.client else None,
+                    details={"detail": f"{_DEFAULT_RL_LIMIT} per 1 minute (default middleware)"},
+                )
+            except Exception:
+                pass
+            return JSONResponse(
+                status_code=429,
+                content={"error": "rate_limit_exceeded", "detail": f"{_DEFAULT_RL_LIMIT} per 1 minute", "retry_after_s": retry_after},
+                headers={"Retry-After": retry_after},
+            )
+        bucket.append(now)
+    return await call_next(request)
 
 app.add_middleware(
     CORSMiddleware,

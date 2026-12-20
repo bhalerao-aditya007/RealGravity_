@@ -8,22 +8,49 @@ import { downloadProjectZip, downloadMarkdownReport, downloadSingleFile } from '
 import { HttpClient } from '@/api/client';
 import { PRODUCT_NAME, USE_MOCK } from '@/config/env';
 import { AssuranceView } from './AssuranceView';
-import { formatNumber } from '@/i18n/format';
 import { speakSummary, stopSpeech } from '@/audio/speech';
 import { normalizeLang } from '@/i18n/languages';
 
 function Md({ text }: { text: string }) {
   const lines = text.split('\n');
+  const nodes: JSX.Element[] = [];
+  let inCode = false;
+  let codeBuf: string[] = [];
+  const flushCode = (key: string) => {
+    if (codeBuf.length > 0) {
+      nodes.push(
+        <pre key={key} className="rounded-lg bg-ink/5 border border-ink/10 p-3 font-mono text-xs overflow-x-auto whitespace-pre-wrap rg-wrap">
+          <code>{codeBuf.join('\n')}</code>
+        </pre>,
+      );
+      codeBuf = [];
+    }
+  };
+  lines.forEach((l, i) => {
+    if (l.trim().startsWith('```')) {
+      if (inCode) {
+        flushCode(`code-${i}`);
+        inCode = false;
+      } else {
+        inCode = true;
+      }
+      return;
+    }
+    if (inCode) {
+      codeBuf.push(l);
+      return;
+    }
+    if (l.startsWith('## ')) nodes.push(<h2 key={i} className="font-heading font-bold text-lg mt-4">{l.slice(3)}</h2>);
+    else if (l.startsWith('# ')) nodes.push(<h1 key={i} className="font-heading font-bold text-xl mt-2">{l.slice(2)}</h1>);
+    else if (l.startsWith('- ')) nodes.push(<li key={i} className="text-sm font-body ml-5 list-disc">{inline(l.slice(2))}</li>);
+    else if (l.startsWith('> ')) nodes.push(<blockquote key={i} className="text-sm font-body border-l-2 pl-3 text-ink/80" style={{ borderColor: 'var(--accent)' }}>{inline(l.slice(2))}</blockquote>);
+    else if (l.trim() === '') nodes.push(<div key={i} className="h-1" />);
+    else nodes.push(<p key={i} className="text-sm font-body leading-relaxed">{inline(l)}</p>);
+  });
+  if (inCode) flushCode('code-end');
   return (
     <div lang="en" dir="auto" className="space-y-1.5 rg-wrap">
-      {lines.map((l, i) => {
-        if (l.startsWith('## ')) return <h2 key={i} className="font-heading font-bold text-lg mt-4">{l.slice(3)}</h2>;
-        if (l.startsWith('# ')) return <h1 key={i} className="font-heading font-bold text-xl mt-2">{l.slice(2)}</h1>;
-        if (l.startsWith('- ')) return <li key={i} className="text-sm font-body ml-5 list-disc">{inline(l.slice(2))}</li>;
-        if (l.startsWith('> ')) return <blockquote key={i} className="text-sm font-body border-l-2 pl-3 text-ink/80" style={{ borderColor: 'var(--accent)' }}>{inline(l.slice(2))}</blockquote>;
-        if (l.trim() === '') return <div key={i} className="h-1" />;
-        return <p key={i} className="text-sm font-body leading-relaxed">{inline(l)}</p>;
-      })}
+      {nodes}
     </div>
   );
 }
@@ -177,7 +204,7 @@ export function ReportView() {
 
   return (
     <div
-      className="fixed inset-0 z-40 bg-ink/55 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6"
+      className="fixed inset-0 z-50 bg-ink/55 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6"
       onClick={(e) => e.target === e.currentTarget && useStore.setState({ reportOpen: false })}
     >
       <div
@@ -309,7 +336,7 @@ export function ReportView() {
               <button
                 type="button"
                 onClick={handleCopyPath}
-                className="min-h-[36px] text-xs font-heading font-semibold text-amber-900 underline decoration-dotted px-2"
+                className="min-h-[36px] text-xs font-heading font-semibold text-amber-900 underline decoration-dotted px-2 whitespace-nowrap shrink-0"
               >
                 {copied ? t('result:pathCopied') : t('result:copyPath')}
               </button>
@@ -320,7 +347,7 @@ export function ReportView() {
         <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 pt-2 border-b border-ink/15 text-xs font-heading font-medium" role="tablist">
           {([
             ['report', t('result:tabReport'), I.check],
-            ['files', t('result:tabFiles', { count: formatNumber(fileKeys.length) }), I.layers],
+            ['files', t('result:tabFiles', { count: fileKeys.length }), I.layers],
             ['assurance', t('result:tabAssurance'), I.shield],
           ] as const).map(([key, label, icon]) => (
             <button

@@ -17,9 +17,9 @@ groq:
 openrouter:
   base_url: https://openrouter.ai/api/v1
   key_env: OPENROUTER_API_KEY
-  rpm: 15
-  daily: 40
-  concurrency: 2
+  rpm: 30
+  daily: 500
+  concurrency: 4
   scope: per_key
 nvidia_openrouter:   # display name: nvidia(openrouter)
   base_url: https://openrouter.ai/api/v1
@@ -41,9 +41,9 @@ google_ai_studio:
   base_url: https://generativelanguage.googleapis.com/v1beta/openai
   key_env: GOOGLE_AI_STUDIO_API_KEY
   key_env_aliases: [GEMINI_API_KEY]
-  rpm: 15
-  tpm: 100000
-  concurrency: 2
+  rpm: 30
+  tpm: 200000
+  concurrency: 4
   scope: per_model
 go:
   base_url: https://opencode.ai/zen/go/v1

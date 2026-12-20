@@ -75,6 +75,21 @@ def extract_json_object(raw: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _strictify_json_schema(node: Any) -> Any:
+    """Recursively add `additionalProperties: false` and full `required` lists for strict OpenAI/Groq JSON schemas."""
+    if isinstance(node, dict):
+        out = {k: _strictify_json_schema(v) for k, v in node.items()}
+        if out.get("type") == "object" or "properties" in out:
+            out["additionalProperties"] = False
+            props = out.get("properties")
+            if isinstance(props, dict) and props:
+                out["required"] = list(props.keys())
+        return out
+    if isinstance(node, list):
+        return [_strictify_json_schema(item) for item in node]
+    return node
+
+
 def pydantic_to_openai_response_format(
     model_cls: Type[BaseModel],
     name: Optional[str] = None,
@@ -84,7 +99,7 @@ def pydantic_to_openai_response_format(
         "json_schema": {
             "name": name or model_cls.__name__,
             "strict": True,
-            "schema": model_cls.model_json_schema(),
+            "schema": _strictify_json_schema(model_cls.model_json_schema()),
         },
     }
 

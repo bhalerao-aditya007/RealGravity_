@@ -594,11 +594,14 @@ class SwarmController:
             self.events.emit("swarm.report_ready", {"bundle_ref": f"report_{self.run_id}"})
             verdict = self.final_report.get("assurance_verdict") or "PASS"
             synth_text = str(synthesis.get("synthesis_summary", "") or "")
+            total_score = sum(float(v) for v in (getattr(tally, "cluster_scores", None) or {}).values())
+            win_score = float((getattr(tally, "cluster_scores", None) or {}).get(winning_id or "", 0.0))
+            agreement_pct = round((win_score / total_score) * 100.0, 1) if total_score > 0 else 0.0
             swarm_md = (
                 f"# RealGravity Swarm Deliberation Report ({verdict})\n\n"
                 f"**Goal:** {goal}\n\n"
                 f"**Swarm Size:** {self.n} seats · **Winning Cluster:** `{winning_id}`\n\n"
-                f"**Agreement:** {tally.agreement_score if hasattr(tally, 'agreement_score') else tally.__dict__.get('agreement', 0)}%\n\n"
+                f"**Agreement:** {agreement_pct}%\n\n"
                 f"## Synthesis\n{synth_text}\n"
             )
             self.events.emit(

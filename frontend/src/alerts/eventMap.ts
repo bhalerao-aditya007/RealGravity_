@@ -123,18 +123,12 @@ export function mapEventToAlert(e: Envelope): AlertDraft | null {
         agentId,
         sticky: false,
       };
-    case 'llm.call_failed':
-      if (String(p.kind ?? p.error ?? '').toLowerCase().includes('rate') || String(p.error ?? '').includes('429')) {
-        return {
-          severity: 'info',
-          kind: 'rate_limit',
-          titleKey: 'alerts:rateLimit.title',
-          bodyKey: 'alerts:rateLimit.body',
-          rawDetail: p.error,
-          runId,
-          agentId,
-          sticky: false,
-        };
+    case 'llm.call_failed': {
+      const msg = String(p.kind ?? p.error ?? '').toLowerCase();
+      // Routine missing-key skips and gateway-handled 429 failovers stay in the Event Log
+      // instead of flooding the screen with duplicate alert cards.
+      if (msg.includes('auth') || msg.includes('missing api key') || msg.includes('rate') || String(p.error ?? '').includes('429')) {
+        return null;
       }
       return {
         severity: 'warning',
@@ -146,6 +140,7 @@ export function mapEventToAlert(e: Envelope): AlertDraft | null {
         agentId,
         sticky: false,
       };
+    }
     case 'gate.state':
       if (!p.backoff_active) return null;
       return {
@@ -157,16 +152,8 @@ export function mapEventToAlert(e: Envelope): AlertDraft | null {
         sticky: false,
       };
     case 'agent.break_start':
-      return {
-        severity: 'info',
-        kind: 'info',
-        titleKey: 'alerts:break.title',
-        bodyKey: 'alerts:break.body',
-        params: { agent: p.agent_id ?? e.agent_id ?? '' },
-        runId,
-        agentId,
-        sticky: false,
-      };
+      // Routine coffee breaks are already visible in the 3D scene and Event Log.
+      return null;
     case 'run.paused':
       return {
         severity: 'info',

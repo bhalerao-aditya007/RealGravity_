@@ -599,7 +599,7 @@ class PhaseEngine:
                 veto_objection=str(veto_o) if veto_o else None,
             )
 
-        await _gather_with_quorum([_run_vote(s) for s in self.seats], phase="vote", min_fraction=0.5)
+        await _gather_with_quorum([_run_vote(s) for s in self.seats], phase="vote", min_fraction=0.2)
         return self.finalize_vote()
 
     def finalize_vote(self) -> Any:

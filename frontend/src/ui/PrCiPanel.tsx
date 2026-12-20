@@ -34,6 +34,7 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
   const runEvents = useStore((s) => s.runEvents);
   const [pr, setPr] = useState<PrRunRec | null>(null);
   const [rounds, setRounds] = useState<CiRoundRec[]>([]);
+  const [prError, setPrError] = useState<string | null>(null);
   const [ghStatus, setGhStatus] = useState<{
     configured: boolean; auth_mode: string | null; repo: string | null; base_branch: string | null;
   } | null>(null);
@@ -47,7 +48,7 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
     if (!runId || runId === 'local') return;
     try {
       const [data, st] = await Promise.all([
-        apiFetch<{ pr: PrRunRec | null; ci_rounds: CiRoundRec[] }>(
+        apiFetch<{ pr: PrRunRec | null; ci_rounds: CiRoundRec[]; error?: string | null }>(
           `/api/runs/${encodeURIComponent(runId)}/pr`,
         ),
         apiFetch<{ configured: boolean; auth_mode?: string | null; repo?: string | null; base_branch?: string | null }>(
@@ -56,6 +57,7 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
       ]);
       setPr(data.pr);
       setRounds(data.ci_rounds ?? []);
+      setPrError(data.error ?? null);
       if (st) {
         setGhStatus({
           configured: st.configured,
@@ -183,6 +185,12 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
         </div>
       )}
 
+      {prError && (
+        <div role="alert" className="rounded-lg bg-red-50 border border-red-300 px-3 py-2 text-xs text-red-900 rg-wrap">
+          {prError}
+        </div>
+      )}
+
       {ghStatus && (
         <div
           className={`rounded-lg border px-3 py-2 text-xs ${
@@ -249,7 +257,7 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
               rel="noreferrer"
               className="block text-xs font-semibold underline text-indigo-800 rg-wrap"
             >
-              {t('run:pr.headLabel', { sha: `PR #${pr.pr_number} · ${pr.repo}` })}
+              {`PR #${pr.pr_number} · ${pr.repo}`}
             </a>
           )}
           {pr.head_sha && (

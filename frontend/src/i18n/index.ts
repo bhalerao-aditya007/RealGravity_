@@ -36,7 +36,7 @@ function applyDocumentLang(lng: string): void {
   document.documentElement.lang = code;
   const titleKey = 'common:meta.title';
   const translatedTitle = i18n.t(titleKey, { defaultValue: '' });
-  if (translatedTitle && translatedTitle !== titleKey) {
+  if (translatedTitle && translatedTitle !== titleKey && translatedTitle !== 'meta.title') {
     document.title = translatedTitle;
   }
 }
@@ -102,6 +102,7 @@ export function initI18n() {
   });
 
   if (typeof document !== 'undefined') {
+    i18n.on('loaded', () => applyDocumentLang(i18n.language || 'en'));
     applyDocumentLang(i18n.language || 'en');
   }
 

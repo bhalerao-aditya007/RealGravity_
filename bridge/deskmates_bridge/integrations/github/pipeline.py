@@ -321,7 +321,7 @@ class PrPipeline:
                 else:
                     logs.append(fj.summary or f"{fj.name}: {fj.conclusion}")
             fp = failure_fingerprint(logs)
-            summary = (logs[0] if logs else "CI failed")[:1500]
+            summary = (logs[0] if logs else "CI failed")[-1500:]
             self.swarm_repo.record_ci_round(
                 run_id, round_no, head_sha=sha, conclusion="failure",
                 failure_fingerprint=fp, summary=summary, started_at=started_at, finished_at=finished_at,

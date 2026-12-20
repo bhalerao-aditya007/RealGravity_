@@ -77,6 +77,15 @@ export function PrCiPanel({ runId, onClose }: { runId: string; onClose?: () => v
     load();
   }, [load]);
 
+  useEffect(() => {
+    const active = pr?.state === 'PUSHING' || pr?.state === 'PR_OPEN' || pr?.state === 'CI_WAIT' || pr?.state === 'CI_FIXING';
+    if (!active) return;
+    const timer = window.setInterval(() => {
+      void load();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [pr?.state, load]);
+
   const canOpenPr = role === 'developer' || role === 'admin';
   const canMerge = role === 'reviewer' || role === 'admin';
   const canApprove = role === 'reviewer' || role === 'admin';
